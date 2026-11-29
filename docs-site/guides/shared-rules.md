@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-    P["内置预设<br/>preset:test-integrity"] --> E
+    P["内置预设<br/>preset:*"] --> E
     S["仓内共享文件<br/>rules/shared.toml"] --> E
     X["仓外共享文件<br/>~/team-rules.toml"] --> E
     E["engine.toml<br/>extends = [...]"] --> R["合并后的规则集<br/>banned / boundary / guidance"]
@@ -19,25 +19,23 @@ extends = ["preset:test-integrity", "rules/shared.toml"]
 
 | 写法 | 来源 | 适用场景 |
 | --- | --- | --- |
-| `preset:名字` | 随 `vibe-engine` 发布的只读内置清单 | 开箱即用（目前内置 `preset:test-integrity`） |
+| `preset:名字` | 随 `vibe-engine` 发布的只读内置清单 | 开箱即用，见下方内置预设一览 |
 | 相对路径（如 `rules/shared.toml`） | 当前仓库内文件 | Monorepo 或随仓库分发的团队规范（**最推荐**，CI 可直接读取） |
 | 绝对路径或 `~` 开头 | 仓库之外的本机文件 | 个人多仓试验；**CI 找不到文件时会直接失败**，`doctor` 会提醒 |
 
-### 内置预设 `preset:test-integrity` 的规则范围
+### 内置预设一览
 
-=== "Python"
+`vibe-engine init` 的交互向导会按仓库语言自动推荐并写入对应预设，也可以手动加入 `extends`：
 
-    - `banned:pytest.mark.skip`：禁止跳过测试
-    - `banned:pytest.mark.xfail`：禁止标为预期失败悄悄放行
+| 预设名 | 适用语言 | 包含规则 |
+| --- | --- | --- |
+| `preset:test-integrity` | Python、JS / TS | 合并版测试完整性预设，同时包含 `preset:python-test-integrity` 与 `preset:js-test-integrity` 的全部规则 |
+| `preset:python-test-integrity` | Python | `banned:pytest.mark.skip`（禁止跳过测试）、`banned:pytest.mark.xfail`（禁止标为预期失败悄悄放行） |
+| `preset:js-test-integrity` | JS / TS | `banned:it.skip` / `test.skip` / `describe.skip`（禁止跳过测试）、`banned:it.only` / `test.only` / `describe.only`（禁止 `.only` 导致其余用例不跑） |
+| `preset:js-debugging` | JS / TS | `banned:debugger`（禁止遗留调试断点）、`banned:empty-catch-binding` 与 `banned:empty-catch`（禁止空 `catch` 吞掉异常） |
+| `preset:js-explicit-any` | TypeScript | `banned:as-any`（禁止 `$VALUE as any`，仅在 `.ts` / `.tsx` 文件中匹配） |
 
-=== "JS / TS"
-
-    - `banned:it.skip` / `banned:test.skip` / `banned:describe.skip`：禁止跳过用例或测试组
-    - `banned:it.only` / `banned:test.only` / `banned:describe.only`：禁止 `.only` 导致其余用例静默不跑
-
-=== "Shell"
-
-    - 当前内置预设不含 Shell 规则；Shell 仓库可在 `extends` 中直接引用，对应未启用的语言规则会被静默跳过，不会报错。
+*注：Shell 当前没有内置预设；如果 `extends` 中引用了本仓未启用语言的预设，对应规则会被静默跳过，不会报错。*
 
 ## 二、合并与覆盖规则
 

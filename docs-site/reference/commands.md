@@ -32,7 +32,7 @@ flowchart TD
 | `--package 名称` | 指定安装 Mypy 的 uv 工作区成员 |
 | `--with-mypy --dry-run` | 预览配置和依赖安装命令 |
 
-终端依次显示 Python、Shell 和 JS/TS 中适用于仓库的规则页。已有配置会显示当前勾选项。↑/↓ 移动，空格勾选，Enter 下一页或确认，Esc 返回，Ctrl+C 取消。启用 ESLint 和 TypeScript 检查会复用仓库已有脚本，按命令的退出码判断结果。
+终端依次显示 Python、Shell 和 JS/TS 中适用于仓库的规则页。已有配置会显示当前勾选项。↑/↓ 移动，空格勾选，Enter 下一页或确认，Esc 返回，Ctrl+C 取消。启用 ESLint 和 TypeScript 检查会复用仓库已有脚本，按命令的退出码判断结果。交互模式下，如果存在需要执行的仓库命令且未传 `--no-commands`，会在运行前列出命令清单并请求确认。
 
 `init` 会创建或更新：
 
@@ -94,7 +94,7 @@ vibe-engine uninstall --yes
 vibe-engine commands [--apply]
 ```
 
-检测 pytest 和 `package.json` 的 `test`、`typecheck` 脚本。`commands` 即使不带 `--apply` 也会以当前用户权限实际运行尚未接入的候选命令，请只在信任的仓库中使用。`--apply` 会把验证通过的命令写进 `engine.toml`。已接入的候选项只显示现有配置，由 `check` 按关卡运行。发现 Mypy 配置时，提示启用原生 `[mypy]` 并用 `vibe-engine baseline --rule mypy:` 记录存量。
+检测 pytest、`package.json` 的 `test`、`typecheck` / `type-check` / `tsc`、`lint:check` / `lint`（ESLint）脚本，以及仓内已有的 ESLint 配置与依赖。`commands` 即使不带 `--apply` 也会以当前用户权限实际运行尚未接入的候选命令，请只在信任的仓库中使用。`--apply` 会把验证通过的命令写进 `engine.toml`。已接入的候选项只显示现有配置，由 `check` 按关卡运行。发现 Mypy 配置时，提示启用原生 `[mypy]` 并用 `vibe-engine baseline --rule mypy:` 记录存量。
 
 ## 检查
 

@@ -122,6 +122,7 @@ files = ["src/*", "tests/*", "scripts/*", "engine.toml", "pyproject.toml"]
     - **`import`（不带 `names`）**：拦截 `import`、`import type`、`import "x"`、`import * as`、`export ... from`、`require("x")`、动态 `import("x")`，同时拦截子路径（如配 `import = "lodash"` 也会拦 `lodash/fp`）。
     - **`import` + `names`**：只拦具名导入（含改名 `import { useEffect as fx } from "react"`），规则名为 `banned:react.useEffect`。注意 `const { useEffect } = require("react")` 和命名空间访问 `React.useEffect` 拦不住。
     - **`call`**：拦截直接调用（如 `setTimeout(...)`、`console.log(...)`）。注意 `window.setTimeout(...)` 或 `const fn = setTimeout; fn(...)` 拦不住。
+    - **`pattern`**：用 `ast-grep` 语法模式匹配自定义写法（如 `debugger`、空 `catch`、`as any`）；可选填 `syntax = "typescript"` 仅在 `.ts` / `.tsx` 文件中生效。
 
     **配置示例（`engine.toml`）**：
     ```toml

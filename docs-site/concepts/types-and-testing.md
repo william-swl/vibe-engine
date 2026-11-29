@@ -13,7 +13,7 @@
 === "Python（原生 `[mypy]` + 可选 Ruff `ANN`）"
 
     - **默认行为**：不强制写类型注解。
-    - **开启原生 `[mypy]`**：在项目自己的 Python 环境装好 `mypy`，然后在 `engine.toml` 启用（或运行 `vibe-engine init --baseline --with-mypy`）：
+    - **开启原生 `[mypy]`**：在项目自己的 Python 环境装好 `mypy`，然后在 `engine.toml` 启用（或运行 `vibe-engine init --with-mypy`）：
       ```toml
       [mypy]
       enabled = true
@@ -39,6 +39,7 @@
       timeout = 120
       ```
     - **与 Python `[mypy]` 的区别**：`[[command]]` 属于**整体通过或失败**（退出码 0 / 非 0），不能像 Python 的 `[mypy]` 那样按行进基线、只拦新增。
+    - **禁止 `as any` 绕过类型检查**：可以在 `extends` 中加入内置预设 `preset:js-explicit-any`（或在 `vibe-engine init` 交互向导中勾选），按行拦截 TypeScript 中的 `$VALUE as any` 并支持存量基线。
 
 === "Shell"
 
@@ -81,7 +82,7 @@ AI 写单元测试最常见的两大毛病是：**① 测试挂了就加 `skip`/
 
 ### 1. 硬性规则层：封死所有测试逃避手段
 
-在 `engine.toml` 中引入内置预设 `extends = ["preset:test-integrity"]`，配合默认的 `no_suppression = true`：
+在 `engine.toml` 中引入内置预设 `extends = ["preset:test-integrity"]`（或按语言分别引入 `preset:python-test-integrity`、`preset:js-test-integrity`），配合默认的 `no_suppression = true`：
 
 === "Python（pytest）"
 

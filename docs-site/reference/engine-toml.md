@@ -94,8 +94,7 @@ run = "npm run typecheck"
 | --- | --- | --- |
 | `enabled` | 是否运行 ShellCheck（`.zsh` 自动跳过） | `true` |
 | `severity` | 最低严重度：`error`、`warning`、`info`、`style` | `"info"` |
-
-可通过 `enable = ["check-set-e-suppressed"]` 启用 ShellCheck 的可选检查。可用名称见 `shellcheck --list-optional`，结果仍受 `severity` 限制。
+| `enable` | 启用的 ShellCheck 可选检查列表（如 `["check-set-e-suppressed"]`）；可用名称见 `shellcheck --list-optional`，结果仍受 `severity` 限制 | `[]` |
 
 ## `[init]`
 

@@ -22,9 +22,9 @@ flowchart TB
 
 ### 放宽的判定范围
 
-- 关闭开关（如把 `comment_ban`、`no_suppression`、`[ruff].enabled`、`[mypy].enabled`、`[shellcheck].enabled`、`[docs].enabled` 改松）。
+- 关闭开关（如把 `comment_ban`、`no_suppression`、`[ruff].enabled`、`[mypy].enabled`、`[shellcheck].enabled`、`[docs].enabled` 改松），调高 `[shellcheck].severity`，或从 `[shellcheck].enable`、`[ruff].select` / `extend_select` 中移除规则。
 - 收窄检查范围（缩小顶层 `paths`、`[mypy].targets`、`[docs].paths`）或增加 `exclude` / `comment_exclude`。
-- 删除一条 `[[banned]]`、`[[boundary]]` 或 `[[frozen]]` 规则，或把规则的作用路径改窄、例外路径改多。
+- 删除一条 `[[banned]]`、`[[boundary]]` 或 `[[frozen]]` 规则，把规则的作用路径改窄、例外路径改多，或收窄 JS/TS `pattern` 规则的 `syntax`（例如限制为 `"typescript"`）。
 - 减少 `[[command]]` 的 `gates`，关闭某条命令的 `verify = true`，或收窄它的 `files` 范围。
 - 更换 `[[command]].run` 或 `[mypy].command`，或缩短 `[[command]].timeout`。
 - 让 `.engine/baseline.json` 里的存量无合法理由增长。
