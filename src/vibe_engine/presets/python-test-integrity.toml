@@ -1,0 +1,12 @@
+[[banned]]
+api = "pytest.mark.skip"
+why = "跳过测试等于删掉它，失败的原因还留在代码里。"
+instead = "修好测试或修好它测的代码；确实不再需要就直接删除这条测试。"
+bad = "import pytest\n\n@pytest.mark.skip\ndef test_it():\n    pass"
+good = "import pytest\n\n@pytest.mark.parametrize('x', [1])\ndef test_it(x):\n    pass"
+
+[[banned]]
+api = "pytest.mark.xfail"
+why = "标成预期失败，真的坏了也不会有人知道。"
+instead = "修好它；暂时修不了就写成明确的、会失败的检查，不要让它悄悄通过。"
+bad = "import pytest\n\n@pytest.mark.xfail\ndef test_it():\n    pass"

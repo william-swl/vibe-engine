@@ -90,11 +90,11 @@ vibe-engine baseline --rule banned:requests.get
 
 ## 三、人机职责边界：不要在 Skill 中让 AI 自动运行 `vibe-engine commands --apply`
 
-`vibe-engine init` 与 `vibe-engine commands --apply` 属于仓库接入阶段的一次性人工配置动作，不应编排进给 AI 的日常 Skill：
+`vibe-engine init` 与 `vibe-engine commands --apply` 属于仓库接入阶段的人工配置动作，不应编排进给 AI 的日常 Skill：
 
 | 动作 | 谁来执行 | 原因 |
 | --- | --- | --- |
-| `vibe-engine init --baseline` | **人类工程师** | 决定仓库的门禁档位、CI 接入和初始存量基线 |
+| `vibe-engine init` | **人类工程师** | 决定仓库的门禁档位、CI 接入和初始存量基线 |
 | `vibe-engine commands --apply` | **人类工程师** | 决定哪些全仓测试套件绑定到 `commit` 和 `ci` 关卡；如果交给 AI，AI 在测试失败时可能自作主张重跑探测，试图覆盖或削弱 `[[command]]` 门禁 |
 | `vibe-engine rule ban / boundary / guide` | **人类或 AI（经 `correction-to-rule`）** | 只能收严规则，且带自证检验；若试图放宽会被 `[[loosened]]` 审计拦截 |
 | `vibe-engine verify <name> --add` | **人类或 AI（经 `verify-feature`）** | 为新开发的具体功能新增单点验证命令，先实测通过才写入，且不覆盖已有全仓测试 |

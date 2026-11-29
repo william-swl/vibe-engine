@@ -1,0 +1,26 @@
+[[banned]]
+lang = "js"
+pattern = "debugger"
+name = "debugger"
+why = "调试断点可能暂停用户正在使用的程序。"
+instead = "在调试器里设置断点，提交前移除 debugger 语句。"
+bad = "function work() { debugger; }"
+good = "function work() { return 1; }"
+
+[[banned]]
+lang = "js"
+pattern = "try { $$$BODY } catch ($ERROR) {}"
+name = "empty-catch-binding"
+why = "捕获后没有处理异常，调用方可能以为操作成功。"
+instead = "提供回退、处理已知异常，或把错误重新抛给调用方。"
+bad = "try { work(); } catch (error) {}"
+good = "try { work(); } catch (error) { throw error; }"
+
+[[banned]]
+lang = "js"
+pattern = "try { $$$BODY } catch {}"
+name = "empty-catch"
+why = "捕获后没有处理异常，调用方可能以为操作成功。"
+instead = "提供回退，或让调用方处理错误。"
+bad = "try { work(); } catch {}"
+good = "try { work(); } catch { recover(); }"

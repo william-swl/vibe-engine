@@ -1,0 +1,10 @@
+[[banned]]
+lang = "js"
+syntax = "typescript"
+pattern = "$VALUE as any"
+name = "as-any"
+example_extension = ".ts"
+why = "断言为 any 会跳过该值的类型检查。"
+instead = "用具体类型，或从 unknown 开始验证并缩窄类型。"
+bad = "const value = input as any;"
+good = "const value = input as unknown;"

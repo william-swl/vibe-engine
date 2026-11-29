@@ -155,16 +155,22 @@ init_flow() {
 	git init -q
 	printf '[mypy]\n' >mypy.ini
 	printf '[pytest]\n' >pytest.ini
+	mkdir tests
+	printf 'def test_ready() -> None:\n    assert 1 + 1 == 2\n' >tests/test_ready.py
 	printf 'old: int = "existing"\n' >a.py
 	"$CE" init --agents claude >"$WORK/out"
 	expect_text '已绑定 Mypy' "$WORK/out"
-	expect_text 'vibe-engine baseline' "$WORK/out"
 	expect_text '创建 .github/workflows/vibe-engine.yml' "$WORK/out"
 	workflow=.github/workflows/vibe-engine.yml
 	version="$("$CE" --version)"
 	version="${version##* }"
 	grep -Fxq "          pip install -- vibe-engine==$version" "$workflow"
 	cp "$workflow" "$WORK/workflow-before"
+	expect_text '通过' "$WORK/out"
+	expect_text '环境诊断' "$WORK/out"
+	expect_text '首次检查' "$WORK/out"
+	expect_text '^name = "pytest"' engine.toml
+	expect_text 'mypy:assignment' .engine/baseline.json
 	printf 'jobs:\n  check:\n    steps:\n      - run: vibe-engine check --gate ci\n' >.github/workflows/ci.yml
 	"$CE" init --agents claude --install-spec '.[dev]' >"$WORK/out"
 	expect_text '在 .github/workflows/ci\.yml 中也找到 .*vibe-engine check --gate ci.*' "$WORK/out"
@@ -176,12 +182,13 @@ init_flow() {
 	fi
 	grep -Fxq "          pip install -- '.[dev]'" "$workflow"
 	expect_text '^\[mypy\]' engine.toml
-	expect_text 'extend_select = \["ANN001", "ANN201", "PT010", "PT011", "PT012", "PT015", "PT017"\]' engine.toml
+	for rule in ANN001 ANN201 PT010 PT011 PT012 PT015 PT017; do
+		expect_text "^extend_select = .*\"$rule\"" engine.toml
+	done
 	printf '{"cwd":"%s","hook_event_name":"SessionStart"}' "$PWD" | "$CE" hook session >"$WORK/out"
 	expect_text '为函数参数和公开函数返回值标注具体类型' "$WORK/out"
 	"$CE" doctor >"$WORK/out"
-	expect_text 'vibe-engine baseline' "$WORK/out"
-	"$CE" baseline >/dev/null
+	expect_text '1 处存量违规' "$WORK/out"
 	"$CE" check >/dev/null
 	cp engine.toml "$WORK/engine-before"
 	"$CE" init --agents claude --with-mypy >/dev/null
@@ -197,6 +204,8 @@ init_flow() {
 	expect_text '记录了 1 处存量' "$WORK/out"
 	expect_text 'mypy:assignment' .engine/baseline.json
 	"$CE" check >/dev/null
+	cd "$HERE"
+	python3 -m pytest -q tests/test_init_wizard.py
 }
 
 uninstall_flow() {

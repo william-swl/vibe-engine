@@ -73,12 +73,12 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 仓库接入
 
-- 功能：接入配置和关卡，自动生成 GitHub Actions 工作流，绑定已有 Mypy。
+- 功能：逐语言选择规则，接入关卡和项目命令，记录基线，运行诊断与首次检查，自动生成 GitHub Actions 工作流。
 - 使用者怎么到达：`vibe-engine init`、`vibe-engine init --with-mypy`、`vibe-engine doctor`。
-- 入口：`src/vibe_engine/onboarding.py`
+- 入口：`vibe-engine init`，实现位于 `src/vibe_engine/cli.py`。
 - 怎么运行：`sh scripts/verify-engine.sh init`
 - 验证命令：`init-flow`
-- 什么结果算通过：已有 Mypy 配置的仓自动绑定，`doctor` 能复查待办。显式绑定可预览并记录已有类型违规。CI 默认固定本机版本，能提示重复工作流，并在显式覆盖时使用指定安装来源。
+- 什么结果算通过：一条 `init` 命令记录存量并完成诊断和首次检查。已有 Mypy 配置的仓自动绑定，显式绑定可预览。重复执行且保留选择时，已有配置逐字节一致。 CI 默认固定本机版本，能提示重复工作流，并在显式覆盖时使用指定安装来源。
 - 证据：命令输出和 `.engine/evidence/init-flow-3016c292.json`。
 
 ## 项目卸载

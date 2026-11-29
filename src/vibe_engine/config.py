@@ -107,6 +107,7 @@ class BannedApi:
     good: str = ""
     origin: str = ""
     example_extension: str = ""
+    syntax: str = ""
 
     @property
     def message(self) -> str:
@@ -115,7 +116,7 @@ class BannedApi:
     @property
     def scope(self) -> tuple:
         return (
-            self.lang, self.form, self.api, self.pattern, frozenset(self.names),
+            self.lang, self.form, self.api, self.pattern, self.syntax, frozenset(self.names),
             frozenset(map(normalize_path_prefix, self.paths)), frozenset(map(normalize_path_prefix, self.except_paths)),
         )
 
@@ -230,6 +231,8 @@ class Config:
     boundaries: tuple[Boundary, ...]
     guidance: tuple[Guidance, ...]
     commands: tuple[Command, ...]
+    shellcheck_enable: tuple[str, ...] = ()
+    init_skip_commands: tuple[str, ...] = ()
     import_cycles: bool = False
     frozen: tuple[Frozen, ...] = ()
     mypy: Mypy = Mypy()
@@ -374,7 +377,10 @@ def _banned(item: dict) -> BannedApi:
         if not NAME_PATTERN.match(name):
             raise ConfigError(f"[[banned]] 的 name 只能由字母、数字、下划线、点和短横线组成，收到：{name}")
     why, instead = _advice_fields(item, f"[[banned]] {name}")
-    extra = {"pattern": {"name"}, "import": {"names"}}.get(form, set())
+    syntax = item.get("syntax", "")
+    if syntax and (syntax != "typescript" or lang != "js" or form != "pattern"):
+        raise ConfigError('syntax = "typescript" 只适用于 JS/TS 的 pattern 规则')
+    extra = {"pattern": {"name", "syntax"}, "import": {"names"}}.get(form, set())
     _known(item, {form, "why", "instead", "paths", "except_paths", "lang", "bad", "good", "example_extension"} | extra, "[[banned]]")
     names = _strings(item, "names", (), f"[[banned]] {name}")
     for imported in names:
@@ -393,6 +399,7 @@ def _banned(item: dict) -> BannedApi:
         bad=_example(item, "bad", f"[[banned]] {name}"),
         good=_example(item, "good", f"[[banned]] {name}"),
         example_extension=_example_extension(item, lang, f"[[banned]] {name}"),
+        syntax=_string(item, "syntax", f"[[banned]] {name}") if "syntax" in item else "",
     )
 
 
@@ -617,6 +624,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
             "command",
             "loosened",
             "extends",
+            "init",
         },
         CONFIG_NAME,
     )
@@ -629,7 +637,9 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
     if cycles not in ("off", "on"):
         raise ConfigError('[rules] 的 import_cycles 必须是 "off" 或 "on"')
     _known(ruff, {"enabled", "select", "extend_select"}, "[ruff]")
-    _known(shellcheck, {"enabled", "severity"}, "[shellcheck]")
+    _known(shellcheck, {"enabled", "severity", "enable"}, "[shellcheck]")
+    init = _table(data, "init")
+    _known(init, {"skip_commands"}, "[init]")
     _known(hook, {"autofix", "receipt", "on_edit"}, "[hook]")
     receipt = hook.get("receipt", "changes")
     if receipt not in RECEIPT_MODES:
@@ -704,6 +714,8 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
         ruff_select=select,
         shellcheck_enabled=_flag(shellcheck, "enabled", True, "[shellcheck]"),
         shellcheck_severity=severity,
+        shellcheck_enable=_strings(shellcheck, "enable", (), "[shellcheck]"),
+        init_skip_commands=_strings(init, "skip_commands", (), "[init]"),
         comment_exclude=_strings(rules, "comment_exclude", (), "[rules]"),
         hook_autofix=_flag(hook, "autofix", False, "[hook]"),
         hook_receipt=receipt,

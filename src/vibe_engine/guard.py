@@ -77,7 +77,9 @@ def _may_grow(rule: str, before: Config | None, after: Config, upgraded: set[str
         return after.mypy.enabled and not before.mypy.enabled
     if kind == "shellcheck":
         stricter = SHELLCHECK_SEVERITIES.index(after.shellcheck_severity) > SHELLCHECK_SEVERITIES.index(before.shellcheck_severity)
-        return (after.shellcheck_enabled and not before.shellcheck_enabled) or stricter
+        optional = {"check-set-e-suppressed": {"SC2310", "SC2311"}}
+        added = set(after.shellcheck_enable) - set(before.shellcheck_enable)
+        return (after.shellcheck_enabled and not before.shellcheck_enabled) or stricter or any(name in optional.get(item, ()) for item in added)
     if kind == "ruff":
         if after.ruff_enabled and not before.ruff_enabled:
             return True

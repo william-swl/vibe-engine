@@ -80,7 +80,10 @@ def locked(root: Path) -> Iterator[None]:
         raise ConfigError(f"找不到项目目录：{root}")
     handle = os.open(root, os.O_RDONLY)
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ConfigError("项目接入、卸载或基线记录正在进行，请稍后重试。") from exc
         yield
     finally:
         os.close(handle)

@@ -14,7 +14,7 @@ def cli(repo, *args):
 def test_uninstall_previews_then_removes_setup_and_purges_data(repo, capsys):
     repo.git("init", "-q")
     repo.write("a.py", "x = 1\n")
-    assert cli(repo, "init") == 0
+    assert cli(repo, "init", "--no-baseline") == 0
     assert cli(repo, "baseline") == 0
     paths = [install_state.STATE, install_state.WORKFLOW, install_state.SHARED_HOOK, *install_state.DATA]
     before = {name: (repo.root / name).read_bytes() for name in paths}
@@ -141,7 +141,8 @@ def test_legacy_purge_keeps_data_with_unknown_origin(repo):
 
 
 def test_purge_does_not_claim_baseline_that_init_did_not_write(repo):
-    assert cli(repo, "init") == 0
+    assert cli(repo, "init", "--no-baseline") == 0
+    assert not (repo.root / ".engine/baseline.json").exists()
     baseline = repo.write(".engine/baseline.json", "copied baseline\n")
     assert cli(repo, "uninstall", "--purge", "--yes") == 0
     assert baseline.read_text(encoding="utf-8") == "copied baseline\n"

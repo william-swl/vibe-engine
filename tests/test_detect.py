@@ -76,6 +76,14 @@ def test_package_scripts_use_the_lockfile_package_manager(repo, tmp_path, monkey
     assert {command.name for command in load_config(repo.root).commands} == {"typecheck", "test"}
 
 
+def test_eslint_detection_prefers_a_read_only_lint_script(repo, tmp_path, monkeypatch):
+    fake_tool(tmp_path, monkeypatch, "npm")
+    repo.write("package.json", json.dumps({"scripts": {"lint": "eslint --fix .", "lint:check": "eslint ."}}))
+    assert [(item.name, item.run) for item in detect.candidates(repo.root)] == [("eslint", "npm run lint:check")]
+    repo.write("package.json", json.dumps({"scripts": {"lint": "eslint --fix ."}}))
+    assert detect.candidates(repo.root) == []
+
+
 def test_placeholder_test_scripts_and_missing_package_managers_are_ignored(repo, tmp_path, monkeypatch):
     repo.configure(OFF)
     repo.write("package.json", json.dumps({"scripts": {"test": 'echo "Error: no test specified" && exit 1'}}))

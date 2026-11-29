@@ -12,6 +12,10 @@ STDERR_TAIL = 400
 UNSUPPORTED = (".zsh",)
 
 
+def optional_args(config: Config) -> list[str]:
+    return ["--enable=" + ",".join(config.shellcheck_enable)] if config.shellcheck_enable else []
+
+
 def check(config: Config, files: list[str], sources: dict[str, list[str]]) -> tuple[list[Violation], list[str]]:
     targets = [name for name in files if not name.endswith(UNSUPPORTED)]
     if not targets:
@@ -23,7 +27,7 @@ def check(config: Config, files: list[str], sources: dict[str, list[str]]) -> tu
     errors: list[str] = []
     for start in range(0, len(targets), CHUNK):
         paths = [f"./{name}" for name in targets[start : start + CHUNK]]
-        command = [executable, "-f", "json1", "-S", config.shellcheck_severity, *paths]
+        command = [executable, "-f", "json1", "-S", config.shellcheck_severity, *optional_args(config), *paths]
         try:
             finished = subprocess.run(command, cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
         except OSError as error:
