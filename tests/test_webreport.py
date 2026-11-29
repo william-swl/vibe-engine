@@ -103,11 +103,14 @@ def test_report_includes_hook_statistics_when_the_hook_has_run(repo):
     repo.configure(OFF)
     repo.write("a.py", "x = 1\n")
     _, empty = webreport.build(load_config(repo.root))
-    assert empty["stats"] is None
+    assert empty["schema"] == 3 and empty["stats"]["runs"] == 0
+    assert empty["stats"]["daily"] == empty["stats"]["attention"] == empty["activity"]["groups"] == []
+    assert [row["status"] for row in empty["stats"]["trial"]] == ["no-data", "good", "no-data", "none"]
     events.record(repo.root, {"agent": "claude", "session": "s1", "outcome": "block-1", "rules": {"engine:comment-ban": 2}, "fixed": {}})
     events.record(repo.root, {"agent": "claude", "session": "s1", "outcome": "pass", "rules": {}, "fixed": {"engine:comment-ban": 2}})
     html, data = webreport.build(load_config(repo.root))
     assert data["stats"]["blocks"] == 1 and data["stats"]["rules"]["engine:comment-ban"]["fixed"] == 2
+    assert data_of(html)[1]["stats"] == data["stats"]
     assert "events.jsonl" in (repo.root / ".engine" / ".gitignore").read_text(encoding="utf-8")
 
 

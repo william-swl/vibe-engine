@@ -47,6 +47,8 @@ flowchart TD
 
 `init` 不会修改 AGENTS.md。没有钩子的场景由提交关卡和 CI 兜底。
 
+未传 `--install-spec` 时，`init` 不生成 CI 工作流。如果现有 GitHub Actions 工作流的 `run` 步骤直接运行 `vibe-engine check --gate ci`，`init` 会报告文件位置；如果已有工作流但没有识别到直接调用，则提示「未确认」。通过脚本或可复用工作流间接调用时，检查现有配置即可，不必为了消除提示生成第二份。
+
 ??? info "提交关卡的钩子文件怎么写，会不会覆盖你自己的"
     - 本仓已用 pre-commit 框架时，只打印要加的片段。
     - `.githooks/pre-commit` 只有在不存在、或内容和引擎生成的完全一致时才会被写入；里面有你自己加的命令就原样保留。
@@ -63,7 +65,7 @@ flowchart TD
 
 - 引擎用的 Python 版本、各语言的文件数；
 - 需要的工具（ruff、ast-grep、shellcheck，以及启用时的 Mypy）装了没有；
-- agent 钩子接入情况、Codex 功能开关与审查状态、基线状态；
+- Agent 钩子的配置与本机运行记录、Codex 审查状态、Git 提交钩子、CI 工作流配置和基线状态；
 - “改用”里写的路径是否存在；
 - 功能地图和配置是否对得上；
 - skill 副本是否过期。
@@ -166,7 +168,7 @@ vibe-engine fix [--rule 规则] [--path 路径] [--dry-run]
 
 | 命令 | 作用 |
 | --- | --- |
-| `vibe-engine report` | 生成只读的静态网页 `.engine/report.html`，见 [问题浏览器、统计与依赖图](../guides/report-and-graph.md) |
+| `vibe-engine report` | 生成离线只读网页 `.engine/report.html`，包含总览、违规问题、功能验证、环境诊断和拦截统计。以 CI 规则扫描工作区，不运行配置的命令。见 [问题浏览器、统计与依赖图](../guides/report-and-graph.md) |
 | `vibe-engine stats` | 收工钩子拦了什么、被拦的会话有多少在同一会话内改好；`--attention` 列出反复触犯的规则，`--by-agent` 按本地关卡及执行环境汇总，并列出 skill 触发和命令次数，`--trial` 对照试用标准，`--json` 输出 JSON |
 | `vibe-engine feedback 规则 --false-positive --note …` | 记下“这次拦错了”，`stats --trial` 据此算误拦比例 |
 

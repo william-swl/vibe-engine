@@ -20,6 +20,10 @@ def test_report_counts_files_and_confirms_the_installed_tools(repo):
     assert ok and "python 1，shell 1，js 2" in text
     assert "ast-grep" in text and "shellcheck" in text and "环境完整" in text
     assert "基线：还没有" in text
+    sections = ["✅ 工具环境完整", "🛠 工具", "🪝 Agent 钩子 · 收工时自动检查", "📦 基线", "下一步"]
+    assert [text.index(section) for section in sections] == sorted(text.index(section) for section in sections)
+    assert any(line.split()[:2] == ["工具", "状态"] for line in lines)
+    assert any(line.split()[:2] == ["shellcheck", "正常"] for line in lines)
 
 
 def test_report_fails_only_for_tools_that_some_file_needs(repo, monkeypatch):
@@ -27,10 +31,34 @@ def test_report_fails_only_for_tools_that_some_file_needs(repo, monkeypatch):
     repo.write("a.py", "x = 1\n")
     monkeypatch.setattr(astgrep, "find_tool", lambda name: None)
     monkeypatch.setattr(astgrep, "distribution_version", lambda name: None)
-    assert report(load_config(repo.root))[1] is True
+    unused, ok = report(load_config(repo.root))
+    assert ok and any(line.split()[:2] == ["ast-grep", "无需"] for line in unused)
     repo.write("a.ts", "const a = 1;\n")
     lines, ok = report(load_config(repo.root))
-    assert not ok and any("缺失" in line and "ast-grep" in line for line in lines)
+    assert not ok and any(line.split()[:2] == ["ast-grep", "缺失"] for line in lines)
+    assert any(line.startswith("❌ 工具环境不完整") for line in lines)
+    assert main(["doctor", "--root", str(repo.root)]) == 1
+
+
+def test_doctor_separates_codex_review_and_config_warnings(repo, monkeypatch):
+    repo.configure(NO_RUFF + '[[guidance]]\nrule = "ruff:F401"\ninstead = "see docs/nope.md"\n')
+    state = {"enabled": True, "project": "unknown", "hooks": [
+        {"scope": "project", "event": "UserPromptSubmit", "status": "unreviewed"},
+        {"scope": "user", "event": "Stop", "status": "trusted"},
+    ]}
+    monkeypatch.setattr(doctor.codex_status, "inspect", lambda root: state)
+    monkeypatch.setattr(doctor.codex_status, "todo", lambda state: "先审查钩子")
+    lines, ok = report(load_config(repo.root))
+    assert ok
+    review = lines.index("Codex 钩子审查")
+    assert "项目信任：无法确认" in lines[review + 1]
+    assert lines[review + 2].split() == ["范围", "事件", "审查状态"]
+    assert lines[review + 3].split() == ["项目", "UserPromptSubmit", "未审查"]
+    assert lines[review + 4].split() == ["用户", "Stop", "已信任"]
+    assert "先审查钩子" in lines[review + 5]
+    warning = lines.index("⚠️ 配置提醒")
+    assert "docs/nope.md" in lines[warning + 1]
+    assert warning > review
 
 
 def test_doctor_command_sets_the_exit_code(repo, capsys):
@@ -86,3 +114,34 @@ def test_doctor_reports_a_skill_copy_that_no_longer_matches_the_template(repo):
     stale = repo.root / agents.skill_path(agents.CODEX, "verify-feature")
     stale.write_text("old text\n", encoding="utf-8")
     assert [line.split(" ")[0] for line in doctor.stale_skills(config)] == [".agents/skills/verify-feature/SKILL.md"]
+
+
+def test_commit_gate_distinguishes_shared_hook_from_active_hook(repo):
+    from vibe_engine.scaffold import GIT_HOOK
+
+    repo.git("init", "-q")
+    repo.write(".githooks/pre-commit", GIT_HOOK)
+    (repo.root / ".githooks/pre-commit").chmod(0o755)
+    inactive = doctor.commit_gate(repo.root)
+    assert inactive["configured"] and not inactive["active"]
+    assert inactive["command"] == "git config core.hooksPath .githooks"
+    repo.git("config", "core.hooksPath", "custom")
+    assert not doctor.commit_gate(repo.root)["active"]
+    assert not doctor.commit_gate(repo.root)["command"]
+    repo.git("config", "core.hooksPath", ".githooks")
+    assert doctor.commit_gate(repo.root)["active"]
+    (repo.root / ".githooks/pre-commit").chmod(0o644)
+    assert not doctor.commit_gate(repo.root)["active"]
+
+
+def test_commit_gate_detects_installed_pre_commit_framework(repo):
+    from vibe_engine.scaffold import PRE_COMMIT_SNIPPET
+
+    repo.git("init", "-q")
+    repo.write(".pre-commit-config.yaml", "repos:\n" + PRE_COMMIT_SNIPPET + "\n")
+    state = doctor.commit_gate(repo.root)
+    assert state["configured"] and not state["active"] and not state["command"]
+    hook = repo.root / ".git/hooks/pre-commit"
+    hook.write_text('python -mpre_commit hook-impl --config=.pre-commit-config.yaml\n', encoding="utf-8")
+    hook.chmod(0o755)
+    assert doctor.commit_gate(repo.root)["active"]

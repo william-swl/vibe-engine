@@ -215,6 +215,41 @@ def test_init_baseline_reports_checker_failure_and_can_be_retried(repo, capsys):
     assert (repo.root / BASELINE_NAME).is_file()
 
 
+def test_init_without_workflows_explains_how_to_generate_one(repo, capsys):
+    assert cli(repo, "init", "--agents", "codex") == 0
+    output = capsys.readouterr().out
+    assert "CI 关卡：未发现 GitHub Actions 工作流，本次未生成" in output
+    assert "vibe-engine init --install-spec" in output
+    assert not (repo.root / ".github").exists()
+
+
+@pytest.mark.parametrize(("step", "direct"), [
+    ("run: vibe-engine check --gate ci", True),
+    ('run: "vibe-engine check --gate=ci" # comment', True),
+    ("run: >-\n          vibe-engine check\n          --gate ci", True),
+    ('run: \'echo "vibe-engine check --gate ci"\'', False),
+    ('name: "vibe-engine check --gate ci"\n        run: sh scripts/check.sh', False),
+    ("run: sh scripts/check.sh # vibe-engine check --gate ci", False),
+    ("uses: ./.github/actions/check", False),
+    ("run: [invalid yaml", False),
+])
+def test_init_reports_existing_workflows_without_generating_another(repo, capsys, step, direct):
+    existing = f"jobs:\n  check:\n    steps:\n      - {step}\n"
+    workflow = repo.write(".github/workflows/ci.yaml", existing)
+    assert cli(repo, "init", "--agents", "codex") == 0
+    output = capsys.readouterr().out
+    if direct:
+        assert "在 .github/workflows/ci.yaml 中找到 `vibe-engine check --gate ci`" in output
+    else:
+        assert "已有 GitHub Actions 工作流，但未确认是否接入 vibe-engine" in output
+    assert "未生成额外工作流" in output
+    assert "--install-spec" not in output
+    assert workflow.read_text(encoding="utf-8") == existing
+    assert not (workflow.parent / "vibe-engine.yml").exists()
+    assert cli(repo, "doctor") == 0
+    assert "--install-spec" not in capsys.readouterr().out
+
+
 def test_init_writes_ci_workflow_only_with_an_install_source(repo):
     scaffold.init(repo.root, install_spec="git+https://example.com/vibe-engine.git")
     workflow = (repo.root / ".github/workflows/vibe-engine.yml").read_text(encoding="utf-8")

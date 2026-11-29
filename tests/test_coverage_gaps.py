@@ -201,3 +201,60 @@ process.stdout.write(JSON.stringify(options.map((option) => option.attrs.value))
     assert options() == ["", "python", "other"]
     doc.write_text("[target](target.md)\n", encoding="utf-8")
     assert options() == ["", "python"]
+
+
+@pytest.mark.skipif(NODE is None, reason="没有 node，跳过页面脚本的测试")
+@pytest.mark.parametrize("recorded", [False, True])
+def test_report_routes_render_with_and_without_local_history(repo, tmp_path, recorded):
+    repo.configure(NO_RUFF + '[[command]]\nname = "flow"\nrun = "true"\nfiles = ["a.py"]\nverify = true\n')
+    repo.write("a.py", "x = 1  # comment\n")
+    if recorded:
+        events.record(repo.root, {"agent": "claude", "session": "s", "outcome": "block-1", "rules": {"engine:comment-ban": 1}})
+    page, _ = webreport.build(load_config(repo.root))
+    data = page.partition('<script type="application/json" id="data">')[2].partition("</script>")[0]
+    script = page.partition("<script>")[2].partition("</script>")[0]
+    stub = """
+    const nodes = new Map();
+    class Element {
+      constructor(tag) { this.tag = tag; this.children = []; this.style = {}; this.dataset = {}; this.attrs = {}; this.listeners = {}; this.nodeType = 1; }
+      setAttribute(key, value) { this.attrs[key] = value; }
+      addEventListener(name, fn) { this.listeners[name] = fn; }
+      append(...kids) { this.children.push(...kids); }
+      get firstChild() { return this.children[0]; }
+      removeChild() { this.children.shift(); }
+      focus() {}
+      text() { return (this.textContent || "") + this.children.map((kid) => kid.text()).join(" "); }
+    }
+    const document = {
+      documentElement: new Element("html"), addEventListener() {},
+      createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag),
+      createTextNode: (textContent) => Object.assign(new Element("text"), {textContent}),
+      createDocumentFragment: () => new Element("fragment"),
+      getElementById(id) { if (!nodes.has(id)) nodes.set(id, new Element(id)); return nodes.get(id); }
+    };
+    const window = { location: {hash: "#doctor"}, matchMedia: () => ({matches: false}), addEventListener() {} };
+    """
+    probe = """
+    const view = document.getElementById("view");
+    const filters = document.getElementById("filters");
+    const results = [[view.text(), filters.hidden]];
+    for (const id of ["#stats", "#verify", "#overview", "#issues"]) {
+      window.location.hash = id;
+      fromHash();
+      results.push([view.text(), filters.hidden]);
+    }
+    select({view: "dirs"});
+    select({view: "list", rule: "engine:comment-ban"});
+    results.push([view.text(), document.getElementById("panel").text()]);
+    process.stdout.write(JSON.stringify(results));
+    """
+    runner = tmp_path / "report-probe.js"
+    runner.write_text(stub + f'document.getElementById("data").textContent = {json.dumps(data)};\n' + script + probe, encoding="utf-8")
+    result = subprocess.run([NODE, str(runner)], capture_output=True, text=True, check=True)
+    doctor_page, stats_page, verify_page, overview, issues, detail = json.loads(result.stdout)
+    assert doctor_page[1] and "三道关卡与基线" in doctor_page[0] and "不支持" in doctor_page[0]
+    assert stats_page[1] and ("查看数据表" if recorded else "还没有收工钩子") in stats_page[0]
+    assert verify_page[1] and "vibe-engine verify flow" in verify_page[0]
+    assert overview[1] and "不是暂存区提交检查" in overview[0]
+    assert not issues[1] and "engine:comment-ban" in issues[0]
+    assert "a.py" in detail[0] and "修复" in detail[1]

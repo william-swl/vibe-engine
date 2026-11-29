@@ -149,9 +149,17 @@ def _ci_gate(root: Path, install_spec: str | None, force: bool) -> str:
     if not install_spec:
         if path.exists():
             return "CI 关卡：保留已有 .github/workflows/vibe-engine.yml"
+        workflows, direct = onboarding.github_actions(root)
+        if direct is not None:
+            return f"CI 关卡：在 {direct.as_posix()} 中找到 `vibe-engine check --gate ci`；未生成额外工作流。"
+        if workflows:
+            return (
+                "CI 关卡：已有 GitHub Actions 工作流，但未确认是否接入 vibe-engine；未生成额外工作流。"
+                "如果通过脚本或可复用工作流调用，请检查现有配置。"
+            )
         return (
-            "CI 关卡：未生成。CI 需要知道从哪里安装 vibe-engine，"
-            f"从 PyPI 安装时运行 `vibe-engine init --install-spec 'vibe-engine=={__version__}'`。"
+            "CI 关卡：未发现 GitHub Actions 工作流，本次未生成。"
+            f"如需从 PyPI 接入，运行 `vibe-engine init --install-spec 'vibe-engine=={__version__}'`。"
         )
     content = _template("workflow.yml").replace(SPEC_MARKER, shlex.quote(install_spec))
     return "CI 关卡：" + _create(path, content, root, overwrite=force)
@@ -205,7 +213,7 @@ def init(
     if record_baseline:
         lines.append(_record_baseline(root))
     config = load_config(root)
-    tasks = onboarding.tasks(config, has_baseline=baseline.load(root) is not None, python_files=bool(discover(config).get("python")))
+    tasks = onboarding.tasks(config, has_baseline=baseline.load(root) is not None, python_files=bool(discover(config).get("python")), include_ci=False)
     pending = [task.render() for task in tasks]
     if agents_mod.CODEX in agents and (task := codex_status.todo(codex_status.inspect(root))):
         pending.append(task)

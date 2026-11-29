@@ -109,7 +109,11 @@ report_flow() {
 	expect_text '"gate": "commit"' "$WORK/stats"
 	"$CE" report >/dev/null
 	test -s .engine/report.html
+	expect_text '"schema":3' .engine/report.html
 	expect_text '"health":{' .engine/report.html
+	expect_text '"gates":{' .engine/report.html
+	expect_text '"daily":\[\["[0-9-]*",0,3,1,0,0\]\]' .engine/report.html
+	expect_text '"trial":\[' .engine/report.html
 	expect_text '"activity":{' .engine/report.html
 	expect_text '"codex":{' .engine/report.html
 	expect_text '"source":"agent","name":"verify-feature","count":1' .engine/report.html
@@ -155,6 +159,15 @@ init_flow() {
 	"$CE" init --agents claude >"$WORK/out"
 	expect_text '已绑定 Mypy' "$WORK/out"
 	expect_text 'vibe-engine baseline' "$WORK/out"
+	expect_text '未发现 GitHub Actions 工作流' "$WORK/out"
+	mkdir -p .github/workflows
+	printf 'jobs:\n  check:\n    steps:\n      - run: vibe-engine check --gate ci\n' >.github/workflows/ci.yml
+	"$CE" init --agents claude >"$WORK/out"
+	expect_text '在 .github/workflows/ci\.yml 中找到 .*vibe-engine check --gate ci.*；未生成额外工作流' "$WORK/out"
+	printf 'jobs:\n  check:\n    steps:\n      - run: sh scripts/check.sh\n' >.github/workflows/ci.yml
+	"$CE" init --agents claude >"$WORK/out"
+	expect_text '已有 GitHub Actions 工作流，但未确认是否接入 vibe-engine；未生成额外工作流' "$WORK/out"
+	test ! -e .github/workflows/vibe-engine.yml
 	expect_text '^\[mypy\]' engine.toml
 	expect_text 'extend_select = \["ANN001", "ANN201", "PT010", "PT011", "PT012", "PT015", "PT017"\]' engine.toml
 	printf '{"cwd":"%s","hook_event_name":"SessionStart"}' "$PWD" | "$CE" hook session >"$WORK/out"

@@ -80,6 +80,30 @@ def test_feedback_events_do_not_count_as_hook_runs():
     assert stats.summarize(only_feedback) is None
 
 
+def test_daily_outcomes_use_local_dates_and_keep_idle_separate():
+    local_pass = datetime(2026, 1, 2, 23, 30).astimezone()
+    next_day_zone = timezone(local_pass.utcoffset() + timedelta(hours=1))
+    history = [
+        event("pass", "a", at=local_pass.astimezone(next_day_zone).isoformat()),
+        event("block-2", "b", at="2026-01-01T12:00:00"),
+        event("released", "b", at="2026-01-02T12:00:00"),
+        event("advisory", "c", at="2026-01-01T12:00:00"),
+        event("idle", "c", at="2026-01-02T12:00:00"),
+        event("block", "d", gate="commit", at="2026-01-01T12:00:00"),
+        event("block-1", "e", at="invalid"),
+        event("pass", "f", at=""),
+    ]
+    found = stats.summarize(history)
+    assert found["daily"] == [["2026-01-01", 0, 1, 0, 1, 0], ["2026-01-02", 1, 0, 1, 0, 1]]
+    assert (found["runs"], found["passes"], found["advisory"], found["blocks"]) == (7, 3, 1, 2)
+    assert (found["blocked_sessions"], found["recovered_sessions"]) == (2, 0)
+
+
+def test_trial_item_statuses_apply_the_same_thresholds_as_the_cli():
+    found = {"false_positive_share": 10, "worst_week_releases": 2, "recovered_share": 70}
+    assert [item["status"] for item in stats.trial_items(found)] == ["critical", "good", "critical", "none"]
+
+
 def test_trial_report_follows_the_trial_plan_criteria(repo):
     repo.configure(RULES)
     history = [

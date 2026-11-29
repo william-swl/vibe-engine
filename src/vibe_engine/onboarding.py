@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
 import subprocess
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+
+import yaml
 
 from . import baseline, detect
 from .checks import mypy
@@ -42,14 +45,46 @@ class Task:
         return f"{self.text}：{self.command}" if self.command else self.text
 
 
-def tasks(config: Config, *, has_baseline: bool, python_files: bool) -> list[Task]:
+def github_workflows(root: Path) -> list[Path]:
+    folder = root / ".github" / "workflows"
+    return sorted(path for path in folder.glob("*.y*") if path.suffix in (".yml", ".yaml") and path.is_file())
+
+
+_CI_CHECK = re.compile(r"vibe-engine[ \t]+check[ \t]+--gate(?:[ \t]+|=)ci(?:[ \t]+#[^\r\n]*)?")
+
+
+def _has_direct_ci_check(path: Path) -> bool:
+    try:
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return False
+    jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
+    if not isinstance(jobs, dict):
+        return False
+    for job in jobs.values():
+        steps = job.get("steps") if isinstance(job, dict) else None
+        if not isinstance(steps, list):
+            continue
+        for step in steps:
+            command = step.get("run") if isinstance(step, dict) else None
+            if isinstance(command, str) and _CI_CHECK.fullmatch(command.strip()):
+                return True
+    return False
+
+
+def github_actions(root: Path) -> tuple[list[Path], Path | None]:
+    workflows = github_workflows(root)
+    direct = next((path.relative_to(root) for path in workflows if _has_direct_ci_check(path)), None)
+    return workflows, direct
+
+
+def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci: bool = True) -> list[Task]:
     root = config.root
     found = []
     if not has_baseline:
         found.append(Task("记录存量违规，否则收工时只提示", "vibe-engine baseline"))
-    workflows = root / ".github" / "workflows"
-    if not any("vibe-engine check" in detect._read(path) for path in workflows.glob("*.y*ml")):
-        found.append(Task("接入 GitHub Actions", "vibe-engine init --install-spec '<安装来源>'"))
+    if include_ci and not github_workflows(root):
+        found.append(Task("接入 GitHub Actions（可选）", "vibe-engine init --install-spec '<安装来源>'"))
     candidates = detect.candidates(root)
     commands = {command.name for command in config.commands}
     if any(item.name != "mypy" and item.name not in commands for item in candidates):

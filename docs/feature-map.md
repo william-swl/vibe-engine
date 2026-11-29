@@ -42,15 +42,15 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 问题浏览器
 
-- 功能：生成只读的静态网页，浏览违规、接入健康状态、本地关卡活动与 skill 触发记录。
+- 功能：生成只读的静态网页，包含总览、违规问题、功能验证、环境诊断与本机拦截统计。
 - 使用者怎么到达：`vibe-engine report`。
 - 入口：`src/vibe_engine/webreport.py`
 - 前置条件：仓库有 `engine.toml`。
 - 怎么运行：`sh scripts/verify-engine.sh report`
 - 验证命令：`report-flow`
-- 什么结果算通过：`.engine/report.html` 生成且非空，里面包含违规的规则名。
+- 什么结果算通过：`.engine/report.html` 生成且非空，包含环境诊断、重复拦截和放行数据，以及 Skill 和命令使用记录。
 - 证据：命令输出和 `.engine/evidence/report-flow-57d0dbe2.json`。
-- 已知的坑：页面的交互（筛选、分页）没有被这条验证覆盖，需要人在浏览器里看。
+- 已知的坑：页面脚本的路由、筛选和空数据状态另由 Node 测试覆盖；布局和视觉效果用浏览器检查。
 
 ## 自动修复
 
