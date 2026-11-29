@@ -50,6 +50,16 @@ vibe-engine doctor
 vibe-engine check
 ```
 
+`vibe-engine commands` 即使不带 `--apply` 也会执行探测到的脚本，请只在信任的仓库中运行。`--apply` 会把通过验证的命令写入 `engine.toml`。
+
+使用 GitHub Actions 时，显式指定 CI 安装的版本：
+
+```bash
+vibe-engine init --install-spec 'vibe-engine==0.1.0'
+```
+
+提交生成的 `.github/workflows/vibe-engine.yml`。如果已接入测试或类型检查，在工作流的检查步骤前安装项目依赖。详见 [快速开始](https://github.com/william-swl/vibe-engine/blob/main/docs-site/getting-started.md)。
+
 ## 开发本仓
 
 CI 使用 Python 3.9 和 3.13 运行测试，并用 3.13 运行完整门禁。建议在本地用 3.13 创建并激活虚拟环境，让测试、Mypy 和命令行工具共享同一套依赖。

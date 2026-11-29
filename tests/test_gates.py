@@ -109,6 +109,26 @@ def test_guard_allows_the_backlog_of_a_newly_added_rule(repo):
     assert not run_guard(repo.root, "main")[0]
 
 
+def test_guard_allows_baseline_growth_only_in_the_new_scope_of_a_ban(repo):
+    ban = '\n[[banned]]\napi = "print"\nwhy = "stdout is not collected"\ninstead = "use logging"\n'
+    previous = NO_RUFF + ban + 'paths = ["a"]\n' + ban + 'paths = ["b"]\n'
+    repo.configure(previous)
+    repo.write("c/legacy.py", 'print("legacy")\n')
+    assert cli(repo, "baseline") == 0
+    repo.commit_all()
+
+    repo.configure(previous.replace('paths = ["a"]', 'paths = ["a", "c"]'))
+    assert cli(repo, "baseline", "--rule", "banned:print") == 0
+    assert cli(repo, "check", "--gate", "ci") == 0
+    assert run_guard(repo.root, "main")[0]
+
+    repo.write("b/new.py", 'print("legacy")\n')
+    assert cli(repo, "baseline", "--rule", "banned:print") == 0
+    ok, lines = run_guard(repo.root, "main")
+    assert not ok
+    assert any('0 → 1 处：print("legacy")' in line for line in lines)
+
+
 def test_guard_blocks_ruff_growth_unless_ruff_itself_was_upgraded(repo):
     repo.configure("")
     repo.write("a.py", "x = 1\n")
@@ -180,11 +200,27 @@ def test_init_wires_the_gates_and_is_repeatable(repo):
     assert not (repo.root / ".github").exists()
 
 
+def test_init_baseline_reports_checker_failure_and_can_be_retried(repo, capsys):
+    repo.write("a.py", "value = 1\n")
+    invalid = repo.write("ruff.toml", "invalid-ruff-option = true\n")
+    assert cli(repo, "init", "--baseline", "--agents", "claude") == 2
+    error = capsys.readouterr().err
+    assert "没有记录基线" in error and "invalid-ruff-option" in error
+    assert (repo.root / CONFIG_NAME).is_file()
+    assert (repo.root / "docs" / "feature-map.md").is_file()
+    assert not (repo.root / BASELINE_NAME).exists()
+
+    invalid.unlink()
+    assert cli(repo, "init", "--baseline", "--agents", "claude") == 0
+    assert (repo.root / BASELINE_NAME).is_file()
+
+
 def test_init_writes_ci_workflow_only_with_an_install_source(repo):
     scaffold.init(repo.root, install_spec="git+https://example.com/vibe-engine.git")
     workflow = (repo.root / ".github/workflows/vibe-engine.yml").read_text(encoding="utf-8")
     command = next(line.strip() for line in workflow.splitlines() if line.strip().startswith("pip install"))
     assert shlex.split(command) == ["pip", "install", "--", "git+https://example.com/vibe-engine.git"]
+    assert "permissions:\n  contents: read\n" in workflow
     assert "BASE_REF: ${{ github.base_ref }}" in workflow
     assert 'vibe-engine guard --base "origin/$BASE_REF"' in workflow
 

@@ -15,6 +15,7 @@ from .config import (
     SHELLCHECK_SEVERITIES,
     Config,
     ConfigError,
+    language_of,
     load_config,
     parse_config,
 )
@@ -62,18 +63,6 @@ def _may_grow(rule: str, before: Config | None, after: Config, upgraded: set[str
         return (after.comment_ban and not before.comment_ban) or bool(narrower)
     if rule == NO_SUPPRESSION:
         return after.no_suppression and not before.no_suppression
-    if kind == "banned":
-        for item in after.banned:
-            if not matches(name, item.api):
-                continue
-            previous = [old for old in before.banned if loosening._banned_key(old) == loosening._banned_key(item)]
-            if not previous:
-                return True
-            if any(loosening._covers_scope(old, item) and loosening._covers_names(old, item) for old in previous):
-                continue
-            if all(loosening._covers_scope(item, old) and loosening._covers_names(item, old) for old in previous):
-                return True
-        return False
     if kind == "boundary":
         for boundary in after.boundaries:
             if boundary.source != name:
@@ -101,7 +90,19 @@ def _may_grow(rule: str, before: Config | None, after: Config, upgraded: set[str
     return False
 
 
-def _totals(entries: Counter, scope: Config | None) -> Counter:
+def _banned_coverage(config: Config, name: str, path: str) -> set[tuple]:
+    language = language_of(path)
+    covering = set()
+    for item in config.banned:
+        if item.lang != language or not item.applies_to(path):
+            continue
+        is_member = item.form == "import" and any(name == f"{item.api}.{member}" for member in item.names)
+        if name == item.api or is_member:
+            covering.add(loosening._banned_key(item))
+    return covering
+
+
+def _totals(entries: Counter, scope: Config | None, *, after: Config | None = None) -> Counter:
     totals: Counter = Counter()
     for (rule, path, fingerprint), amount in entries.items():
         if scope is not None:
@@ -112,6 +113,9 @@ def _totals(entries: Counter, scope: Config | None) -> Counter:
             else:
                 in_scope = scope.in_scope(path)
             if not in_scope:
+                continue
+            kind, _, name = rule.partition(":")
+            if after is not None and kind == "banned" and not _banned_coverage(after, name, path) <= _banned_coverage(scope, name, path):
                 continue
         totals[(rule, fingerprint)] += amount
     return totals
@@ -164,7 +168,7 @@ def run_guard(root: Path, ref: str) -> tuple[bool, list[str]]:
             upgraded.add(key)
     old = _totals(base, None)
     grown = []
-    for (rule, fingerprint), amount in sorted(_totals(head, before).items()):
+    for (rule, fingerprint), amount in sorted(_totals(head, before, after=after).items()):
         previous = old.get((rule, fingerprint), 0)
         if base_text is not None and amount > previous and not _may_grow(rule, before, after, upgraded):
             grown.append(f"[{rule}] {previous} → {amount} 处：{fingerprint}")

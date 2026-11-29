@@ -17,7 +17,7 @@ flowchart TD
 
 ### init
 
-在一个仓里接入配置和三个关卡，可重复运行。
+在一个仓里接入配置、本地提交钩子和 Agent 钩子，可重复运行。传入 `--install-spec` 时还会生成 GitHub Actions 工作流。
 
 | 选项 | 作用 |
 | --- | --- |
@@ -74,7 +74,7 @@ flowchart TD
 vibe-engine commands [--apply]
 ```
 
-检测 pytest 和 `package.json` 的 `test`、`typecheck` 脚本，通过实测的命令可用 `--apply` 写进 `engine.toml`。发现 Mypy 配置时，提示启用原生 `[mypy]` 并用 `vibe-engine baseline --rule mypy:` 记录存量。已经存在的 `[[command]]` 照常运行。
+检测 pytest 和 `package.json` 的 `test`、`typecheck` 脚本。`commands` 即使不带 `--apply` 也会以当前用户权限实际运行尚未接入的候选命令，请只在信任的仓库中使用。`--apply` 会把验证通过的命令写进 `engine.toml`。已接入的候选项只显示现有配置，由 `check` 按关卡运行。发现 Mypy 配置时，提示启用原生 `[mypy]` 并用 `vibe-engine baseline --rule mypy:` 记录存量。
 
 ## 检查
 

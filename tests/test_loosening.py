@@ -190,13 +190,17 @@ def test_loosening_date_must_be_a_calendar_date(invalid):
 
 @pytest.mark.parametrize("edit", ['paths = ["b", "./a/"]', 'paths = ["a", "b", "a"]', 'paths = ["a", "b"]\nexcept_paths = ["a/sub"]'])
 def test_equivalent_or_narrowed_rule_scope_cannot_grow_the_baseline(edit):
-    from vibe_engine.guard import _may_grow
+    from collections import Counter
+
+    from vibe_engine.guard import _totals
 
     rule = '\n[[banned]]\napi = "os.system"\nwhy = "shell"\ninstead = "subprocess"\n'
     before = cfg(BASE + rule + 'paths = ["a", "b"]\n')
     after = cfg(BASE + rule + edit + "\n")
-    assert not _may_grow("banned:os.system", before, after, set())
-    assert _may_grow("banned:os.system", before, cfg(BASE + rule), set())
+    entries = Counter({("banned:os.system", "a/example.py", "os.system('x')"): 1})
+    assert _totals(entries, before, after=after) == _totals(entries, before)
+    outside = Counter({("banned:os.system", "c/example.py", "os.system('x')"): 1})
+    assert not _totals(outside, before, after=cfg(BASE + rule))
 
 
 def test_covered_ruff_selector_cannot_grow_the_baseline():

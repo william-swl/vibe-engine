@@ -441,7 +441,10 @@ def build_parser() -> argparse.ArgumentParser:
     fix.add_argument("--dry-run", action="store_true", help="只显示会运行什么，不改文件")
     fix.set_defaults(handler=_fix)
 
-    suggest = commands.add_parser("commands", parents=[shared], help="检测测试和类型检查命令，实际运行验证后再写进 engine.toml")
+    suggest = commands.add_parser(
+        "commands", parents=[shared], help="探测并运行项目命令，只有 --apply 才写入 engine.toml",
+        description="即使没有 --apply，也会实际执行探测到的项目命令。请只在信任的仓库中运行。",
+    )
     suggest.add_argument("--apply", action="store_true", help="把验证通过的命令写进 engine.toml")
     suggest.set_defaults(handler=_commands)
 

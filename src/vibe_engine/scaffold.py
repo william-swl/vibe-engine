@@ -5,6 +5,7 @@ import re
 import shlex
 from pathlib import Path
 
+from . import __version__
 from . import agents as agents_mod
 from . import baseline, codex_status, detect, engine_dir, onboarding
 from .checks import mypy
@@ -150,7 +151,7 @@ def _ci_gate(root: Path, install_spec: str | None, force: bool) -> str:
             return "CI 关卡：保留已有 .github/workflows/vibe-engine.yml"
         return (
             "CI 关卡：未生成。CI 需要知道从哪里安装 vibe-engine，"
-            "把它推到 git 后运行 `vibe-engine init --install-spec 'git+https://…'`"
+            f"从 PyPI 安装时运行 `vibe-engine init --install-spec 'vibe-engine=={__version__}'`。"
         )
     content = _template("workflow.yml").replace(SPEC_MARKER, shlex.quote(install_spec))
     return "CI 关卡：" + _create(path, content, root, overwrite=force)
@@ -223,7 +224,8 @@ def _record_baseline(root: Path) -> str:
         return "基线已存在，没有重建。"
     collected = collect_full(config)
     if collected.errors:
-        return "没有记录基线，检查器出错：" + "；".join(collected.errors[:2])
+        details = "；".join(collected.errors[:2])
+        raise ConfigError(f"没有记录基线，已生成的接入文件已保留。检查器出错：{details}。修复后重新运行 `vibe-engine init --baseline`。")
     entries = baseline.count(collected.violations)
     version = mypy.version(config) if config.mypy.enabled else None
     baseline.save(root, entries, config.languages, config.shared_digests, config.shared_rule_names, mypy_version=version)
