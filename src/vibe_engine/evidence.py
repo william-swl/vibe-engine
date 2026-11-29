@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+
+from . import engine_dir, touch
+from .config import BASELINE_NAME, Command, Config
+from .files import all_files, write_atomic
+
+EVIDENCE_DIR = str(Path(BASELINE_NAME).parent / "evidence")
+TAIL = 6
+
+
+@lru_cache(maxsize=512)
+def _glob_regex(pattern: str) -> re.Pattern:
+    out = []
+    index = 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index) and (index == 0 or pattern[index - 1] == "/"):
+            out.append("(?:.*/)?")
+            index += 3
+        elif pattern.startswith("**", index):
+            out.append(".*")
+            index += 2
+        elif pattern[index] == "*":
+            out.append(".*")
+            index += 1
+        elif pattern[index] == "?":
+            out.append(".")
+            index += 1
+        else:
+            out.append(re.escape(pattern[index]))
+            index += 1
+    return re.compile("".join(out), re.DOTALL)
+
+
+def glob_match(path: str, pattern: str) -> bool:
+    return _glob_regex(pattern).fullmatch(path) is not None
+
+
+def matches(command: Command, rel: str) -> bool:
+    return any(glob_match(rel, pattern) for pattern in command.files)
+
+
+def covered_files(config: Config, command: Command) -> list[str]:
+    return [rel for rel in all_files(config.root, config.staged_paths) if matches(command, rel)]
+
+
+def _content_hash(path: Path) -> str:
+    found = hashlib.sha1()
+    try:
+        with open(path, "rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                found.update(block)
+    except OSError:
+        return ""
+    return found.hexdigest()
+
+
+def digest(config: Config, command: Command) -> str:
+    total = hashlib.sha1()
+    for rel in covered_files(config, command):
+        total.update(rel.encode("utf-8") + b"\0" + _content_hash(config.root / rel).encode("ascii") + b"\0")
+    return total.hexdigest()
+
+
+def _target(root: Path, name: str) -> Path:
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:60]
+    short = hashlib.sha1(name.encode("utf-8")).hexdigest()[:8]
+    return root / EVIDENCE_DIR / f"{safe}-{short}.json"
+
+
+CHANGED_DURING_RUN = "验证期间覆盖的文件变了，这次运行不算数：等文件不再变化后重新运行。会自己改这些文件的命令不能当验证命令。"
+
+
+def write(
+    config: Config, command: Command, output: str, seconds: float, checked: str | None = None, record_to: Path | None = None
+) -> None:
+    home = record_to or config.root
+    target = _target(home, command.name)
+    engine_dir.ensure_ignore(home)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "command": command.name,
+        "run": command.run,
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "head": touch.head(home),
+        "digest": checked if checked is not None else digest(config, command),
+        "seconds": round(seconds, 1),
+        "tail": output.strip().splitlines()[-TAIL:],
+    }
+    write_atomic(target, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+
+
+def settle(
+    config: Config,
+    command: Command,
+    before: str,
+    passed: bool,
+    timed_out: bool,
+    output: str,
+    seconds: float,
+    record_to: Path | None = None,
+) -> str | None:
+    home = record_to or config.root
+    after = digest(config, command)
+    if passed:
+        if after != before:
+            return CHANGED_DURING_RUN
+        write(config, command, output, seconds, before, home)
+        return None
+    if not timed_out:
+        record = load(home, command.name)
+        if record and record.get("digest") in (before, after):
+            _target(home, command.name).unlink(missing_ok=True)
+    return None
+
+
+def load(root: Path, name: str) -> dict | None:
+    try:
+        data = json.loads(_target(root, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("command") == name else None
+
+
+def is_fresh(config: Config, command: Command) -> bool:
+    record = load(config.root, command.name)
+    return record is not None and record.get("digest") == digest(config, command) and record.get("run") == command.run
+
+
+def stale(config: Config, touched: set[str] | None, ran: set[str]) -> list[Command]:
+    found = []
+    for command in config.commands:
+        if not command.verify or command.name in ran:
+            continue
+        if touched is not None and not any(matches(command, rel) for rel in touched):
+            continue
+        if not is_fresh(config, command):
+            found.append(command)
+    return found

@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+
+import pytest
+from conftest import NO_RUFF
+
+from vibe_engine import detect
+from vibe_engine.cli import main
+from vibe_engine.config import load_config
+
+OFF = NO_RUFF + "[shellcheck]\nenabled = false\n"
+
+
+@pytest.fixture
+def pytest_on_path(tmp_path, monkeypatch):
+    target = tmp_path / "bin" / "python3"
+    target.parent.mkdir()
+    target.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    target.chmod(target.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{target.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+def fake_tool(tmp_path, monkeypatch, name, code=0):
+    folder = tmp_path / "fakebin"
+    folder.mkdir(exist_ok=True)
+    tool = folder / name
+    tool.write_text(f"#!/bin/sh\nexit {code}\n", encoding="utf-8")
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_nothing_is_suggested_for_a_repo_without_tests(repo, capsys):
+    repo.configure(OFF)
+    repo.write("a.py", "x = 1\n")
+    assert "没有检测到测试或类型检查" in "\n".join(detect.run(load_config(repo.root)))
+
+
+def test_pytest_is_validated_before_its_portable_command_is_written(repo, pytest_on_path):
+    repo.configure(OFF)
+    repo.write(".venv/bin/python", "#!/bin/sh\nexit 99\n")
+    repo.write("tests/test_ok.py", "def test_ok():\n    assert True\n")
+    lines = detect.run(load_config(repo.root))
+    assert any("可用：通过" in line for line in lines) and any("没有写入" in line for line in lines)
+    assert any("CI 里先激活" in line for line in lines)
+    assert "[[command]]" not in (repo.root / "engine.toml").read_text(encoding="utf-8")
+    detect.run(load_config(repo.root), apply=True)
+    config = load_config(repo.root)
+    [command] = config.commands
+    assert command.name == "pytest" and command.run == "python3 -m pytest -x -q"
+    assert command.gates == ("hook", "commit", "ci") and command.files == ("**/*.py",) and command.timeout >= 60
+    (repo.root / ".venv/bin/python").unlink()
+    assert main(["check", "--gate", "ci", "--root", str(repo.root)]) == 0
+    assert any("已配置" in line for line in detect.run(config))
+
+
+def test_a_command_that_fails_today_is_not_added(repo, pytest_on_path):
+    repo.configure(OFF)
+    repo.write("tests/test_bad.py", "def test_bad():\n    assert False\n")
+    lines = detect.run(load_config(repo.root), apply=True)
+    assert any("不加：现在就不通过" in line for line in lines)
+    assert load_config(repo.root).commands == ()
+
+
+def test_package_scripts_use_the_lockfile_package_manager(repo, tmp_path, monkeypatch):
+    repo.configure(OFF)
+    fake_tool(tmp_path, monkeypatch, "pnpm")
+    repo.write("package.json", json.dumps({"scripts": {"typecheck": "tsc --noEmit", "test": "vitest run"}}))
+    repo.write("pnpm-lock.yaml", "lockfileVersion: 9\n")
+    found = detect.candidates(repo.root)
+    assert [(item.name, item.run) for item in found] == [("typecheck", "pnpm run typecheck"), ("test", "pnpm test")]
+    detect.run(load_config(repo.root), apply=True)
+    assert {command.name for command in load_config(repo.root).commands} == {"typecheck", "test"}
+
+
+def test_placeholder_test_scripts_and_missing_package_managers_are_ignored(repo, tmp_path, monkeypatch):
+    repo.configure(OFF)
+    repo.write("package.json", json.dumps({"scripts": {"test": 'echo "Error: no test specified" && exit 1'}}))
+    fake_tool(tmp_path, monkeypatch, "npm")
+    assert detect.candidates(repo.root) == []
+    repo.write("yarn.lock", "")
+    repo.write("package.json", json.dumps({"scripts": {"typecheck": "tsc"}}))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert detect.candidates(repo.root) == []
+
+
+def test_slow_commands_stay_out_of_the_agent_gate(repo):
+    block = detect.render_block(detect.Checked(detect.Candidate("slow", "make test", ("**/*.py",), "x"), True, 90.0, ""))
+    assert 'gates = ["commit", "ci"]' in block and "timeout = 300" in block
+
+
+def test_commands_cli(repo, capsys):
+    repo.configure(OFF)
+    assert main(["commands", "--root", str(repo.root)]) == 0
+    assert "没有检测到" in capsys.readouterr().out
+
+
+def test_command_timeout_and_files_config_are_validated(repo):
+    repo.configure(OFF + '[[command]]\nname = "t"\nrun = "true"\ntimeout = 0\n')
+    from vibe_engine.config import ConfigError
+
+    with pytest.raises(ConfigError):
+        load_config(repo.root)
+    repo.configure(OFF + '[[command]]\nname = "t"\nrun = "true"\ntimeout = 30\nfiles = ["**/*.py"]\n')
+    assert load_config(repo.root).commands[0].timeout == 30
+
+
+def test_a_hung_command_is_killed_with_its_children(repo):
+    from vibe_engine.runner import _run_shell
+
+    code, output, timed_out = _run_shell("sleep 30 & sleep 30", repo.root, 1)
+    assert timed_out and code == -1

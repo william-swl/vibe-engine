@@ -1,0 +1,796 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>代码问题浏览器</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #eef0f1;
+  --surface: #fcfcfb;
+  --raised: #ffffff;
+  --ink: #0b0b0b;
+  --ink-2: #52514e;
+  --ink-3: #7a7974;
+  --line: #dcdcd8;
+  --line-soft: #ebebe8;
+  --fill: #f0efec;
+  --python: #2a78d6;
+  --shell: #eb6834;
+  --js: #1baf7a;
+  --critical: #d03b3b;
+  --good: #0ca30c;
+  --neutral: #9b9a95;
+  --mark: #fff3c4;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #121211;
+    --surface: #1a1a19;
+    --raised: #222221;
+    --ink: #f0efec;
+    --ink-2: #c3c2b7;
+    --ink-3: #928f86;
+    --line: #3a3a37;
+    --line-soft: #2c2c2a;
+    --fill: #2a2a28;
+    --python: #3987e5;
+    --shell: #d95926;
+    --js: #199e70;
+    --critical: #e66767;
+    --good: #0ca30c;
+    --neutral: #6f6e69;
+    --mark: #4a4220;
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--page); }
+body { margin: 0; font: 14px/1.6 var(--sans); color: var(--ink); background: var(--page); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+.mono, code, pre, textarea.task { font-family: var(--mono); }
+
+header.top { background: var(--surface); border-bottom: 1px solid var(--line); }
+.top-inner { max-width: 1480px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.top h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: 0.01em; }
+.top .meta { color: var(--ink-3); font-size: 12.5px; }
+.top .spacer { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px 3px 9px; border-radius: 999px; font-size: 13px; font-weight: 600; border: 1px solid var(--line); background: var(--raised); }
+.pill .glyph { width: 16px; height: 16px; display: inline-grid; place-items: center; border-radius: 50%; color: #fff; font-size: 11px; line-height: 1; }
+.pill.ok .glyph { background: var(--good); }
+.pill.bad .glyph { background: var(--critical); }
+
+.wrap { max-width: 1480px; margin: 0 auto; padding: 16px 24px 48px; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.filters label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13px; }
+.filters input[type=text], .filters select { height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--raised); min-width: 0; }
+.filters input.rule { width: 230px; }
+.filters input.dir { width: 190px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--raised); }
+.seg button { border: 0; background: transparent; padding: 0 11px; height: 28px; color: var(--ink-2); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed=true] { background: var(--ink); color: var(--surface); }
+.btn { height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--raised); }
+.btn:hover { border-color: var(--ink-3); }
+.btn.primary { background: var(--ink); color: var(--surface); border-color: var(--ink); font-weight: 600; }
+.btn[disabled] { opacity: .45; cursor: default; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; min-height: 0; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border-radius: 999px; background: var(--fill); font-size: 12.5px; }
+.chip button { border: 0; background: transparent; width: 20px; height: 20px; border-radius: 50%; color: var(--ink-2); line-height: 1; }
+.chip button:hover { background: var(--line); }
+
+.tabs { display: flex; gap: 2px; margin: 14px 0 12px; border-bottom: 1px solid var(--line); }
+.tabs button { border: 0; background: transparent; padding: 8px 14px; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }
+.tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 650; }
+.tabs .count { color: var(--ink-3); font-weight: 400; margin-left: 5px; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (min-width: 1120px) { .layout { grid-template-columns: minmax(0, 1fr) 420px; } }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+.card + .card { margin-top: 14px; }
+.card h2 { margin: 0 0 10px; font-size: 14.5px; font-weight: 650; }
+.card h2 .hint { font-weight: 400; color: var(--ink-3); font-size: 12.5px; margin-left: 8px; }
+.empty { color: var(--ink-3); padding: 18px 4px; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--raised); }
+.stat .v { font-size: 26px; font-weight: 650; line-height: 1.15; }
+.stat .k { color: var(--ink-2); font-size: 12.5px; margin-top: 2px; display: flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; background: var(--neutral); }
+.dot.new { background: var(--critical); }
+.dot.safe { background: var(--good); }
+
+.queue { list-style: none; margin: 0; padding: 0; counter-reset: q; }
+.queue li { counter-increment: q; }
+.queue button.row { width: 100%; text-align: left; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; padding: 10px 6px; border: 0; border-top: 1px solid var(--line-soft); background: transparent; }
+.queue li:first-child button.row { border-top: 0; }
+.queue button.row:hover { background: var(--fill); }
+.queue .rank::before { content: counter(q); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.queue .name { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.queue .why { grid-column: 2; color: var(--ink-2); font-size: 12.5px; }
+.queue .n { font-size: 20px; font-weight: 650; grid-row: 1 / span 2; grid-column: 3; text-align: right; }
+.tag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-2); }
+
+.bars { display: grid; gap: 7px; }
+.barrow { display: grid; grid-template-columns: minmax(120px, 240px) minmax(0, 1fr) 54px; gap: 12px; align-items: center; border: 0; background: transparent; text-align: left; padding: 2px 0; width: 100%; }
+.barrow:hover .label { text-decoration: underline; }
+.barrow .label { font-family: var(--mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track { height: 8px; background: var(--fill); border-radius: 4px; position: relative; }
+.fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--neutral); border-radius: 0 4px 4px 0; min-width: 2px; }
+.fill.has-new { background: var(--ink-2); }
+.barrow .val { text-align: right; color: var(--ink-2); font-size: 12.5px; }
+
+.chart { width: 100%; height: auto; display: block; overflow: visible; touch-action: pan-y; }
+.chart .grid { stroke: var(--line-soft); stroke-width: 1; }
+.chart .axis { fill: var(--ink-3); font-size: 11px; font-family: var(--sans); }
+.chart .line { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .area { fill: var(--fill); opacity: .75; }
+.chart .dot-end { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
+.chart .cross { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart .endlabel { fill: var(--ink); font-size: 12px; font-weight: 650; font-family: var(--sans); }
+table.points { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
+table.points th, table.points td { text-align: left; padding: 4px 8px; border-top: 1px solid var(--line-soft); }
+table.points td.r, table.points th.r { text-align: right; }
+.langbar { display: flex; gap: 2px; height: 14px; }
+.langbar .seg-l { height: 100%; min-width: 3px; }
+.langbar .seg-l:first-child { border-radius: 4px 0 0 4px; }
+.langbar .seg-l:last-child { border-radius: 0 4px 4px 0; }
+.langbar .seg-l:only-child { border-radius: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 13px; color: var(--ink-2); }
+.legend .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; margin-right: 6px; }
+.python { background: var(--python); } .shell { background: var(--shell); } .js { background: var(--js); } .other { background: var(--neutral); }
+
+table.rules { width: 100%; border-collapse: collapse; }
+table.rules th, table.rules td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--line-soft); vertical-align: baseline; }
+table.rules th { font-weight: 500; color: var(--ink-3); font-size: 12.5px; border-top: 0; white-space: nowrap; }
+table.rules td.r { text-align: right; }
+table.rules tbody tr:hover { background: var(--fill); }
+table.rules button.link { border: 0; background: transparent; padding: 0; font-family: var(--mono); font-size: 12.5px; text-align: left; overflow-wrap: anywhere; }
+table.rules button.link:hover { text-decoration: underline; }
+.kind { display: inline-block; padding: 0 7px; border-radius: 5px; background: var(--fill); font-size: 12px; color: var(--ink-2); }
+.autofix { color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
+
+.tree { font-size: 13.5px; }
+.node { display: grid; grid-template-columns: 22px minmax(0, 1fr) 90px 60px 52px; align-items: center; gap: 8px; padding: 3px 0; }
+.node .tog { border: 0; background: transparent; width: 22px; height: 22px; color: var(--ink-3); border-radius: 4px; }
+.node .tog:hover { background: var(--fill); }
+.node .nm { border: 0; background: transparent; text-align: left; font-family: var(--mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 0; }
+.node .nm:hover { text-decoration: underline; }
+.node .cnt { text-align: right; font-weight: 600; }
+.node .nw { text-align: right; color: var(--ink-2); font-size: 12.5px; }
+.children { margin-left: 16px; border-left: 1px solid var(--line-soft); padding-left: 6px; }
+
+.vlist { list-style: none; margin: 0; padding: 0; }
+.vitem { border-top: 1px solid var(--line-soft); }
+.vitem:first-child { border-top: 0; }
+.vhead { width: 100%; text-align: left; display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 4px 10px; border: 0; background: transparent; padding: 9px 6px; align-items: baseline; }
+.vhead:hover { background: var(--fill); }
+.vitem.focus .vhead { background: var(--fill); }
+.vhead .loc { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.vhead .code { grid-column: 2; font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.vhead .rule { grid-column: 2; font-size: 12px; color: var(--ink-3); font-family: var(--mono); }
+.vbody { padding: 0 6px 12px 28px; }
+.vbody .msg { color: var(--ink-2); margin: 0 0 8px; font-size: 13px; }
+pre.ctx { margin: 0; padding: 8px 0; background: var(--raised); border: 1px solid var(--line-soft); border-radius: 8px; overflow: auto; font-size: 12.5px; line-height: 1.55; }
+pre.ctx .ln { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
+pre.ctx .ln span:first-child { text-align: right; padding-right: 12px; color: var(--ink-3); user-select: none; }
+pre.ctx .ln span:last-child { white-space: pre; padding-right: 12px; }
+pre.ctx .ln.hit { background: var(--mark); }
+.pager { display: flex; align-items: center; gap: 10px; justify-content: center; padding-top: 12px; color: var(--ink-2); }
+
+aside.panel { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+.panel .card { padding: 16px 18px 18px; }
+.panel h2.rulename { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
+.panel .sub { color: var(--ink-2); font-size: 13px; margin: 0 0 12px; }
+.panel h3 { margin: 16px 0 5px; font-size: 13px; font-weight: 650; }
+.panel p { margin: 0 0 6px; }
+.panel .quote { margin: 0; padding: 7px 10px; background: var(--fill); border-radius: 7px; font-size: 13px; overflow-wrap: anywhere; }
+.panel details { margin-top: 8px; }
+.panel details summary { cursor: pointer; color: var(--ink-2); }
+.panel details .doc { white-space: pre-wrap; font-size: 12.5px; margin-top: 6px; max-height: 260px; overflow: auto; background: var(--fill); padding: 8px 10px; border-radius: 7px; }
+.panel a { color: var(--ink); }
+.cmd { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+.cmd code { display: block; padding: 7px 10px; background: var(--fill); border-radius: 7px; font-size: 12.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+textarea.task { width: 100%; height: 250px; resize: vertical; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); font-size: 12.5px; line-height: 1.55; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.live { color: var(--ink-2); font-size: 12.5px; min-height: 18px; }
+.note { padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--ink-2); font-size: 13px; margin-bottom: 12px; }
+.note strong { color: var(--ink); }
+details.fail { margin-top: 8px; }
+details.fail pre { margin: 6px 0 0; white-space: pre-wrap; font-size: 12.5px; background: var(--fill); padding: 8px 10px; border-radius: 7px; }
+
+#tip { position: fixed; z-index: 10; pointer-events: none; padding: 5px 9px; border-radius: 6px; background: var(--ink); color: var(--surface); font-size: 12.5px; max-width: 320px; display: none; box-shadow: 0 0 0 2px var(--surface); }
+@media (prefers-reduced-motion: no-preference) { .btn, .vhead, .queue button.row { transition: background-color .12s; } }
+@media (max-width: 720px) { .top-inner, .wrap { padding-left: 12px; padding-right: 12px; } .barrow { grid-template-columns: minmax(90px, 1fr) minmax(0, 1fr) 44px; } .node { grid-template-columns: 22px minmax(0, 1fr) 54px 44px 40px; } .filters input.rule, .filters input.dir { width: 100%; } }
+</style>
+</head>
+<body>
+<header class="top"><div class="top-inner" id="top"></div></header>
+<div class="wrap">
+  <section class="filters" id="filters" aria-label="筛选"></section>
+  <div class="chips" id="chips" aria-live="polite"></div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="layout">
+    <main id="view" tabindex="-1"></main>
+    <aside class="panel" id="panel" aria-label="修复指引"></aside>
+  </div>
+</div>
+<div id="tip" role="tooltip"></div>
+<datalist id="rule-names"></datalist>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const V = D.violations;
+const R = Object.assign(Object.create(null), D.rules);
+const LANG_NAMES = { python: "Python", shell: "Shell", js: "JS/TS", other: "其他" };
+const BATCH = 30;
+const PAGE = 50;
+
+V.forEach((v, i) => { v.i = i; });
+
+const state = { view: "overview", rule: "", dir: "", lang: "", status: "all", fix: false, focus: null, page: 0, batch: 0, taskScope: "filter", open: new Set() };
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v === false || v == null) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "text") el.textContent = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
+function fmt(n) { return Number(n).toLocaleString("zh-CN"); }
+function under(path, dir) { return path === dir || path.startsWith(dir + "/"); }
+function quote(s) { return /^[\w@%+=:,./-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'"; }
+function dirOf(path) { const k = path.lastIndexOf("/"); return k < 0 ? "." : path.slice(0, k); }
+
+function pass(v, skip) {
+  if (skip !== "rule" && state.rule && v.rule !== state.rule) return false;
+  if (skip !== "dir" && state.dir && !under(v.path, state.dir)) return false;
+  if (state.lang && v.language !== state.lang) return false;
+  if (state.status === "new" && v.status !== "new") return false;
+  if (state.fix && v.fix !== "safe") return false;
+  return true;
+}
+function filtered(skip) { return V.filter((v) => pass(v, skip)); }
+
+function copy(text, say) {
+  const done = (ok) => say(ok ? "已复制" : "复制失败，请在文本框里手动选中复制");
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(() => done(true), () => fallback());
+  } else fallback();
+  function fallback() {
+    const ta = h("textarea", { style: "position:fixed;left:-9999px;top:0" });
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    done(ok);
+  }
+}
+
+const tip = document.getElementById("tip");
+document.addEventListener("mouseover", (e) => {
+  const t = e.target.closest && e.target.closest("[data-tip]");
+  if (!t) { tip.style.display = "none"; return; }
+  tip.textContent = t.getAttribute("data-tip");
+  tip.style.display = "block";
+  const r = t.getBoundingClientRect();
+  tip.style.left = Math.max(8, Math.min(window.innerWidth - tip.offsetWidth - 8, r.left)) + "px";
+  tip.style.top = Math.max(8, r.top - tip.offsetHeight - 8) + "px";
+});
+document.addEventListener("focusin", (e) => { if (!(e.target.closest && e.target.closest("[data-tip]"))) tip.style.display = "none"; });
+
+const FILTER_KEYS = ["rule", "dir", "lang", "status", "fix"];
+function select(patch) {
+  if (FILTER_KEYS.some((k) => k in patch) && !("focus" in patch)) { patch.focus = null; patch.taskScope = "filter"; }
+  Object.assign(state, patch);
+  render();
+}
+
+function renderTop() {
+  const s = D.summary;
+  const root = clear(document.getElementById("top"));
+  const name = D.repo.root.split("/").filter(Boolean).pop() || D.repo.root;
+  root.append(
+    h("h1", { text: "代码问题浏览器" }),
+    h("span", { class: "meta mono", text: name }),
+    h("span", { class: "meta", text: new Date(D.generated_at).toLocaleString("zh-CN") + " 生成 · vibe-engine " + D.engine.version }),
+    h("span", { class: "spacer" }),
+    h("span", { class: "pill " + (s.ok ? "ok" : "bad") }, h("span", { class: "glyph", "aria-hidden": "true", text: s.ok ? "✓" : "✕" }), s.ok ? "检查通过" : "检查未通过")
+  );
+}
+
+function renderFilters() {
+  const box = clear(document.getElementById("filters"));
+  const ruleInput = h("input", { type: "text", class: "rule", list: "rule-names", placeholder: "规则名，例如 ruff:F401", value: state.rule, "aria-label": "规则" });
+  ruleInput.addEventListener("change", () => select({ rule: R[ruleInput.value.trim()] ? ruleInput.value.trim() : "", page: 0, batch: 0, focus: null }));
+  const dirInput = h("input", { type: "text", class: "dir", placeholder: "目录或文件路径", value: state.dir, "aria-label": "目录" });
+  dirInput.addEventListener("change", () => select({ dir: dirInput.value.trim().replace(/^\.\//, "").replace(/\/$/, ""), page: 0, batch: 0, focus: null }));
+  const observed = new Set(V.map((v) => v.language));
+  const configured = D.summary.languages.filter((l) => (D.summary.files[l] || 0) > 0 || observed.has(l));
+  const langs = [...new Set([...configured, ...observed])];
+  const lang = h("select", { "aria-label": "语言" }, h("option", { value: "", text: "全部语言" }), langs.map((l) => h("option", { value: l, text: LANG_NAMES[l] || l, selected: state.lang === l })));
+  lang.addEventListener("change", () => select({ lang: lang.value, page: 0, batch: 0 }));
+  const seg = h("span", { class: "seg", role: "group", "aria-label": "范围" },
+    h("button", { type: "button", "aria-pressed": String(state.status === "all"), onclick: () => select({ status: "all", page: 0, batch: 0 }), text: "含存量" }),
+    h("button", { type: "button", "aria-pressed": String(state.status === "new"), onclick: () => select({ status: "new", page: 0, batch: 0 }), text: "仅新增" }));
+  const fix = h("input", { type: "checkbox", checked: state.fix });
+  fix.addEventListener("change", () => select({ fix: fix.checked, page: 0, batch: 0 }));
+  box.append(h("label", null, "规则", ruleInput), h("label", null, "目录", dirInput), h("label", null, "语言", lang), seg, h("label", null, fix, "仅可自动修复"),
+    h("button", { type: "button", class: "btn", onclick: () => select({ rule: "", dir: "", lang: "", status: "all", fix: false, page: 0, batch: 0, focus: null }), text: "清除筛选" }));
+  const list = clear(document.getElementById("rule-names"));
+  Object.keys(R).sort((a, b) => R[b].count - R[a].count).forEach((r) => list.append(h("option", { value: r, label: fmt(R[r].count) + " 条" })));
+  const chips = clear(document.getElementById("chips"));
+  const add = (label, patch) => chips.append(h("span", { class: "chip" }, label, h("button", { type: "button", "aria-label": "移除筛选 " + label, onclick: () => select(Object.assign({ page: 0, batch: 0 }, patch)), text: "×" })));
+  if (state.rule) add("规则 " + state.rule, { rule: "", focus: null });
+  if (state.dir) add("目录 " + state.dir, { dir: "" });
+  if (state.lang) add("语言 " + (LANG_NAMES[state.lang] || state.lang), { lang: "" });
+  if (state.status === "new") add("仅新增", { status: "all" });
+  if (state.fix) add("仅可自动修复", { fix: false });
+}
+
+const TABS = [["overview", "总览"], ["rules", "按规则"], ["dirs", "按目录"], ["list", "违规明细"]];
+function renderTabs() {
+  const box = clear(document.getElementById("tabs"));
+  const n = filtered().length;
+  TABS.forEach(([id, label]) => box.append(h("button", { type: "button", role: "tab", id: "tab-" + id, "aria-selected": String(state.view === id), onclick: () => select({ view: id }) }, label, id === "list" ? h("span", { class: "count num", text: fmt(n) }) : null)));
+}
+
+function stat(value, label, dot) { return h("div", { class: "stat" }, h("div", { class: "v num", text: fmt(value) }), h("div", { class: "k" }, dot ? h("span", { class: "dot " + dot }) : null, label)); }
+
+function queueItems() {
+  const items = [];
+  const seen = new Set();
+  const push = (rule, reason, count, patch) => { if (!seen.has(rule) && count > 0) { seen.add(rule); items.push({ rule, reason, count, patch }); } };
+  Object.entries(R).filter(([, e]) => e.new > 0).sort((a, b) => b[1].new - a[1].new).forEach(([r, e]) => push(r, "新增违规，会挡住提交", e.new, { status: "new" }));
+  Object.entries(R).filter(([, e]) => e.fix.safe > 0).sort((a, b) => b[1].fix.safe - a[1].fix.safe).forEach(([r, e]) => push(r, "可安全自动修复，先清掉最省事", e.fix.safe, { fix: true }));
+  Object.entries(R).filter(([, e]) => e.instead || e.guidance).sort((a, b) => b[1].count - a[1].count).forEach(([r, e]) => push(r, "写明了改用什么，可以直接交给 AI", e.count, {}));
+  return items.slice(0, 8);
+}
+
+function barList(entries, max, onpick) {
+  const box = h("div", { class: "bars" });
+  entries.forEach(([label, value, extra]) => {
+    const row = h("button", { type: "button", class: "barrow", onclick: () => onpick(label), "data-tip": label + "：" + fmt(value) + " 条" + (extra ? "，其中新增 " + fmt(extra) : "") },
+      h("span", { class: "label", text: label }),
+      h("span", { class: "track" }, h("span", { class: "fill" + (extra ? " has-new" : ""), style: "width:" + Math.max(1, (value / max) * 100).toFixed(1) + "%" })),
+      h("span", { class: "val num", text: fmt(value) }));
+    box.append(row);
+  });
+  return box;
+}
+
+function svg(tag, attrs) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  return el;
+}
+function showTip(text, x, y) {
+  tip.textContent = text;
+  tip.style.display = "block";
+  tip.style.left = Math.max(8, Math.min(window.innerWidth - tip.offsetWidth - 8, x + 12)) + "px";
+  tip.style.top = Math.max(8, y - tip.offsetHeight - 12) + "px";
+}
+const KIND_NAMES = { ruff: "ruff", shellcheck: "shellcheck", mypy: "Mypy", engine: "引擎规则", banned: "禁用", boundary: "依赖方向" };
+function trendCard() {
+  const T = D.trend;
+  const card = h("section", { class: "card" }, h("h2", null, "存量趋势", h("span", { class: "hint", text: "git 历史里每次基线改动后的存量总数" })));
+  if (!T || !T.available) { card.append(h("div", { class: "empty", text: "没有趋势数据：" + (T ? T.reason : "生成报告时没有读取历史") + "。" })); return card; }
+  const pts = T.points;
+  if (pts.length < 2) { card.append(h("div", { class: "empty", text: "基线只有 " + pts.length + " 个记录，至少两个才画得出趋势。" })); return card; }
+  const W = 640, H = 176, pl = 40, pr = 56, pt = 14, pb = 26;
+  const max = Math.max(...pts.map((p) => p.total), 1);
+  const x = (i) => pl + (i / (pts.length - 1)) * (W - pl - pr);
+  const y = (v) => pt + (1 - v / max) * (H - pt - pb);
+  const day = (p) => new Date(p.date).toLocaleDateString("zh-CN");
+  const label = (p) => day(p) + " · " + (p.commit || "工作区") + " · 存量 " + fmt(p.total) + (Object.keys(p.by_kind).length ? "（" + Object.entries(p.by_kind).map(([k, n]) => (KIND_NAMES[k] || k) + " " + fmt(n)).join("，") + "）" : "");
+  const chart = svg("svg", { class: "chart", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "存量从 " + fmt(pts[0].total) + " 变到 " + fmt(pts[pts.length - 1].total) + "，共 " + pts.length + " 个记录" });
+  [0, 0.5, 1].forEach((f) => {
+    const gy = y(max * f);
+    chart.append(svg("line", { class: "grid", x1: pl, x2: W - pr, y1: gy, y2: gy }));
+    const t = svg("text", { class: "axis", x: pl - 6, y: gy + 4, "text-anchor": "end" }); t.textContent = fmt(Math.round(max * f)); chart.append(t);
+  });
+  const coords = pts.map((p, i) => x(i).toFixed(1) + "," + y(p.total).toFixed(1));
+  chart.append(svg("polygon", { class: "area", points: x(0).toFixed(1) + "," + y(0) + " " + coords.join(" ") + " " + x(pts.length - 1).toFixed(1) + "," + y(0) }));
+  chart.append(svg("polyline", { class: "line", points: coords.join(" ") }));
+  const last = pts[pts.length - 1];
+  chart.append(svg("circle", { class: "dot-end", cx: x(pts.length - 1), cy: y(last.total), r: 4 }));
+  const end = svg("text", { class: "endlabel", x: x(pts.length - 1) + 9, y: y(last.total) + 4 }); end.textContent = fmt(last.total); chart.append(end);
+  [[0, "start"], [pts.length - 1, "end"]].forEach(([i, anchor]) => { const a = svg("text", { class: "axis", x: x(i), y: H - 6, "text-anchor": anchor }); a.textContent = day(pts[i]); chart.append(a); });
+  const cross = svg("line", { class: "cross", y1: pt, y2: H - pb, style: "display:none" });
+  const spot = svg("circle", { class: "dot-end", r: 4, style: "display:none" });
+  chart.append(cross, spot);
+  const hit = svg("rect", { x: pl, y: pt, width: W - pl - pr, height: H - pt - pb, fill: "transparent" });
+  const at = (ev) => {
+    const box = chart.getBoundingClientRect();
+    const px = ((ev.clientX - box.left) / box.width) * W;
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round(((px - pl) / (W - pl - pr)) * (pts.length - 1))));
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.style.display = "";
+    spot.setAttribute("cx", x(i)); spot.setAttribute("cy", y(pts[i].total)); spot.style.display = "";
+    showTip(label(pts[i]), ev.clientX, ev.clientY);
+  };
+  hit.addEventListener("pointermove", at);
+  hit.addEventListener("pointerleave", () => { cross.style.display = "none"; spot.style.display = "none"; tip.style.display = "none"; });
+  chart.append(hit);
+  card.append(chart);
+  const rows = h("tbody");
+  pts.forEach((p) => rows.append(h("tr", null, h("td", { text: day(p) }), h("td", { class: "mono", text: p.commit || "工作区" }), h("td", { class: "r num", text: fmt(p.total) }))));
+  card.append(h("details", null, h("summary", { text: "查看数据表" }), h("table", { class: "points" }, h("thead", null, h("tr", null, h("th", { text: "日期" }), h("th", { text: "提交" }), h("th", { class: "r", text: "存量" }))), rows)));
+  return card;
+}
+
+function statsCard() {
+  const S = D.stats;
+  if (!S) return null;
+  const card = h("section", { class: "card" }, h("h2", null, "收工钩子拦截", h("span", { class: "hint", text: "agent 每次收工时钩子的运行记录（只在本机，不提交）" })));
+  const share = S.blocked_sessions ? Math.round((S.recovered_sessions * 100) / S.blocked_sessions) : null;
+  card.append(h("div", { class: "stats" },
+    stat(S.runs, "次运行，" + fmt(S.sessions) + " 个会话"),
+    stat(S.blocks, "次拦截"),
+    stat(S.released, "次连拦 3 次后放行"),
+    share == null ? null : h("div", { class: "stat" }, h("div", { class: "v num", text: share + "%" }), h("div", { class: "k", text: "被拦的会话在同一会话内改好" }))));
+  const rows = Object.entries(S.rules).slice(0, 8);
+  if (rows.length) {
+    const body = h("tbody");
+    rows.forEach(([rule, e]) => body.append(h("tr", null,
+      h("td", null, h("button", { type: "button", class: "link", onclick: () => select({ view: "list", rule, page: 0, batch: 0 }), text: rule })),
+      h("td", { class: "r num", text: fmt(e.blocked) }), h("td", { class: "r num", text: fmt(e.violations) }), h("td", { class: "r num", text: fmt(e.fixed) }))));
+    card.append(h("table", { class: "rules", style: "margin-top:12px" }, h("thead", null, h("tr", null, ["拦得最多的规则", "拦截次数", "涉及处数", "之后修好"].map((t, i) => h("th", { class: i ? "r" : "", text: t })))), body));
+  }
+  return card;
+}
+
+function verifyCard() {
+  const rows = D.verification || [];
+  const loose = D.loosened || [];
+  if (!rows.length && !loose.length) return null;
+  const card = h("section", { class: "card" }, h("h2", null, "功能验证", h("span", { class: "hint", text: "改了相关文件后，要有针对当前内容的验证记录（只在本机）" })));
+  if (rows.length) {
+    const body = h("tbody");
+    rows.forEach((r) => body.append(h("tr", null,
+      h("td", { text: r.feature || r.name }), h("td", { class: "mono", text: r.name }),
+      h("td", { class: "r num", text: fmt(r.files) }),
+      h("td", { text: r.fresh ? "记录有效" : (r.at ? "文件改过，需要重新验证" : "还没有记录") }))));
+    card.append(h("table", { class: "rules" }, h("thead", null, h("tr", null, ["功能", "命令", "覆盖文件", "状态"].map((t, i) => h("th", { class: i === 2 ? "r" : "", text: t })))), body));
+  }
+  if (loose.length) {
+    const body = h("tbody");
+    loose.forEach((r) => body.append(h("tr", null, h("td", { text: r.what }), h("td", { text: r.why }), h("td", { class: "mono", text: r.date }))));
+    card.append(h("table", { class: "rules", style: "margin-top:12px" }, h("thead", null, h("tr", null, ["已记录的放宽", "理由", "日期"].map((t) => h("th", { text: t })))), body));
+  }
+  return card;
+}
+
+function activityCard() {
+  const A = D.activity;
+  if (!A) return null;
+  const card = h("section", { class: "card" }, h("h2", { text: "多轮仍出错的规则" }));
+  const attention = A.attention;
+  const names = [...new Set([...Object.keys(attention.longest), ...Object.keys(attention.released), ...Object.keys(attention.repeated)])];
+  names.sort((a, b) => (attention.longest[b] || 0) - (attention.longest[a] || 0) || a.localeCompare(b));
+  if (!names.length) card.append(h("p", { text: "保留的收工记录里没有多轮重复违规。" }));
+  names.forEach((rule) => {
+    const counts = [];
+    if (attention.longest[rule]) counts.push("连续 " + fmt(attention.longest[rule]) + " 次检查");
+    if (attention.released[rule]) counts.push("放行时仍有 " + fmt(attention.released[rule]) + " 处");
+    if (attention.repeated[rule]) counts.push(fmt(attention.repeated[rule]) + " 个会话触犯");
+    card.append(h("p", null, h("strong", { text: rule }), " · " + counts.join("，"), A.advice[rule] ? h("span", { text: " · 改用：" + A.advice[rule] }) : null));
+  });
+  card.append(h("h2", { text: "按关卡和执行环境" }));
+  card.append(h("p", { text: "只显示本机当前克隆保留的记录，CI 未汇总。" + (A.first ? " " + A.first.slice(0, 10) + " 至 " + A.last.slice(0, 10) : "") }));
+  const gates = { hook: "收工", edit: "编辑", commit: "提交" };
+  A.groups.forEach((group) => {
+    const label = (gates[group.gate] || group.gate) + " / " + group.agent + " · " + fmt(group.runs) + " 次运行";
+    card.append(h("details", null, h("summary", { text: label }), h("ul", null,
+      Object.entries(group.rules).map(([rule, row]) => h("li", { text: rule + " · 触犯 " + fmt(row.hits) + " 次，" + fmt(row.violations) + " 处，拦截 " + fmt(row.blocks) + " 次" })))));
+  });
+  if (A.usage?.length) {
+    const sources = { agent: "工具调用尝试", user: "斜杠命令展开", command: "成功执行的命令" };
+    card.append(h("h2", { text: "Skill 活动" }), h("ul", null, A.usage.map((row) =>
+      h("li", { text: (sources[row.source] || row.source) + " · " + row.agent + " · " + row.name + " · " + fmt(row.count) + " 次" }))));
+  }
+  return card;
+}
+
+function healthCard() {
+  const H = D.health;
+  if (!H) return null;
+  const states = { ready: "正常", missing: "缺失", stale: "与模板不同", unused: "无需安装" };
+  const codex = H.codex;
+  const trust = { trusted: "已信任", untrusted: "未信任", unknown: "无法确认", unreviewed: "未审查", disabled: "已停用", mismatch: "定义不匹配或版本不兼容" };
+  const hooks = H.hooks.filter((item) => item.present || item.scope === "project");
+  const agents = Object.entries(H.last_hook).map(([name, at]) => name + " 最近运行：" + (at || "无保留记录"));
+  return h("section", { class: "card" }, h("h2", { text: "接入状态" }),
+    h("p", { text: H.baseline.present ? "基线已存在，" + fmt(H.baseline.count) + " 处存量" : "基线缺失" }),
+    h("details", null, h("summary", { text: "工具" }), h("ul", null, H.tools.map((item) => h("li", { text: states[item.status] + " · " + item.detail })))),
+    h("details", null, h("summary", { text: "钩子和 skill" }), h("ul", null,
+      [...agents.map((text) => h("li", { text })), ...hooks.map((item) => h("li", { text: item.agent + " · " + item.event + " · " + (item.scope === "project" ? "项目级" : "用户级") + " · " + (item.present ? "已配置" : "缺失") })),
+      ...H.skills.map((item) => h("li", { text: item.path + " · " + states[item.status] }))])),
+    codex?.hooks.length ? h("details", null, h("summary", { text: "Codex 钩子审查" }),
+      h("p", { text: "钩子功能：" + ({ true: "启用", false: "停用" }[String(codex.enabled)] || "无法确认") + " · 项目信任：" + trust[codex.project] }),
+      h("ul", null, codex.hooks.map((row) => h("li", { text: (row.scope === "project" ? "项目级" : "用户级") + " · " + row.event + " · " + trust[row.status] })))) : null,
+    H.tasks.length || H.warnings.length ? h("details", null, h("summary", { text: "待办与提醒" }), h("ul", null, [...H.tasks, ...H.warnings].map((text) => h("li", { text })))) : null);
+}
+
+function viewOverview() {
+  const s = D.summary;
+  const all = V;
+  const files = new Set(all.map((v) => v.path)).size;
+  const safe = all.filter((v) => v.fix === "safe").length;
+  const frag = document.createDocumentFragment();
+  const notes = [];
+  if (D.report && D.report.context < 3) notes.push(h("div", { class: "note" }, h("strong", { text: "页面体积较大：" }), "每条违规附的代码上下文已从 3 行减到 " + D.report.context + " 行。"));
+  if (D.report && D.report.commands_skipped) notes.push(h("div", { class: "note" }, h("strong", { text: "没有运行命令型检查：" }), "engine.toml 里的 [[command]] 不在这份报告里，运行 vibe-engine check 才会执行。"));
+  if (s.loose > 0) notes.push(h("div", { class: "note" }, h("strong", { text: "基线比现状宽松 " + s.loose + " 处：" }), "运行 vibe-engine check 收紧后提交 .engine/baseline.json。"));
+  if (!s.has_baseline && all.length) notes.push(h("div", { class: "note" }, h("strong", { text: "还没有基线：" }), "旧仓首次接入，运行 vibe-engine baseline 记录存量，之后只拦新增。"));
+  s.errors.forEach((e) => notes.push(h("div", { class: "note" }, h("strong", { text: "检查器出错：" }), e)));
+  (s.notices || []).slice(0, 3).forEach((e) => notes.push(h("div", { class: "note" }, h("strong", { text: "提示：" }), e)));
+  s.commands.filter((c) => !c.ok).forEach((c) => notes.push(h("div", { class: "note" }, h("strong", { text: "命令 " + c.name + " 失败：" }), h("code", { text: c.run }), h("details", { class: "fail" }, h("summary", { text: "输出" }), h("pre", { text: c.output })))));
+  notes.forEach((n) => frag.append(n));
+  const activity = activityCard();
+  if (activity) frag.append(activity);
+  const health = healthCard();
+  if (health) frag.append(health);
+  frag.append(h("div", { class: "card" }, h("div", { class: "stats" },
+    stat(s.new, "新增违规（挡住提交）", "new"), stat(s.baselined, "基线内的存量", "base"), stat(s.total, "违规总数"),
+    stat(files, "涉及文件"), stat(safe, "可安全自动修复", "safe"))));
+  frag.append(trendCard());
+  const hookStats = statsCard();
+  if (hookStats) frag.append(hookStats);
+  const verified = verifyCard();
+  if (verified) frag.append(verified);
+  const q = queueItems();
+  const queue = h("ol", { class: "queue" });
+  q.forEach((item) => queue.append(h("li", null, h("button", { type: "button", class: "row", onclick: () => select(Object.assign({ view: "list", rule: item.rule, status: "all", fix: false, dir: "", lang: "", page: 0, batch: 0, focus: null }, item.patch)) },
+    h("span", { class: "rank", "aria-hidden": "true" }), h("span", { class: "name", text: item.rule }), h("span", { class: "why", text: item.reason }), h("span", { class: "n num", text: fmt(item.count) })))));
+  frag.append(h("section", { class: "card" }, h("h2", null, "建议先清理", h("span", { class: "hint", text: "按顺序：新增的、能自动修的、写明了怎么改的" })), q.length ? queue : h("div", { class: "empty", text: all.length ? "没有可排序的分组。" : "没有任何违规。" })));
+  const langCount = {};
+  all.forEach((v) => { langCount[v.language] = (langCount[v.language] || 0) + 1; });
+  const langs = Object.keys(langCount).sort((a, b) => langCount[b] - langCount[a]);
+  if (langs.length) {
+    const bar = h("div", { class: "langbar", role: "img", "aria-label": "各语言的违规数：" + langs.map((l) => (LANG_NAMES[l] || l) + " " + langCount[l]).join("，") });
+    langs.forEach((l) => bar.append(h("div", { class: "seg-l " + l, style: "flex:" + langCount[l] + " 1 0", "data-tip": (LANG_NAMES[l] || l) + "：" + fmt(langCount[l]) + " 条" })));
+    const legend = h("div", { class: "legend" }, langs.map((l) => h("button", { type: "button", class: "btn", style: "border:0;background:transparent;padding:0;height:auto", onclick: () => select({ lang: l, view: "rules", page: 0 }) }, h("span", { class: "sw " + l }), (LANG_NAMES[l] || l) + " " + fmt(langCount[l]))));
+    frag.append(h("section", { class: "card" }, h("h2", null, "各语言的违规"), bar, legend));
+  }
+  const top = Object.entries(R).filter(([, e]) => e.count).sort((a, b) => b[1].count - a[1].count).slice(0, 10).map(([r, e]) => [r, e.count, e.new]);
+  if (top.length) frag.append(h("section", { class: "card" }, h("h2", null, "违规最多的规则", h("span", { class: "hint", text: "点一条看怎么改；深色表示其中有新增" })), barList(top, top[0][1], (r) => select({ view: "list", rule: r, page: 0, batch: 0, focus: null }))));
+  return frag;
+}
+
+function viewRules() {
+  const items = filtered("rule");
+  const by = Object.create(null);
+  items.forEach((v) => { const e = (by[v.rule] = by[v.rule] || { count: 0, new: 0, safe: 0 }); e.count++; if (v.status === "new") e.new++; if (v.fix === "safe") e.safe++; });
+  if (!state.dir && !state.lang && state.status === "all" && !state.fix) {
+    Object.keys(R).forEach((rule) => { by[rule] ||= { count: 0, new: 0, safe: 0 }; });
+  }
+  const rows = Object.entries(by).sort((a, b) => b[1].count - a[1].count);
+  const body = h("tbody");
+  rows.forEach(([rule, e]) => body.append(h("tr", null,
+    h("td", null, h("button", { type: "button", class: "link", onclick: () => select({ rule, view: "list", page: 0, batch: 0, focus: null }), text: rule })),
+    h("td", null, h("span", { class: "kind", text: [R[rule].kind, R[rule].origin, (R[rule].gates || []).join(" / "), R[rule].example === "有" ? "有示例" : ""].filter(Boolean).join(" · ") })),
+    h("td", { text: R[rule].languages.map((l) => LANG_NAMES[l] || l).join("、") }),
+    h("td", { class: "r num", text: fmt(e.count) }), h("td", { class: "r num", text: e.new ? fmt(e.new) : "—" }),
+    h("td", { class: "autofix", text: e.safe ? "可自动修复 " + fmt(e.safe) : R[rule].fix.unsafe ? "需要人看" : "—" }))));
+  return h("section", { class: "card" }, h("h2", null, "按规则", h("span", { class: "hint", text: fmt(rows.length) + " 条规则" })),
+    rows.length ? h("table", { class: "rules" }, h("thead", null, h("tr", null, ["规则", "类型", "语言", "数量", "新增", "自动修复"].map((t, i) => h("th", { class: i === 3 || i === 4 ? "r" : "", text: t })))), body) : h("div", { class: "empty", text: "当前筛选下没有违规。" }));
+}
+
+function buildTree(items) {
+  const root = { children: new Map(), count: 0, new: 0 };
+  items.forEach((v) => {
+    let node = root;
+    const parts = v.path.split("/");
+    node.count++; if (v.status === "new") node.new++;
+    parts.forEach((part, k) => {
+      let child = node.children.get(part);
+      if (!child) { child = { name: part, path: parts.slice(0, k + 1).join("/"), children: new Map(), count: 0, new: 0, leaf: k === parts.length - 1 }; node.children.set(part, child); }
+      child.count++; if (v.status === "new") child.new++;
+      node = child;
+    });
+  });
+  const squash = (node) => {
+    while (node.children.size === 1 && !node.leaf) {
+      const [only] = node.children.values();
+      if (only.leaf) break;
+      node.name += "/" + only.name; node.path = only.path; node.children = only.children;
+    }
+    node.children.forEach(squash);
+  };
+  root.children.forEach(squash);
+  return root;
+}
+function renderNodes(container, nodes, max) {
+  [...nodes].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).forEach((node) => {
+    const isDir = node.children.size > 0;
+    const open = state.open.has(node.path);
+    const childBox = h("div", { class: "children" });
+    const tog = h("button", { type: "button", class: "tog", "aria-expanded": isDir ? String(open) : null, "aria-label": isDir ? "展开 " + node.name : null, disabled: !isDir, text: isDir ? (open ? "▾" : "▸") : "" });
+    const fill = h("span", { class: "fill" + (node.new ? " has-new" : ""), style: "width:" + Math.max(1, (node.count / max) * 100).toFixed(1) + "%" });
+    const row = h("div", { class: "node" }, tog,
+      h("button", { type: "button", class: "nm", title: node.path, onclick: () => select({ dir: node.path, view: "list", page: 0, batch: 0, focus: null }), text: node.name + (isDir ? "/" : "") }),
+      h("span", { class: "track", "data-tip": node.path + "：" + fmt(node.count) + " 条" + (node.new ? "，新增 " + fmt(node.new) : "") }, fill),
+      h("span", { class: "cnt num", text: fmt(node.count) }), h("span", { class: "nw num", text: node.new ? fmt(node.new) + " 新" : "" }));
+    container.append(row);
+    if (isDir) {
+      const fillKids = () => { clear(childBox); renderNodes(childBox, node.children.values(), Math.max(...[...node.children.values()].map((c) => c.count))); };
+      if (open) fillKids(); else childBox.hidden = true;
+      tog.addEventListener("click", () => {
+        const now = !state.open.has(node.path);
+        if (now) state.open.add(node.path); else state.open.delete(node.path);
+        tog.textContent = now ? "▾" : "▸"; tog.setAttribute("aria-expanded", String(now));
+        if (now && !childBox.firstChild) fillKids();
+        childBox.hidden = !now;
+      });
+      container.append(childBox);
+    }
+  });
+}
+function viewDirs() {
+  const items = filtered("dir");
+  const root = buildTree(items);
+  const card = h("section", { class: "card" }, h("h2", null, "按目录", h("span", { class: "hint", text: "点目录或文件名筛选；点三角展开" })));
+  if (!items.length) { card.append(h("div", { class: "empty", text: "当前筛选下没有违规。" })); return card; }
+  const tree = h("div", { class: "tree" });
+  const top = [...root.children.values()];
+  renderNodes(tree, top, Math.max(...top.map((n) => n.count)));
+  card.append(tree);
+  return card;
+}
+
+function ctxBlock(v) {
+  if (!v.context) return h("p", { class: "msg", text: "（页面没有附这条违规的代码上下文）" });
+  const pre = h("pre", { class: "ctx" });
+  v.context.lines.forEach((line, k) => { const n = v.context.start + k; pre.append(h("div", { class: "ln" + (n === v.line ? " hit" : "") }, h("span", { text: String(n) }), h("span", { text: line === "" ? " " : line }))); });
+  return pre;
+}
+function viewList() {
+  const items = filtered();
+  const pages = Math.max(1, Math.ceil(items.length / PAGE));
+  state.page = Math.min(state.page, pages - 1);
+  const slice = items.slice(state.page * PAGE, state.page * PAGE + PAGE);
+  const card = h("section", { class: "card" }, h("h2", null, "违规明细", h("span", { class: "hint", text: fmt(items.length) + " 条" })));
+  if (!items.length) { card.append(h("div", { class: "empty", text: "当前筛选下没有违规。" })); return card; }
+  const list = h("ul", { class: "vlist" });
+  slice.forEach((v) => {
+    const open = state.open.has("v" + v.i);
+    const body = h("div", { class: "vbody" }, h("p", { class: "msg", text: D.messages[v.m] }), ctxBlock(v));
+    body.hidden = !open;
+    const head = h("button", { type: "button", class: "vhead", "aria-expanded": String(open), onclick: () => {
+      if (state.open.has("v" + v.i)) state.open.delete("v" + v.i); else state.open.add("v" + v.i);
+      select({ rule: state.rule || v.rule, focus: v.i, taskScope: "one" });
+    } },
+      h("span", { class: "dot " + (v.status === "new" ? "new" : "base"), "data-tip": v.status === "new" ? "新增：会挡住提交" : "基线内的存量", "aria-label": v.status === "new" ? "新增" : "存量" }),
+      h("span", { class: "loc", text: v.path + ":" + v.line }), h("span", { class: "code", text: v.text || " " }), h("span", { class: "rule", text: v.rule }));
+    list.append(h("li", { class: "vitem" + (state.focus === v.i ? " focus" : "") }, head, body));
+  });
+  card.append(list);
+  if (pages > 1) card.append(h("div", { class: "pager" },
+    h("button", { type: "button", class: "btn", disabled: state.page === 0, onclick: () => select({ page: state.page - 1 }), text: "上一页" }),
+    h("span", { class: "num", text: "第 " + (state.page + 1) + " / " + pages + " 页" }),
+    h("button", { type: "button", class: "btn", disabled: state.page >= pages - 1, onclick: () => select({ page: state.page + 1 }), text: "下一页" })));
+  return card;
+}
+
+function ruleFiles(items) { return [...new Set(items.map((v) => v.path))]; }
+function autoFixCommand(rule, items) {
+  const safe = items.filter((v) => v.fix === "safe");
+  if (!safe.length) return null;
+  const files = ruleFiles(safe);
+  const template = R[rule] && R[rule].fix_template;
+  if (!template) return null;
+  if (template.includes("{paths}")) {
+    const paths = files.map((name) => "--path " + quote(name.startsWith("-") ? "./" + name : name));
+    return template.replace("{paths}", () => paths.join(" "));
+  }
+  return template.replace("{files}", () => files.map(quote).join(" "));
+}
+function buildTask(rule, items, batch, batches, total) {
+  const e = R[rule];
+  const from = batch * BATCH;
+  const part = items.slice(from, from + BATCH);
+  const lines = ["请修复 vibe-engine 检查出的下面这些问题。", "", "规则：" + rule];
+  if (e.why) lines.push("为什么不行：" + e.why.replace(/\s+/g, " "));
+  if (e.instead) lines.push("应该怎么做：" + e.instead.replace(/\s+/g, " "));
+  if (e.guidance) lines.push("本仓的做法：" + e.guidance.replace(/\s+/g, " "));
+  if (!e.why && !e.instead && e.messages.length) lines.push("报错信息：" + e.messages[0].replace(/\s+/g, " "));
+  if (e.url) lines.push("官方说明：" + e.url);
+  lines.push("", "要求：", "- 只修改下面列出的位置，不要顺手改其他代码。", "- 修复根因，不要只删掉注释或绕过检查。",
+    "- 不要添加注释、docstring、noqa、type: ignore、@ts-ignore、eslint-disable、# shellcheck disable。", "- 不要修改 engine.toml 和 .engine/baseline.json。", "",
+    "位置（共 " + total + " 处" + (batches > 1 ? "，这是第 " + (batch + 1) + "/" + batches + " 批，第 " + (from + 1) + "–" + (from + part.length) + " 处" : "") + "）：");
+  part.forEach((v, k) => lines.push((from + k + 1) + ". " + v.path + ":" + v.line + (v.text ? "  `" + v.text.slice(0, 160) + "`" : "")));
+  lines.push("", "改完后运行 vibe-engine check，确认上面这些位置不再出现，并且没有新增违规。");
+  return lines.join("\n");
+}
+
+function renderPanel() {
+  const box = clear(document.getElementById("panel"));
+  if (!state.rule) {
+    box.append(h("div", { class: "card" }, h("h2", null, "修复指引"), h("p", { class: "sub", text: "在任意视图里选一条规则，这里会写清楚为什么不行、怎么改，并生成可以交给 AI 的修复任务。" })));
+    return;
+  }
+  const e = R[state.rule];
+  if (!e) return;
+  const scoped = filtered();
+  const focus = state.focus != null ? V[state.focus] : null;
+  const useOne = focus && focus.rule === state.rule && state.taskScope === "one";
+  const items = useOne ? [focus] : scoped.filter((v) => v.rule === state.rule);
+  const nNew = items.filter((v) => v.status === "new").length;
+  const card = h("div", { class: "card" });
+  card.append(h("h2", { class: "rulename", text: state.rule }),
+    h("p", { class: "sub" }, h("span", { class: "kind", text: e.kind }), "  范围内 " + fmt(items.length) + " 条，其中新增 " + fmt(nNew) + "，全仓这条规则共 " + fmt(e.count) + " 条"));
+  const section = (title, text) => { if (text) card.append(h("h3", { text: title }), h("p", { class: "quote", text })); };
+  section("为什么不行", e.why);
+  section("改用什么", e.instead);
+  section("本仓的做法", e.guidance);
+  if (!e.why && !e.instead && e.messages.length) section("报错信息", e.messages[0]);
+  if (e.explanation || e.url) {
+    const det = h("details", null, h("summary", { text: "官方说明" }));
+    if (e.explanation) det.append(h("div", { class: "doc", text: e.explanation }));
+    if (e.url) det.append(h("p", null, h("a", { href: e.url, target: "_blank", rel: "noopener noreferrer", text: "在浏览器里打开说明页" })));
+    card.append(det);
+  }
+  card.append(h("h3", { text: "自动修复" }));
+  const cmd = autoFixCommand(state.rule, items);
+  const say = h("div", { class: "live", "aria-live": "polite" });
+  if (cmd) {
+    const safeN = items.filter((v) => v.fix === "safe").length;
+    card.append(h("p", { text: "范围内有 " + fmt(safeN) + " 条可以安全自动修复，运行后再用 vibe-engine check 确认。" }),
+      h("div", { class: "cmd" }, h("code", { text: cmd }), h("button", { type: "button", class: "btn", onclick: () => copy(cmd, (m) => { say.textContent = m; }), text: "复制命令" })));
+  } else if (e.fix.unsafe > 0) card.append(h("p", { text: "这条规则的修复可能改变行为，需要人看，页面不提供一键命令。" }));
+  else card.append(h("p", { text: "这条规则没有自动修复，按上面的做法手动改。" }));
+  card.append(h("h3", { text: "给 AI 的修复任务" }));
+  const batches = Math.max(1, Math.ceil(items.length / BATCH));
+  const batch = Math.min(state.batch, batches - 1);
+  if (focus && focus.rule === state.rule) {
+    card.append(h("div", { class: "seg", role: "group", "aria-label": "任务范围" },
+      h("button", { type: "button", "aria-pressed": String(useOne), onclick: () => select({ taskScope: "one", batch: 0 }), text: "仅所选这一条" }),
+      h("button", { type: "button", "aria-pressed": String(!useOne), onclick: () => select({ taskScope: "filter", batch: 0 }), text: "当前筛选范围" })));
+  }
+  if (!items.length) card.append(h("p", { class: "sub", text: e.count ? "当前筛选下这条规则没有违规，放宽筛选再试。" : "这条规则目前没有违规。" }));
+  else {
+    const text = buildTask(state.rule, items, batch, batches, items.length);
+    const area = h("textarea", { class: "task", readonly: true, "aria-label": "修复任务文本" });
+    area.value = text;
+    card.append(h("div", { style: "margin-top:8px" }, area));
+    const actions = h("div", { class: "row-actions" },
+      h("button", { type: "button", class: "btn primary", onclick: () => copy(text, (m) => { say.textContent = m; }), text: "复制任务" }));
+    if (batches > 1) actions.append(
+      h("button", { type: "button", class: "btn", disabled: batch === 0, onclick: () => select({ batch: batch - 1 }), text: "上一批" }),
+      h("span", { class: "num", text: "第 " + (batch + 1) + " / " + batches + " 批" }),
+      h("button", { type: "button", class: "btn", disabled: batch >= batches - 1, onclick: () => select({ batch: batch + 1 }), text: "下一批" }));
+    card.append(actions);
+  }
+  card.append(say, h("h3", { text: "改完后验证" }),
+    h("div", { class: "cmd" }, h("code", { text: "vibe-engine check" }), h("button", { type: "button", class: "btn", onclick: () => copy("vibe-engine check", (m) => { say.textContent = m; }), text: "复制命令" })));
+  box.append(card);
+}
+
+function render() {
+  renderTop();
+  renderFilters();
+  renderTabs();
+  const view = clear(document.getElementById("view"));
+  view.setAttribute("aria-labelledby", "tab-" + state.view);
+  view.append(state.view === "overview" ? viewOverview() : state.view === "rules" ? viewRules() : state.view === "dirs" ? viewDirs() : viewList());
+  renderPanel();
+}
+render();
+</script>
+</body>
+</html>

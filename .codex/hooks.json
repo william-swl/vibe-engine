@@ -1,0 +1,39 @@
+{
+  "description": "vibe-engine：agent 结束前运行检查",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "vibe-engine hook stop",
+            "timeout": 120,
+            "statusMessage": "vibe-engine 检查"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "vibe-engine hook prompt",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "vibe-engine hook session",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

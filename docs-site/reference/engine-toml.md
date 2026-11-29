@@ -1,0 +1,188 @@
+# `engine.toml` 配置参考
+
+每个仓库根目录放一份 `engine.toml`。引擎对字段名执行严格校验——**字段拼错会直接报 `ConfigError`（退出码 2），不会被静默忽略。**
+
+```mermaid
+flowchart TD
+    T["engine.toml"] --> A["顶层<br/>paths · exclude · source_roots<br/>languages · extends"]
+    T --> B["[rules]<br/>循环依赖 · 注释 · docstring · 屏蔽"]
+    T --> C["[ruff] · [mypy] · [shellcheck] · [docs]<br/>语言与文档检查器"]
+    T --> D["[hook]<br/>收工钩子行为"]
+    T --> E["[[banned]] · [[boundary]] · [[guidance]]<br/>自定义规则与指引"]
+    T --> F["[[command]]<br/>动态命令与功能验证"]
+    T --> G["[[frozen]] · [[loosened]]<br/>路径冻结与放宽留痕"]
+```
+
+## TOML 语法说明：单括号 `[table]` 与双括号 `[[array]]`
+
+`engine.toml` 遵循标准 TOML 语法：
+
+- **单括号 `[rules]`、`[ruff]`、`[mypy]`、`[hook]` 是普通表（Table / 键值对对象）**：全局唯一，里面放的是一组单例开关配置。
+- **双括号 `[[command]]`、`[[banned]]`、`[[boundary]]`、`[[guidance]]`、`[[frozen]]`、`[[loosened]]` 是表数组（Array of Tables / 对象列表）**：因为一个仓库里可以有多条禁用规则、多个测试命令、多条放宽记录，每写一个双括号块就代表往列表里追加一个元素。
+
+等价的 JSON 结构对照如下：
+
+```toml
+# TOML 写法
+[rules]
+no_suppression = true
+
+[[command]]
+name = "tests"
+run = "pytest"
+
+[[command]]
+name = "typecheck"
+run = "npm run typecheck"
+```
+
+```json
+// 解析后的等价 JSON 结构
+{
+  "rules": { "no_suppression": true },
+  "command": [
+    { "name": "tests", "run": "pytest" },
+    { "name": "typecheck", "run": "npm run typecheck" }
+  ]
+}
+```
+
+---
+
+## 顶层字段
+
+| 字段 | 含义 | 默认值 |
+| --- | --- | --- |
+| `paths` | 要检查的源码路径列表 | `["."]` |
+| `exclude` | 排除的路径列表 | `[]` |
+| `source_roots` | Python 包根目录，用来把文件路径换算成模块名 | `["src", "."]` |
+| `languages` | 启用的语言：`python`、`shell`、`js`；不写则启用全部 | 全部 |
+| `extends` | 共享规则来源，见 [共享规则](../guides/shared-rules.md) | `[]` |
+
+## `[rules]`
+
+| 字段 | 含义 | 省略字段时的默认值 |
+| --- | --- | --- |
+| `import_cycles` | `"on"` 启用 Python、JS/TS 仓内运行时循环依赖检查，`"off"` 关闭（`strict` 档为 `"on"`） | `"off"` |
+| `comment_ban` | 禁止普通注释和 Python 裸字符串（豁免格式严格的工具指令，见 [屏蔽与注释](../concepts/comments-and-suppressions.md)） | `true`。`balanced` 模板显式写入 `false` |
+| `comment_exclude` | 不检查注释禁令的路径（仅影响 `comment_ban`），如 `["tests", "docs"]` | `[]` |
+| `docstrings` | `"allow"` 全部放行；`"public"` 仅放行公开接口；`"ban"` 全部禁止 | `"allow"` |
+| `no_suppression` | 禁止 `noqa`、`type: ignore`、`pragma: no cover`、`@ts-ignore`、`eslint-disable`、`# shellcheck disable` 等就地屏蔽 | `true` |
+| `allow_comment_patterns` | 额外允许的注释正则列表，如 `["Copyright"]` | `[]` |
+
+## `[ruff]`
+
+| 字段 | 含义 | 默认值 |
+| --- | --- | --- |
+| `enabled` | 是否运行 Ruff | `true` |
+| `select` | 启用的类别；写 `"repo"` 则改用本仓自己的 Ruff 配置 | `["F", "E9", "B", "PLE"]` |
+| `extend_select` | 在 `select` 之外追加的类别，如 `["SIM", "UP", "PT"]` | `[]` |
+
+## `[mypy]`
+
+| 字段 | 含义 | 默认值 |
+| --- | --- | --- |
+| `enabled` | 启用原生 Python 类型检查（诊断进基线、只拦新增） | `false` |
+| `command` | 目标项目的 Mypy 启动命令，如 `".venv/bin/python -m mypy"`（支持引号分词，不执行 shell 语法） | 依次查找装有 Mypy 的 `.venv`、`venv`，再查 `PATH` 上的 `mypy` |
+| `targets` | 传给 Mypy 的仓内 Python 目录或文件（归入基线的诊断仍须满足 `paths` 和 `exclude`） | `paths` |
+| `gates` | 运行类型检查的关卡 | `["commit", "ci"]` |
+| `timeout` | 单次 Mypy 进程最长运行秒数 | `300` |
+
+## `[shellcheck]`
+
+| 字段 | 含义 | 默认值 |
+| --- | --- | --- |
+| `enabled` | 是否运行 ShellCheck（`.zsh` 自动跳过） | `true` |
+| `severity` | 最低严重度：`error`、`warning`、`info`、`style` | `"info"` |
+
+## `[hook]`
+
+| 字段 | 含义 | 默认值 |
+| --- | --- | --- |
+| `autofix` | 收工前先自动修掉本轮改动文件中可安全修复的违规再检查（默认关，原因见 [自动修复](../concepts/autofix-and-linters.md)） | `false` |
+| `on_edit` | 改完单文件立即检查（仅 Claude Code） | `true` |
+| `receipt` | 通过时的回执输出：`"changes"`、`"always"`、`"never"` | `"changes"` |
+
+## `[[banned]]`
+
+禁用某种微观写法。必须恰好写五种形式之一（`api`、`command`、`import`、`call`、`pattern`），并与 `lang` 匹配，详见 [规则体系](../concepts/rules.md)。
+
+| 字段 | 含义 |
+| --- | --- |
+| `api` / `command` / `import` / `call` / `pattern` | 被禁写法，五选一 |
+| `names` | 配合 `import`，仅拦截这些具名导入（JS/TS） |
+| `name` | 配合 `pattern`，规则名（必填） |
+| `why` | **必填**：为什么禁 |
+| `instead` | **必填**：改用什么（不能与 `why` 相同） |
+| `paths` | 只在这些路径下生效 |
+| `except_paths` | 这些路径除外 |
+| `lang` | 作用语言，默认 `"python"` |
+| `bad`、`good` | 供 `rules verify` 自证的正反样例 |
+| `example_extension` | 仅 `lang = "js"` 可用，默认 `".js"`；TypeScript 示例可设为 `".ts"` 或 `".tsx"` |
+
+## `[[boundary]]`
+
+禁止模块/目录间的违规依赖方向（支持 Python 和 JS/TS，不支持 Shell）。
+
+| 字段 | 含义 |
+| --- | --- |
+| `source` | 受约束的模块或目录 |
+| `forbidden` | 不得导入的模块、目录或包名列表 |
+| `why`、`instead` | **必填** |
+| `lang` | 默认 `"python"`，JS/TS 写 `"js"` |
+| `bad`、`good` | 供 `rules verify` 自证的正反样例 |
+| `example_extension` | 仅 `lang = "js"` 可用，默认 `".js"`；TypeScript 示例可设为 `".ts"` 或 `".tsx"` |
+
+## `[[guidance]]`
+
+给已有规则名或前缀（如 `ruff:BLE001`、`mypy:union-attr`、`shellcheck:SC2086`）外挂本仓推荐改法。
+
+| 字段 | 含义 |
+| --- | --- |
+| `rule` | 规则名或前缀（多条匹配时取最长前缀） |
+| `instead` | 本仓遇到该报错时的正确写法 |
+
+## `[[command]]`
+
+运行外部动态命令或测试，退出码非 0 即失败（不进基线，不需要 `why`/`instead`）。
+
+| 字段 | 含义 | 默认值 |
+| --- | --- | --- |
+| `name` | 命令名称 | **必填** |
+| `run` | 要执行的命令 | **必填** |
+| `gates` | 在哪些关卡运行：`hook`、`commit`、`ci`。不带 `--gate` 的 `vibe-engine check` 执行所有配置的命令 | `["commit", "ci"]` |
+| `timeout` | 超时秒数 | `120` |
+| `files` | 仅在改动匹配文件时触发（影响 `hook` 与 `verify` 范围），通配规则见 [功能验证](../guides/verification.md) | 无 |
+| `feature` | 对应的功能名称（用于 `docs/feature-map.md` 核对） | 无 |
+| `verify` | `true` 表示开启基于文件内容哈希的功能验证 | `false` |
+
+## `[[frozen]]`
+
+冻结仓内文件或目录，修改/删除/移动/新增均会被收工钩子和 CI `guard` 拦截。详见 [放宽与冻结](../guides/loosening-and-frozen.md)。
+
+| 字段 | 含义 |
+| --- | --- |
+| `paths` | **必填**：冻结的文件或通配路径列表 |
+| `why`、`instead` | **必填** |
+| `until` | 可选：`YYYY-MM-DD`（有效至该日期在本地时区结束） |
+
+## `[[loosened]]`
+
+记录对规则/命令/基线的显式放宽，详见 [放宽与冻结](../guides/loosening-and-frozen.md)。
+
+| 字段 | 含义 |
+| --- | --- |
+| `what` | 拦截报告中那一行的原文 |
+| `why` | 放宽原因 |
+| `date` | 日期字符串，格式为 `YYYY-MM-DD` |
+
+## `[docs]`
+
+可选的仓内 Markdown 链接检查，默认关闭。详见 [文档与代码同步](../guides/docs-sync.md)。
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `enabled` | `false` | 启用 Markdown 链接检查 |
+| `paths` | `["docs", "README.md"]` | 检查的文档路径（与顶层源码 `paths` 独立） |
+| `exclude` | `[]` | 排除的文档路径 |
+| `absolute` | `"resolve"` | `"resolve"` 只报告能找到仓内候选目标的 `/` 链接；`"ban"` 同时报告找不到候选的 `/` 链接 |

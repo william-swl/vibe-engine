@@ -1,0 +1,175 @@
+# 命令
+
+每条命令都可以用 `--help` 查看完整参数。支持 `--root` 的子命令可显式指定项目根目录，例如 `vibe-engine check --root ./project`。省略时从当前目录向上查找 `engine.toml`。
+
+```mermaid
+flowchart TD
+    CE(["vibe-engine"]) --> S["接入与环境<br/>init · install-hooks · doctor · commands"]
+    CE --> C["检查<br/>check · fix"]
+    CE --> B["基线<br/>baseline · guard"]
+    CE --> R["规则<br/>rule · rules"]
+    CE --> V["验证<br/>verify"]
+    CE --> O["观察<br/>report · stats · feedback"]
+    CE --> H["供 agent 调用<br/>hook"]
+```
+
+## 接入与环境
+
+### init
+
+在一个仓里接入配置和三个关卡，可重复运行。
+
+| 选项 | 作用 |
+| --- | --- |
+| `--baseline` | 同时把现有违规记成基线 |
+| `--profile minimal\|balanced\|strict` | 选规则的严格程度，见 [快速开始](../getting-started.md) |
+| `--agents claude,codex` | 为哪些 agent 接入钩子和 skill；不写则按仓里已有的 `.claude`、`.codex`、`AGENTS.md` 判断，都没有就两个都接 |
+| `--install-spec 来源` | 生成 CI 工作流时 `pip install` 用的来源，例如 `git+https://…` |
+| `--force` | 覆盖已有的 CI 工作流 |
+| `--with-mypy` | 显式接入 Mypy，记录现有类型违规。已有 `uv.lock` 且项目环境找不到 Mypy 时，使用 `uv add --dev mypy` |
+| `--package 名称` | 指定安装 Mypy 的 uv 工作区成员 |
+| `--with-mypy --dry-run` | 预览配置和依赖安装命令 |
+
+首次运行时，如果项目已有 Mypy 配置和可执行的 Mypy，`init` 会自动绑定。首次生成配置时，`strict` 或已绑定 Mypy 的 Python 项目启用 Ruff 的 `ANN001` 和 `ANN201`。检测到 pytest 时，`strict` 启用整个 `PT` 类别，其他档位启用选定的 `PT` 规则。已有配置保留，可以用 `doctor` 查看待办。
+
+`init` 会创建或更新：
+
+| 产物 | 作用 |
+| --- | --- |
+| `engine.toml` | 本仓的规则配置，已存在则保留 |
+| `.claude/settings.json` 的 Stop、UserPromptSubmit、SessionStart、PostToolUse 钩子 | Claude Code：会话开始时输出本仓的规则摘要；每轮开始时记下当时的改动；改完一个文件立刻检查它；收工前跑检查，未通过就拦住并把报告交给 agent |
+| `.codex/hooks.json` | 同上，给 Codex，但没有“改完文件就检查”（Codex 的文档没写编辑后钩子的文件路径字段） |
+| `.engine/.gitignore` | 将报告 `report.html`、事件日志 `events.jsonl` 及其锁文件和验证记录目录 `evidence/` 排除出 Git |
+| `.githooks/pre-commit` 和 `core.hooksPath` | git 提交前跑检查 |
+| `.github/workflows/vibe-engine.yml` | 只有给了 `--install-spec` 才生成 |
+| `.claude/skills/` 和 `.agents/skills/` 下的 `correction-to-rule`、`verify-feature` | 引导 agent 把纠正写成规则、为功能补验证的 skill，每次 `init` 都会更新 |
+| `docs/feature-map.md` | 功能地图模板（每个功能一节，写验证命令），已存在则保留 |
+
+`init` 不会修改 AGENTS.md。没有钩子的场景由提交关卡和 CI 兜底。
+
+??? info "提交关卡的钩子文件怎么写，会不会覆盖你自己的"
+    - 本仓已用 pre-commit 框架时，只打印要加的片段。
+    - `.githooks/pre-commit` 只有在不存在、或内容和引擎生成的完全一致时才会被写入；里面有你自己加的命令就原样保留。
+    - 仓库在 `.git/hooks` 里已有可执行的钩子时，不改 `core.hooksPath`（改了会停用它们），而是把提交检查装进 `.git/hooks/pre-commit`；那里已有 pre-commit 就不动，只提示手动加一行。
+    - `core.hooksPath` 写在 `.git/config` 里，不随仓库同步，**每个新克隆需重新运行 `vibe-engine init`**。
+
+### install-hooks
+
+把全部钩子装到用户级配置（`~/.claude/settings.json`、`~/.codex/hooks.json`），对所有仓生效。`--dry-run` 只显示会改什么。
+
+### doctor
+
+检查环境，并给出能直接照做的提示：
+
+- 引擎用的 Python 版本、各语言的文件数；
+- 需要的工具（ruff、ast-grep、shellcheck，以及启用时的 Mypy）装了没有；
+- agent 钩子接入情况、Codex 功能开关与审查状态、基线状态；
+- “改用”里写的路径是否存在；
+- 功能地图和配置是否对得上；
+- skill 副本是否过期。
+
+### commands
+
+```bash
+vibe-engine commands [--apply]
+```
+
+检测 pytest 和 `package.json` 的 `test`、`typecheck` 脚本，通过实测的命令可用 `--apply` 写进 `engine.toml`。发现 Mypy 配置时，提示启用原生 `[mypy]` 并用 `vibe-engine baseline --rule mypy:` 记录存量。已经存在的 `[[command]]` 照常运行。
+
+## 检查
+
+### check
+
+```bash
+vibe-engine check [--gate hook|commit|ci] [--all] [--format json]
+```
+
+| 选项 | 作用 |
+| --- | --- |
+| （无） | 运行静态检查和所有已配置的 `[[command]]`，包括只配置给某一关卡的命令。新增违规、失败的命令或检查器错误会导致检查失败 |
+| `--gate hook\|commit\|ci` | 按关卡运行，见[三道关卡](../concepts/gates.md)。`commit` 和 `ci` 均只读检查基线。基线有多余条目时，先运行 `vibe-engine check` 收紧，再暂存基线更新 |
+| `--all` | 连基线内的存量一起列出，清理旧代码时用 |
+| `--format json` | 把完整结果输出成 JSON：每条违规的状态、语言、代码上下文，每条规则的原因和官方说明，可自动修复的标记；`--context N` 控制附几行代码，`--trend` 附基线历史 |
+
+??? info "`--gate commit` 的快照模式"
+    `commit` 在工作区和暂存区不一样、或有未跟踪的文件时，把暂存区导出到临时目录，静态检查和 `[[command]]` 都在那份内容上运行。工作区和暂存区完全一样时就地检查。部分暂存时，JSON 报告的当前基线取自快照，历史基线来自真实仓库。
+
+    - `.venv`、`node_modules` 这类被忽略的目录用符号链接接进去，命令找得到工具。
+    - 命令运行时去掉 git 传给钩子的仓库绑定变量（`GIT_INDEX_FILE` 等，否则 `git commit -a` 时命令里的 `git add` 会写进提交用的临时索引）。
+    - 快照里没有 `.git`，也不会让 git 往上找到别的仓库（设了 `GIT_CEILING_DIRECTORIES`），所以命令里的 git 会明确失败，而不是读到别的仓库。
+    - `PYTHONPATH` 指向快照里的源码目录，可编辑安装的包导入的是暂存的版本。
+    - 工作区的 `engine.toml` 解析失败但暂存区的是好的，照常检查。
+
+### graph
+
+```bash
+vibe-engine graph --depth 2 --focus app.orders
+```
+
+将仓内 Python 和 JS/TS 的导入图输出为 Mermaid 源码。`--depth` 控制目录聚合层数，默认按包聚合。`--focus` 接受模块名或仓内路径，保留指定范围及直接上下游。边的标签区分循环、边界违规和仅类型导入。超过 80 个节点时需要缩小范围。
+
+### fix
+
+```bash
+vibe-engine fix [--rule 规则] [--path 路径] [--dry-run]
+```
+
+自动修复可以安全修复的违规（Python 的 Ruff、Shell 的 ShellCheck、Markdown 的 `docs:absolute-link`），改完立即重新检查。JS / TS 不提供自动修复。
+
+- 调用 ruff 时一律加 `--no-unsafe-fixes`，目标仓开了 `unsafe-fixes` 也不会执行不安全的修复。
+- `--rule`、`--path` 限定范围；shellcheck 也只修选中的规则，并遵守配置的最低严重度。
+- `--dry-run` 只显示会运行什么。
+
+## 基线
+
+| 命令 | 作用 |
+| --- | --- |
+| `vibe-engine baseline` | 首次接入时把存量违规记入 `.engine/baseline.json`；已有基线时拒绝重建 |
+| `vibe-engine baseline --rule 前缀` | 只为新加的规则记录存量 |
+| `vibe-engine baseline --reset` | 整体重建，CI 的 `guard` 会拦住没有理由的增长 |
+| `vibe-engine guard --base origin/main` | CI 用：检查基线增长、未记录的放宽以及冻结路径改动 |
+
+原理见[基线只减不增](../concepts/baseline.md)。
+
+## 规则
+
+| 命令 | 作用 |
+| --- | --- |
+| `vibe-engine rule ban API --why … --instead …` | 禁用一个 API 或模块，可用 `--path`、`--except` 限定范围；`--bad`、`--good` 写示例，`--shared 文件` 写进共享规则文件 |
+| `vibe-engine rule boundary 模块 --forbid 模块 --why … --instead …` | 禁止一个模块依赖另一些模块 |
+| `vibe-engine rule guide 规则 --instead …` | 给已有规则（如 `ruff:BLE001`、`shellcheck:SC2086`）的报错补上本仓的正确做法 |
+| `vibe-engine rules` | 列出本仓的规则：由谁强制、为什么、改用什么、存量、被拦次数、有没有示例、来自本仓还是共享；`--format md\|json` |
+| `vibe-engine rules verify` | 用每条规则的 `bad`、`good` 示例检查它还能不能命中，CI 和提交关卡也会运行 |
+
+`rule ban` 的规则类型任选一种：
+
+| 类型 | 参数 |
+| --- | --- |
+| Python API | 位置参数 `API`，默认 `--lang python` |
+| Shell 命令 | `--lang shell --command 命令名` |
+| JS/TS 模块 | `--lang js --import 模块`，可重复使用 `--names 导出名` 限定具名导入 |
+| JS/TS 直接调用 | `--lang js --call 函数名` |
+| 语法模式 | `--lang python\|shell\|js --pattern 模式 --name 规则名` |
+
+不同语言的写法见 [规则体系](../concepts/rules.md) 和 [三语言实现总矩阵](language-matrix.md)。
+
+## 验证
+
+| 命令 | 作用 |
+| --- | --- |
+| `vibe-engine verify 名字` | 运行一条 `[[command]]`，通过就写下针对当前文件内容的验证记录 |
+| `vibe-engine verify 名字 --add --run … --files … --feature …` | 先运行命令，通过后写入 `engine.toml`。`--files` 可重复。如果覆盖范围包含配置文件，还会针对更新后的配置再验证一次 |
+
+详见[功能验证](../guides/verification.md)。
+
+## 观察
+
+| 命令 | 作用 |
+| --- | --- |
+| `vibe-engine report` | 生成只读的静态网页 `.engine/report.html`，见 [问题浏览器、统计与依赖图](../guides/report-and-graph.md) |
+| `vibe-engine stats` | 收工钩子拦了什么、被拦的会话有多少在同一会话内改好；`--attention` 列出反复触犯的规则，`--by-agent` 按本地关卡及执行环境汇总，并列出 skill 触发和命令次数，`--trial` 对照试用标准，`--json` 输出 JSON |
+| `vibe-engine feedback 规则 --false-positive --note …` | 记下“这次拦错了”，`stats --trial` 据此算误拦比例 |
+
+## 供 agent 调用
+
+`vibe-engine hook stop`、`hook prompt`、`hook session`、`hook edit`、`hook skill` 由钩子配置调用。`hook skill` 接收技能调用或斜杠命令展开事件，用于统计。这些命令一般由 agent 自动运行。行为见[接入 Claude Code 和 Codex](../guides/agents.md)。

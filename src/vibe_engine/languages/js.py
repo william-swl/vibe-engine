@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+import re
+
+from .. import astgrep
+from ..architecture import ImportGraph
+from ..checks import jscomments
+from ..config import Config
+from ..jsresolve import Resolver, crosses, inside
+from ..model import Violation
+from .base import Language, Outcome
+
+AST_LANGUAGES = ("typescript", "tsx", "javascript")
+_JS_SPACE = r"(?:\s|/\*.*?\*/|//[^\n]*\n)*"
+_STRING = r"([\"'`])((?:\\.|(?!\1).)*)\1"
+_LITERAL = re.compile(rf"^require{_JS_SPACE}\({_JS_SPACE}{_STRING}{_JS_SPACE},?{_JS_SPACE}\)$", re.DOTALL)
+_DYNAMIC_LITERAL = re.compile(rf"^import{_JS_SPACE}\({_JS_SPACE}{_STRING}{_JS_SPACE}[,)]", re.DOTALL)
+_TYPE_SPECIFIER = r"type\s+[\w$]+(?:\s+as\s+[\w$]+)?"
+_NAMED_TYPES = rf"\{{\s*{_TYPE_SPECIFIER}(?:\s*,\s*{_TYPE_SPECIFIER})*\s*,?\s*\}}\s+from\b"
+
+
+
+def _comment_rules(config: Config) -> list[dict]:
+    rules = []
+    wanted = config.comment_ban or config.no_suppression or config.docstrings != "allow"
+    for language in AST_LANGUAGES:
+        if wanted:
+            rules.append({"id": f"comment|{language}", "language": language, "rule": {"kind": "comment"}})
+        if wanted and config.docstrings == "public":
+            exported = {"kind": "comment", "regex": r"^/\*\*", "precedes": {"kind": "export_statement", "stopBy": "neighbor"}}
+            rules.append({"id": f"exported|{language}", "language": language, "rule": exported})
+    return rules
+
+
+def _source_rules(include_types: bool = False) -> list[dict]:
+    rules = []
+    for language in AST_LANGUAGES:
+        for kind in ("import", "export"):
+            body = {"kind": "string", "inside": {"kind": f"{kind}_statement", "field": "source"}}
+            rules.append({"id": f"src-{kind}|{language}", "language": language, "rule": body})
+            if include_types and language != "javascript":
+                typed = {**body, "inside": {"kind": f"{kind}_statement", "field": "source", "regex": rf"^{kind}\s*(?:\btype(?:\s+[\w$]+\s+from\b|\s*[{{*])|{_NAMED_TYPES})"}}
+                rules.append({"id": f"type-{kind}|{language}", "language": language, "rule": typed})
+        rules.append({"id": f"src-require|{language}", "language": language, "rule": {"kind": "call_expression", "has": {"kind": "identifier", "field": "function", "regex": "^require$"}}})
+        rules.append({"id": f"src-dynamic|{language}", "language": language, "rule": {"kind": "call_expression", "has": {"kind": "import", "field": "function"}}})
+    return rules
+
+
+def _specifier(match: astgrep.Match) -> str | None:
+    kind = match.rule.split("|")[0]
+    if kind in ("src-import", "src-export", "type-import", "type-export"):
+        text = match.text
+        return text[1:-1] if len(text) >= 2 and text[0] in "\"'`" else None
+    pattern = _DYNAMIC_LITERAL if kind == "src-dynamic" else _LITERAL
+    found = pattern.match(match.text.strip())
+    if not found or "${" in found.group(2):
+        return None
+    return found.group(2)
+
+
+def _module_matches(spec: str, module: str) -> bool:
+    return spec == module or spec.startswith(module + "/")
+
+
+class JsLanguage(Language):
+    name = "js"
+
+    def tool_versions(self) -> dict[str, str]:
+        version = astgrep.distribution_version("ast-grep-cli")
+        return {"ast-grep": version} if version else {}
+
+    def check(
+        self, config: Config, files: list[str], graph: ImportGraph | None = None, *, resolver: Resolver | None = None,
+    ) -> Outcome:
+        outcome = Outcome()
+        if not files:
+            return outcome
+        sources = {rel: (config.root / rel).read_text(encoding="utf-8", errors="replace").split("\n") for rel in files}
+        banned = list(config.banned_for(self.name))
+        by_source = [item for item in banned if item.form == "import" and not item.names]
+        by_syntax = [item for item in banned if item not in by_source]
+        boundaries = list(config.boundaries_for(self.name))
+        rules = _comment_rules(config)
+        if by_source or boundaries or graph is not None:
+            rules += _source_rules(graph is not None)
+        syntax_rules, index = astgrep.banned_rules(by_syntax, AST_LANGUAGES)
+        matches, errors = astgrep.scan(config.root, rules + syntax_rules, files)
+        outcome.errors += errors
+        comments: dict[str, list[astgrep.Match]] = {}
+        exported: dict[str, set[int]] = {}
+        specifiers: dict[str, list[tuple[int, str]]] = {}
+        typed_locations = {(match.path, match.line, match.column) for match in matches if match.rule.startswith("type-")}
+        for match in matches:
+            kind = match.rule.split("|")[0]
+            if kind == "comment":
+                comments.setdefault(match.path, []).append(match)
+            elif kind == "exported":
+                exported.setdefault(match.path, set()).add(match.line)
+            elif kind.startswith("src-"):
+                spec = _specifier(match)
+                if spec:
+                    specifiers.setdefault(match.path, []).append((match.line, spec))
+                    if graph is not None:
+                        graph.add_js(match.path, match.line, spec, kind in ("src-import", "src-export") and (match.path, match.line, match.column) in typed_locations)
+        for rel, found in comments.items():
+            outcome.violations += jscomments.check(rel, found, exported.get(rel, set()), sources[rel], config)
+        outcome.violations += astgrep.banned_violations(matches, index, sources)
+        outcome.violations += self._source_violations(config, specifiers, sources, by_source, boundaries, graph.js_resolver if graph else resolver)
+        return outcome
+
+    def _source_violations(self, config, specifiers, sources, by_source, boundaries, resolver=None) -> list[Violation]:
+        if not specifiers:
+            return []
+        if resolver is None and boundaries:
+            resolver = Resolver(config)
+        found = []
+        for rel, entries in specifiers.items():
+            lines = sources[rel]
+            for row, spec in sorted(set(entries)):
+                text = lines[row - 1].strip()
+                for item in by_source:
+                    if item.applies_to(rel) and _module_matches(spec, item.api):
+                        found.append(Violation(f"banned:{item.api}", rel, row, item.message, text))
+                for boundary in boundaries:
+                    if not inside(resolver, rel, boundary.source):
+                        continue
+                    crossed = next((entry for entry in boundary.forbidden if crosses(resolver, spec, rel, entry)), None)
+                    if crossed:
+                        message = f"{boundary.message}（{boundary.source} 不得依赖 {crossed}）"
+                        found.append(Violation(f"boundary:{boundary.source}", rel, row, message, text))
+        return found

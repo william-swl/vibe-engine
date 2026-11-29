@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from ..config import Config, under
+from ..model import Violation
+
+PREFIX = "mypy:"
+LEGACY_LINE = re.compile(r"(.+?)(?::(-?\d+)(?::\d+)?)?: (error|note): (.*?)(?:\s+\[([\w-]+)\])?$")
+CONFIG_NOTE = re.compile(r".+: note: unused section\(s\): .+")
+RULE_CODE = re.compile(r"[a-z0-9-]+")
+
+
+def command(config: Config) -> tuple[str, ...]:
+    if config.mypy.command:
+        return config.mypy.command
+    for bin_dir in (".venv/bin", "venv/bin"):
+        python = f"{bin_dir}/python"
+        if (config.root / python).is_file() and (config.root / bin_dir / "mypy").is_file():
+            return (python, "-m", "mypy")
+    return (shutil.which("mypy") or "mypy",)
+
+
+def version(config: Config) -> str | None:
+    try:
+        result = subprocess.run(
+            [*command(config), "--version"], cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", timeout=10, check=False,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(r"^mypy (\S+)", result.stdout)
+    return match[1] if result.returncode == 0 and match else None
+
+
+def _parse(output: str, legacy: bool) -> list[tuple[str, int, str, str]]:
+    errors = []
+    for line in output.splitlines():
+        if not line.strip() or CONFIG_NOTE.fullmatch(line):
+            continue
+        row: object
+        if legacy:
+            match = LEGACY_LINE.fullmatch(line)
+            if match is None:
+                raise ValueError(line)
+            file, row_text, severity, message, code = match.groups()
+            row = int(row_text) if row_text is not None else 0
+        else:
+            item = json.loads(line)
+            if not isinstance(item, dict):
+                raise ValueError(line)
+            file, row, severity, message, code = (item.get(key) for key in ("file", "line", "severity", "message", "code"))
+        if severity == "note":
+            continue
+        if severity != "error" or not isinstance(file, str) or not file or type(row) is not int or row < -1:
+            raise ValueError(line)
+        if not isinstance(message, str) or (code is not None and (not isinstance(code, str) or (code and not RULE_CODE.fullmatch(code)))):
+            raise ValueError(line)
+        errors.append((file, row, message, code or "misc"))
+    return errors
+
+
+def _run(config: Config, env: dict[str, str], argv: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        argv, cwd=config.root, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=config.mypy.timeout, check=False,
+    )
+
+
+def check(
+    config: Config, files: set[str], env: dict[str, str], snapshot: bool,
+) -> tuple[list[Violation], str | None, list[str]]:
+    if not files:
+        return [], None, []
+    targets = [name for name in config.mypy.targets if any(under(path, name) for path in files)]
+    argv = list(command(config))
+    if snapshot:
+        argv += ["--cache-dir", os.devnull]
+    try:
+        result = _run(config, env, [*argv, "--output", "json", "--", *targets])
+        legacy = result.returncode == 2 and "unrecognized arguments: --output" in result.stderr
+        if legacy:
+            result = _run(config, env, [
+                *argv, "--show-error-codes", "--no-error-summary", "--show-column-numbers", "--no-pretty",
+                "--", *targets,
+            ])
+    except subprocess.TimeoutExpired:
+        return [], f"Mypy 超过 {config.mypy.timeout} 秒没有结束", []
+    except (OSError, ValueError) as error:
+        return [], f"Mypy 无法运行：{error}。请在项目环境安装 Mypy，或设置 [mypy].command。", []
+    if result.returncode not in (0, 1):
+        detail = (result.stderr.strip() or result.stdout.strip())[-2000:]
+        return [], f"Mypy 运行失败（退出码 {result.returncode}）：{detail}", []
+    try:
+        errors = _parse(result.stdout, legacy)
+    except ValueError as error:
+        return [], f"Mypy 输出无法解析：{str(error)[:300]}", []
+    if bool(errors) != (result.returncode == 1):
+        return [], f"Mypy 的诊断与退出码 {result.returncode} 不一致", []
+    found = []
+    lines: dict[str, list[str]] = {}
+    root = config.root.resolve()
+    for file, row, message, code in errors:
+        rel = Path(os.path.relpath(os.path.abspath(root / file), root)).as_posix()
+        if rel not in files:
+            rel = Path(os.path.relpath((root / file).resolve(), root)).as_posix()
+            if rel not in files:
+                continue
+        if row <= 0:
+            found.append(Violation(f"{PREFIX}{code}", rel, 1, message, message))
+            continue
+        try:
+            if rel not in lines:
+                lines[rel] = (root / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as error:
+            return [], f"Mypy 无法读取诊断对应的文件：{error}", []
+        if row > len(lines[rel]):
+            return [], f"Mypy 诊断的行号超出文件范围：{rel}:{row}", []
+        found.append(Violation(f"{PREFIX}{code}", rel, row, message, lines[rel][row - 1].strip()))
+    stderr = result.stderr.strip()
+    notices = [f"Mypy 标准错误输出：{stderr[-2000:]}"] if stderr else []
+    return found, None, notices

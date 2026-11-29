@@ -1,0 +1,106 @@
+# 功能地图
+
+vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每个功能一节。改了某个功能相关的文件，收工前运行对应功能的验证（`vibe-engine verify <命令名>`）。
+
+验证脚本是 `scripts/verify-engine.sh`。它在临时目录里建一个小仓，走和真实使用相同的命令，所以不会碰本仓的文件。
+
+## 检查和基线
+
+- 功能：对仓库跑全部检查，只拦基线之外的新增违规；`rule ban` 把一次纠正写成规则，规则带 `--bad` 示例证明它能命中。
+- 使用者怎么到达：`vibe-engine check`、`vibe-engine rule ban`、`vibe-engine rules verify`。
+- 入口：`src/vibe_engine/cli.py`
+- 前置条件：仓库里有 `engine.toml`。
+- 怎么运行：`sh scripts/verify-engine.sh check`
+- 验证命令：`check-flow`
+- 什么结果算通过：新仓里 `check` 先通过；写入一个违规后 `check` 失败，输出里有 `banned:time.sleep` 和“改用”的做法；`rules verify` 通过。
+- 证据：命令输出和 `.engine/evidence/check-flow-2b2e5a04.json`。
+- 已知的坑：验证脚本用 PATH 里的 `vibe-engine`，用别的安装位置时设置 `VIBE_ENGINE`。
+
+## 收工钩子
+
+- 功能：agent 每轮结束时只检查这一轮改的文件，有新增违规就拦回去，并拦住未记录的规则放宽和没有验证记录的功能改动。
+- 使用者怎么到达：agent 结束一轮时由 Claude Code 或 Codex 自动运行 `vibe-engine hook stop`。
+- 入口：`src/vibe_engine/hook.py`
+- 前置条件：仓库有 `engine.toml` 和基线。
+- 怎么运行：`sh scripts/verify-engine.sh hook`
+- 验证命令：`hook-stop`
+- 什么结果算通过：本轮新增违规时钩子以退出码 2 拦截并在 stderr 说明规则；去掉违规后放行。
+- 证据：命令输出和 `.engine/evidence/hook-stop-c0fdd6f2.json`。
+- 已知的坑：这条验证模拟了钩子的输入，没有经过真实的 Claude Code 或 Codex 会话；换了 agent 版本后用 `VIBE_ENGINE_HOOK_LOG` 抓一次真实载荷核对。
+
+## 基线守卫
+
+- 功能：CI 里对比基准分支，拦基线增长和没有记录的规则放宽。
+- 使用者怎么到达：`vibe-engine guard --base origin/main`。
+- 入口：`src/vibe_engine/guard.py`
+- 前置条件：完整 git 历史。
+- 怎么运行：`sh scripts/verify-engine.sh guard`
+- 验证命令：`guard-flow`
+- 什么结果算通过：关掉 `no_suppression` 的提交没有 `[[loosened]]` 记录时 `guard` 失败，输出里有“rules.no_suppression 关闭”。
+- 证据：命令输出和 `.engine/evidence/guard-flow-4d319ba9.json`。
+- 已知的坑：只验证了放宽被拦，加记录后放行的路径由单元测试覆盖。
+
+## 问题浏览器
+
+- 功能：生成只读的静态网页，浏览违规、接入健康状态、本地关卡活动与 skill 触发记录。
+- 使用者怎么到达：`vibe-engine report`。
+- 入口：`src/vibe_engine/webreport.py`
+- 前置条件：仓库有 `engine.toml`。
+- 怎么运行：`sh scripts/verify-engine.sh report`
+- 验证命令：`report-flow`
+- 什么结果算通过：`.engine/report.html` 生成且非空，里面包含违规的规则名。
+- 证据：命令输出和 `.engine/evidence/report-flow-57d0dbe2.json`。
+- 已知的坑：页面的交互（筛选、分页）没有被这条验证覆盖，需要人在浏览器里看。
+
+## 自动修复
+
+- 功能：自动修复可以安全修复的违规，改完重新检查。
+- 使用者怎么到达：`vibe-engine fix`。
+- 入口：`src/vibe_engine/fixing.py`
+- 前置条件：仓库里装了 ruff 和 shellcheck。
+- 怎么运行：`sh scripts/verify-engine.sh fix`
+- 验证命令：`fix-flow`
+- 什么结果算通过：未使用的 import 先被 `check` 报出，`fix` 之后 `check` 通过。
+- 证据：命令输出和 `.engine/evidence/fix-flow-39e084e0.json`。
+- 已知的坑：只验证了 ruff 的修复，shellcheck 的补丁由单元测试覆盖。
+
+## Python 类型检查
+
+- 入口：在 `engine.toml` 启用 `[mypy]`，运行 `vibe-engine baseline --rule mypy:` 和 `vibe-engine check --gate ci`。
+- 前置条件：目标项目的环境里装有 Mypy。
+- 验证命令：`mypy-flow`
+- 验收：记录旧的类型错误后 CI 通过，新加的类型错误让 CI 失败，报告包含 `mypy:assignment`。
+
+## 仓库接入
+
+- 功能：接入配置和关卡，绑定已有 Mypy，列出仍需要处理的事项。
+- 使用者怎么到达：`vibe-engine init`、`vibe-engine init --with-mypy`、`vibe-engine doctor`。
+- 入口：`src/vibe_engine/onboarding.py`
+- 怎么运行：`sh scripts/verify-engine.sh init`
+- 验证命令：`init-flow`
+- 什么结果算通过：已有 Mypy 配置的仓自动绑定，`doctor` 能复查待办。显式绑定可预览并记录已有类型违规，重复执行保留已有配置。
+- 证据：命令输出和 `.engine/evidence/init-flow-3016c292.json`。
+
+## 导入图与循环依赖
+
+- 功能：检查仓内 Python 与 JS/TS 的运行时循环依赖，生成标注循环、边界违规和类型导入的 Mermaid 图。
+- 入口：`vibe-engine graph`、`vibe-engine check --gate commit` 和 `vibe-engine check --gate ci`。
+- 验证命令：`architecture-flow`
+- 什么结果算通过：运行时循环逐边报出、仅类型的边不构成循环、收工检查保留循环基线、图输出可聚合和聚焦。
+- 证据：`.engine/evidence/architecture-flow-917b1481.json`。
+
+## 冻结路径
+
+- 功能：阻止本轮或相对基准分支改动冻结路径，覆盖重命名和删除。
+- 入口：`[[frozen]]`、`vibe-engine guard --base <ref>` 和 `vibe-engine hook stop`。
+- 验证命令：`freeze-flow`
+- 什么结果算通过：已到期的冻结只提示，基准分支的有效冻结在自身配置被改动后仍能检出对应路径的变更。
+- 证据：`.engine/evidence/freeze-flow-c58aa7d6.json`。
+
+## 文档链接检查
+
+- 功能：拦住 Markdown 断链和可解析的根路径链接，提供安全的相对路径修复。
+- 入口：`src/vibe_engine/checks/doclinks.py`
+- 怎么运行：`sh scripts/verify-engine.sh docs`
+- 验证命令：`docs-flow`
+- 什么结果算通过：根路径修复保留查询和锚点。删除链接目标而不改 README，收工和提交均报断链。恢复目标后 CI 通过。

@@ -1,0 +1,734 @@
+from __future__ import annotations
+
+import hashlib
+import re
+import shlex
+import sys
+from dataclasses import dataclass, replace
+from datetime import date
+from pathlib import Path
+from typing import Callable, Optional
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
+CONFIG_NAME = "engine.toml"
+BASELINE_NAME = ".engine/baseline.json"
+GATES = ("hook", "commit", "ci")
+DEFAULT_COMMAND_GATES = ("commit", "ci")
+DEFAULT_COMMAND_TIMEOUT = 120
+IMPORT_CYCLE = "engine:import-cycle"
+DEFAULT_RUFF_SELECT = ("F", "E9", "B", "PLE")
+SHELLCHECK_SEVERITIES = ("error", "warning", "info", "style")
+DEFAULT_SHELLCHECK_SEVERITY = "info"
+SKIP_DIRS = frozenset(
+    {
+        ".git",
+        ".hg",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".engine",
+        ".tox",
+        ".nox",
+        ".pixi",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".pytest_cache",
+        "site-packages",
+    }
+)
+JS_BUILD_DIRS = frozenset({"build", "dist", "out", "coverage", ".next", ".turbo"})
+API_PATTERN = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
+DOCSTRING_MODES = ("allow", "public", "ban")
+RECEIPT_MODES = ("changes", "always", "never")
+DEFAULT_LANG = "python"
+LANGUAGE_EXTENSIONS = {
+    "python": (".py",),
+    "shell": (".sh", ".bash", ".ksh", ".zsh"),
+    "js": (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"),
+}
+GENERATED_SUFFIXES = (".min.js", ".min.mjs", ".min.cjs")
+FORM_LANGUAGES = {
+    "api": ("python",),
+    "command": ("shell",),
+    "import": ("js",),
+    "call": ("js",),
+    "pattern": ("python", "shell", "js"),
+}
+BOUNDARY_LANGUAGES = ("python", "js")
+MODULE_PATTERN = re.compile(r"^[@\w./:-]+$")
+IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_$][\w$]*$")
+JS_CALL_PATTERN = re.compile(r"^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$")
+COMMAND_PATTERN = re.compile(r"^[\w./+:-]+$")
+NAME_PATTERN = re.compile(r"^[A-Za-z_][\w.-]*$")
+KNOWN_LANGUAGES = tuple(LANGUAGE_EXTENSIONS)
+
+
+class ConfigError(Exception):
+    pass
+
+
+def normalize_path_prefix(prefix: str) -> str:
+    return prefix.strip("/").removeprefix("./") or "."
+
+
+def under(rel: str, prefix: str) -> bool:
+    prefix = normalize_path_prefix(prefix)
+    return prefix == "." or rel == prefix or rel.startswith(prefix + "/")
+
+
+def language_of(rel: str) -> str | None:
+    for name, extensions in LANGUAGE_EXTENSIONS.items():
+        if rel.endswith(extensions):
+            return name
+    return None
+
+
+def advice(why: str, instead: str) -> str:
+    return f"{why.strip()} 改用：{instead.strip()}"
+
+
+@dataclass(frozen=True)
+class BannedApi:
+    api: str
+    why: str
+    instead: str
+    paths: tuple[str, ...] = ()
+    except_paths: tuple[str, ...] = ()
+    lang: str = DEFAULT_LANG
+    form: str = "api"
+    pattern: str = ""
+    names: tuple[str, ...] = ()
+    bad: str = ""
+    good: str = ""
+    origin: str = ""
+    example_extension: str = ""
+
+    @property
+    def message(self) -> str:
+        return advice(self.why, self.instead)
+
+    @property
+    def scope(self) -> tuple:
+        return (
+            self.lang, self.form, self.api, self.pattern, frozenset(self.names),
+            frozenset(map(normalize_path_prefix, self.paths)), frozenset(map(normalize_path_prefix, self.except_paths)),
+        )
+
+    def applies_to(self, rel: str) -> bool:
+        if self.paths and not any(under(rel, prefix) for prefix in self.paths):
+            return False
+        return not any(under(rel, prefix) for prefix in self.except_paths)
+
+
+@dataclass(frozen=True)
+class Boundary:
+    source: str
+    forbidden: tuple[str, ...]
+    why: str
+    instead: str
+    lang: str = DEFAULT_LANG
+    bad: str = ""
+    good: str = ""
+    origin: str = ""
+    example_extension: str = ""
+
+    @property
+    def message(self) -> str:
+        return advice(self.why, self.instead)
+
+    @property
+    def scope(self) -> tuple:
+        return (self.lang, self.source, frozenset(self.forbidden))
+
+
+@dataclass(frozen=True)
+class Frozen:
+    paths: tuple[str, ...]
+    why: str
+    instead: str
+    until: date | None
+
+    def active(self, today: date) -> bool:
+        return self.until is None or self.until >= today
+
+
+@dataclass(frozen=True)
+class Guidance:
+    rule: str
+    instead: str
+
+
+@dataclass(frozen=True)
+class Command:
+    name: str
+    run: str
+    gates: tuple[str, ...] = DEFAULT_COMMAND_GATES
+    timeout: int = DEFAULT_COMMAND_TIMEOUT
+    files: tuple[str, ...] = ()
+    feature: str = ""
+    verify: bool = False
+
+
+@dataclass(frozen=True)
+class Loosened:
+    what: str
+    why: str
+    date: str
+
+
+@dataclass(frozen=True)
+class Mypy:
+    enabled: bool = False
+    command: tuple[str, ...] = ()
+    targets: tuple[str, ...] = ()
+    gates: tuple[str, ...] = DEFAULT_COMMAND_GATES
+    timeout: int = 300
+
+    def covers(self, path: str) -> bool:
+        return any(under(path, target) for target in self.targets)
+
+
+@dataclass(frozen=True)
+class Docs:
+    enabled: bool = False
+    paths: tuple[str, ...] = ("docs", "README.md")
+    exclude: tuple[str, ...] = ()
+    absolute: str = "resolve"
+
+    def covers(self, path: str) -> bool:
+        return self.enabled and path.lower().endswith(".md") and any(
+            under(path, prefix) for prefix in self.paths
+        ) and not any(under(path, prefix) for prefix in self.exclude)
+
+
+@dataclass(frozen=True)
+class Config:
+    root: Path
+    paths: tuple[str, ...]
+    exclude: tuple[str, ...]
+    source_roots: tuple[str, ...]
+    languages: tuple[str, ...]
+    comment_ban: bool
+    no_suppression: bool
+    allow_comment_patterns: tuple[str, ...]
+    docstrings: str
+    ruff_enabled: bool
+    ruff_extend_select: tuple[str, ...]
+    ruff_select: tuple[str, ...] | None
+    shellcheck_enabled: bool
+    shellcheck_severity: str
+    comment_exclude: tuple[str, ...]
+    hook_autofix: bool
+    hook_receipt: str
+    hook_on_edit: bool
+    banned: tuple[BannedApi, ...]
+    boundaries: tuple[Boundary, ...]
+    guidance: tuple[Guidance, ...]
+    commands: tuple[Command, ...]
+    import_cycles: bool = False
+    frozen: tuple[Frozen, ...] = ()
+    mypy: Mypy = Mypy()
+    docs: Docs = Docs()
+    loosened: tuple[Loosened, ...] = ()
+    extends: tuple[str, ...] = ()
+    shared_digests: tuple[tuple[str, str], ...] = ()
+    staged_paths: tuple[str, ...] | None = None
+
+    @property
+    def shared_rule_names(self) -> dict[str, list[str]]:
+        found: dict[str, set[str]] = {}
+        for item in self.banned:
+            if item.origin:
+                found.setdefault(item.origin, set()).add(f"banned:{item.api}")
+        for boundary in self.boundaries:
+            if boundary.origin:
+                found.setdefault(boundary.origin, set()).add(f"boundary:{boundary.source}")
+        return {ref: sorted(names) for ref, names in sorted(found.items())}
+
+    @property
+    def active_rule_names(self) -> set[str]:
+        return {f"banned:{item.api}" for item in self.banned} | {f"boundary:{item.source}" for item in self.boundaries}
+
+    def banned_for(self, lang: str) -> tuple[BannedApi, ...]:
+        return tuple(item for item in self.banned if item.lang == lang)
+
+    def boundaries_for(self, lang: str) -> tuple[Boundary, ...]:
+        return tuple(item for item in self.boundaries if item.lang == lang)
+
+    def in_scope(self, rel: str) -> bool:
+        return language_of(rel) in self.languages and self.in_paths(rel)
+
+    def in_paths(self, rel: str) -> bool:
+        if not any(under(rel, prefix) for prefix in self.paths):
+            return False
+        return not any(under(rel, prefix) for prefix in self.exclude)
+
+
+def _known(table: dict, allowed: set, where: str) -> None:
+    extra = sorted(set(table) - allowed)
+    if extra:
+        raise ConfigError(f"{where} 有未知字段：{', '.join(extra)}")
+
+
+def _table(data: dict, key: str) -> dict:
+    value = data.get(key, {})
+    if not isinstance(value, dict):
+        raise ConfigError(f"[{key}] 必须是一张表")
+    return value
+
+
+def _tables(data: dict, key: str) -> list:
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise ConfigError(f"[[{key}]] 必须是表数组")
+    return value
+
+
+def _strings(table: dict, key: str, default: tuple, where: str) -> tuple[str, ...]:
+    value = table.get(key, default)
+    if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
+        raise ConfigError(f"{where} 的 {key} 必须是字符串列表")
+    return tuple(value)
+
+
+def _string(table: dict, key: str, where: str) -> str:
+    value = table.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{where} 缺少 {key}")
+    return value
+
+
+def _flag(table: dict, key: str, default: bool, where: str) -> bool:
+    value = table.get(key, default)
+    if not isinstance(value, bool):
+        raise ConfigError(f"{where} 的 {key} 必须是 true 或 false")
+    return value
+
+
+def _advice_fields(item: dict, where: str) -> tuple[str, str]:
+    if "message" in item:
+        raise ConfigError(f"{where} 的 message 已拆成两个必填项：why（为什么禁）和 instead（改用什么）")
+    why = _string(item, "why", where)
+    instead = _string(item, "instead", where)
+    if why.strip() == instead.strip():
+        raise ConfigError(f"{where} 的 instead 要写正确做法，不能和 why 相同")
+    return why, instead
+
+
+def _example(item: dict, key: str, where: str) -> str:
+    value = item.get(key, "")
+    if not isinstance(value, str):
+        raise ConfigError(f"{where} 的 {key} 必须是字符串（一段代码）")
+    return value
+
+
+def _example_extension(item: dict, lang: str, where: str) -> str:
+    if "example_extension" not in item:
+        return LANGUAGE_EXTENSIONS[lang][0]
+    value = item["example_extension"]
+    if lang != "js" or value not in (".js", ".ts", ".tsx"):
+        raise ConfigError(f'{where} 的 example_extension 只用于 lang = "js"，只能取 .js、.ts 或 .tsx')
+    return value
+
+
+def _lang(item: dict, where: str) -> str:
+    lang = item.get("lang", DEFAULT_LANG)
+    if lang not in KNOWN_LANGUAGES:
+        raise ConfigError(f"{where} 的 lang 只能取 {', '.join(KNOWN_LANGUAGES)}，收到：{lang}")
+    return lang
+
+
+def _banned(item: dict) -> BannedApi:
+    forms = [form for form in FORM_LANGUAGES if form in item]
+    if len(forms) != 1:
+        found = "、".join(forms) if forms else "一个都没有"
+        raise ConfigError(f"[[banned]] 必须恰好写 {'、'.join(FORM_LANGUAGES)} 之一，收到：{found}")
+    form = forms[0]
+    value = _string(item, form, "[[banned]]")
+    lang = _lang(item, f"[[banned]] {value}")
+    if lang not in FORM_LANGUAGES[form]:
+        allowed = " 或 ".join(FORM_LANGUAGES[form])
+        raise ConfigError(f"[[banned]] {value} 的 {form} 只能用于 lang = {allowed}（当前是 {lang}）")
+    name = value
+    pattern = ""
+    if form == "api":
+        if not API_PATTERN.match(value):
+            raise ConfigError(f"[[banned]] 的 api 不是合法的点分名称：{value}")
+    elif form == "command":
+        if not COMMAND_PATTERN.match(value):
+            raise ConfigError(f"[[banned]] 的 command 只能写命令名或路径，收到：{value}")
+    elif form == "import":
+        if not MODULE_PATTERN.match(value):
+            raise ConfigError(f"[[banned]] 的 import 只能写模块名或路径，收到：{value}")
+    elif form == "call":
+        if not JS_CALL_PATTERN.fullmatch(value):
+            raise ConfigError(f"[[banned]] 的 call 不是合法的点分名称：{value}")
+    else:
+        pattern = value
+        name = _string(item, "name", f"[[banned]] {value}")
+        if not NAME_PATTERN.match(name):
+            raise ConfigError(f"[[banned]] 的 name 只能由字母、数字、下划线、点和短横线组成，收到：{name}")
+    why, instead = _advice_fields(item, f"[[banned]] {name}")
+    extra = {"pattern": {"name"}, "import": {"names"}}.get(form, set())
+    _known(item, {form, "why", "instead", "paths", "except_paths", "lang", "bad", "good", "example_extension"} | extra, "[[banned]]")
+    names = _strings(item, "names", (), f"[[banned]] {name}")
+    for imported in names:
+        if not IDENTIFIER_PATTERN.match(imported):
+            raise ConfigError(f"[[banned]] {name} 的 names 里有不合法的标识符：{imported}")
+    return BannedApi(
+        api=name,
+        why=why,
+        instead=instead,
+        paths=_strings(item, "paths", (), f"[[banned]] {name}"),
+        except_paths=_strings(item, "except_paths", (), f"[[banned]] {name}"),
+        lang=lang,
+        form=form,
+        pattern=pattern,
+        names=names,
+        bad=_example(item, "bad", f"[[banned]] {name}"),
+        good=_example(item, "good", f"[[banned]] {name}"),
+        example_extension=_example_extension(item, lang, f"[[banned]] {name}"),
+    )
+
+
+def _boundary(item: dict) -> Boundary:
+    source = _string(item, "source", "[[boundary]]")
+    why, instead = _advice_fields(item, f"[[boundary]] {source}")
+    _known(item, {"source", "forbidden", "why", "instead", "lang", "bad", "good", "example_extension"}, "[[boundary]]")
+    forbidden = _strings(item, "forbidden", (), f"[[boundary]] {source}")
+    if not forbidden:
+        raise ConfigError(f"[[boundary]] {source} 缺少 forbidden")
+    lang = _lang(item, f"[[boundary]] {source}")
+    if lang not in BOUNDARY_LANGUAGES:
+        raise ConfigError(f"[[boundary]] {source} 不支持 lang = {lang}，只支持 {', '.join(BOUNDARY_LANGUAGES)}")
+    where = f"[[boundary]] {source}"
+    return Boundary(
+        source=source,
+        forbidden=forbidden,
+        why=why,
+        instead=instead,
+        lang=lang,
+        bad=_example(item, "bad", where),
+        good=_example(item, "good", where),
+        example_extension=_example_extension(item, lang, where),
+    )
+
+
+def _guidance(item: dict) -> Guidance:
+    _known(item, {"rule", "instead"}, "[[guidance]]")
+    rule = _string(item, "rule", "[[guidance]]")
+    if ":" not in rule:
+        raise ConfigError(f"[[guidance]] 的 rule 要写成规则名或其前缀，例如 ruff:BLE001，收到：{rule}")
+    return Guidance(rule=rule, instead=_string(item, "instead", f"[[guidance]] {rule}"))
+
+
+def _command(item: dict) -> Command:
+    _known(item, {"name", "run", "gates", "timeout", "files", "feature", "verify"}, "[[command]]")
+    name = _string(item, "name", "[[command]]")
+    gates = _strings(item, "gates", DEFAULT_COMMAND_GATES, f"[[command]] {name}")
+    unknown = sorted(set(gates) - set(GATES))
+    if unknown:
+        raise ConfigError(f"[[command]] {name} 的 gates 只能取 {', '.join(GATES)}，收到：{', '.join(unknown)}")
+    timeout = item.get("timeout", DEFAULT_COMMAND_TIMEOUT)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
+        raise ConfigError(f"[[command]] {name} 的 timeout 必须是正整数（秒）")
+    files = _strings(item, "files", (), f"[[command]] {name}")
+    verify = _flag(item, "verify", False, f"[[command]] {name}")
+    if verify and not files:
+        raise ConfigError(f"[[command]] {name} 写了 verify = true，就必须写 files：说明改了哪些文件要重新验证")
+    feature = item.get("feature", "")
+    if not isinstance(feature, str):
+        raise ConfigError(f"[[command]] {name} 的 feature 必须是字符串")
+    return Command(
+        name=name,
+        run=_string(item, "run", f"[[command]] {name}"),
+        gates=gates,
+        timeout=timeout,
+        files=files,
+        feature=feature,
+        verify=verify,
+    )
+
+
+def _frozen(item: dict) -> Frozen:
+    where = "[[frozen]]"
+    _known(item, {"paths", "why", "instead", "until"}, where)
+    paths = _strings(item, "paths", (), where)
+    if not paths or any(not path or any(part in {"", ".", ".."} for part in path.split("/")) or "\\" in path for path in paths):
+        raise ConfigError(f"{where} 的 paths 必须是非空的仓内相对路径列表")
+    why, instead = _advice_fields(item, where)
+    until = item.get("until")
+    if isinstance(until, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", until):
+        try:
+            until = date.fromisoformat(until)
+        except ValueError as error:
+            raise ConfigError(f"{where} 的 until 不是合法日期：{until}") from error
+    if until is not None and type(until) is not date:
+        raise ConfigError(f"{where} 的 until 必须是 YYYY-MM-DD 日期")
+    return Frozen(tuple(dict.fromkeys(paths)), why, instead, until)
+
+
+def _loosened(item: dict) -> Loosened:
+    where = "[[loosened]]"
+    _known(item, {"what", "why", "date"}, where)
+    value = item.get("date")
+    recorded = value.isoformat() if type(value) is date else _string(item, "date", where)
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", recorded):
+        raise ConfigError(f"{where} 的 date 必须是 YYYY-MM-DD 日期")
+    try:
+        date.fromisoformat(recorded)
+    except ValueError as error:
+        raise ConfigError(f"{where} 的 date 不是合法日期：{recorded}") from error
+    return Loosened(what=_string(item, "what", where), why=_string(item, "why", where), date=recorded)
+
+
+PRESET_PREFIX = "preset:"
+PRESET_DIR = Path(__file__).parent / "presets"
+
+
+@dataclass(frozen=True)
+class Shared:
+    ref: str
+    digest: str
+    banned: tuple[BannedApi, ...]
+    boundaries: tuple[Boundary, ...]
+    guidance: tuple[Guidance, ...]
+
+
+def shared_path(ref: str, root: Path) -> Path:
+    if ref.startswith(PRESET_PREFIX):
+        return PRESET_DIR / f"{ref[len(PRESET_PREFIX):]}.toml"
+    path = Path(ref).expanduser()
+    return path if path.is_absolute() else root / path
+
+
+SharedReader = Callable[[str, Path], Optional[str]]
+
+
+def repo_relative(ref: str, root: Path) -> str | None:
+    if ref.startswith(PRESET_PREFIX):
+        return None
+    try:
+        return shared_path(ref, root).resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return None
+
+
+def _read_shared(ref: str, root: Path) -> str | None:
+    path = shared_path(ref, root)
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def _shared(ref: str, root: Path, languages: tuple[str, ...], reader: SharedReader | None = None) -> Shared:
+    text = (reader or _read_shared)(ref, root)
+    if text is None:
+        raise ConfigError(
+            f"extends 里的 {ref} 找不到（{shared_path(ref, root)}）。内置清单写 preset:名字，其余写相对仓库根目录或绝对路径。"
+        )
+    return parse_shared(text, ref, languages)
+
+
+def parse_shared(text: str, ref: str, languages: tuple[str, ...]) -> Shared:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"共享规则 {ref} 解析失败：{error}") from error
+    _known(data, {"banned", "boundary", "guidance"}, f"共享规则 {ref}")
+    banned = tuple(replace(_banned(item), origin=ref) for item in _tables(data, "banned"))
+    boundaries = tuple(replace(_boundary(item), origin=ref) for item in _tables(data, "boundary"))
+    return Shared(
+        ref=ref,
+        digest=hashlib.sha1(text.encode("utf-8")).hexdigest()[:12],
+        banned=tuple(item for item in banned if item.lang in languages),
+        boundaries=tuple(item for item in boundaries if item.lang in languages),
+        guidance=tuple(_guidance(item) for item in _tables(data, "guidance")),
+    )
+
+
+def _mypy(table: dict, paths: tuple[str, ...], languages: tuple[str, ...]) -> Mypy:
+    where = "[mypy]"
+    _known(table, {"enabled", "command", "targets", "gates", "timeout"}, where)
+    enabled = _flag(table, "enabled", False, where)
+    if enabled and "python" not in languages:
+        raise ConfigError("[mypy] 需要在 languages 中启用 python")
+    command: tuple[str, ...] = ()
+    if "command" in table:
+        try:
+            command = tuple(shlex.split(_string(table, "command", where)))
+        except ValueError as error:
+            raise ConfigError(f"[mypy] command 解析失败：{error}") from error
+        if not command or not command[0]:
+            raise ConfigError("[mypy] command 缺少可执行文件")
+    targets = _strings(table, "targets", paths, where)
+    valid_targets = targets and all(value.strip() and not Path(value).is_absolute() and ".." not in Path(value).parts for value in targets)
+    if (enabled or "targets" in table) and not valid_targets:
+        raise ConfigError("[mypy] targets 必须包含仓内的相对文件或目录路径")
+    gates = _strings(table, "gates", DEFAULT_COMMAND_GATES, where)
+    if not gates or set(gates) - set(GATES):
+        raise ConfigError(f"[mypy] gates 至少写一个关卡，可选：{', '.join(GATES)}")
+    timeout = table.get("timeout", 300)
+    if type(timeout) is not int or timeout < 1:
+        raise ConfigError("[mypy] timeout 必须是正整数秒数")
+    return Mypy(enabled, command, tuple(Path(value).as_posix() for value in targets), gates, timeout)
+
+
+def _docs(table: dict) -> Docs:
+    where = "[docs]"
+    defaults = Docs()
+    _known(table, {"enabled", "paths", "exclude", "absolute"}, where)
+    enabled = _flag(table, "enabled", defaults.enabled, where)
+    paths = _strings(table, "paths", defaults.paths, where)
+    exclude = _strings(table, "exclude", defaults.exclude, where)
+    if not paths or any(not path.strip() or Path(path).is_absolute() or ".." in Path(path).parts for path in (*paths, *exclude)):
+        raise ConfigError("[docs] paths 和 exclude 只接受仓内相对路径，且 paths 不能为空")
+    absolute = table.get("absolute", defaults.absolute)
+    if absolute not in ("resolve", "ban"):
+        raise ConfigError('[docs] absolute 必须是 "resolve" 或 "ban"')
+    return Docs(enabled, tuple(Path(path).as_posix() for path in paths), tuple(Path(path).as_posix() for path in exclude), absolute)
+
+
+def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> Config:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"{CONFIG_NAME} 解析失败：{error}") from error
+    _known(
+        data,
+        {
+            "paths",
+            "exclude",
+            "source_roots",
+            "languages",
+            "rules",
+            "ruff",
+            "mypy",
+            "docs",
+            "shellcheck",
+            "hook",
+            "banned",
+            "boundary",
+            "frozen",
+            "guidance",
+            "command",
+            "loosened",
+            "extends",
+        },
+        CONFIG_NAME,
+    )
+    rules = _table(data, "rules")
+    ruff = _table(data, "ruff")
+    shellcheck = _table(data, "shellcheck")
+    hook = _table(data, "hook")
+    _known(rules, {"comment_ban", "no_suppression", "allow_comment_patterns", "docstrings", "comment_exclude", "import_cycles"}, "[rules]")
+    cycles = rules.get("import_cycles", "off")
+    if cycles not in ("off", "on"):
+        raise ConfigError('[rules] 的 import_cycles 必须是 "off" 或 "on"')
+    _known(ruff, {"enabled", "select", "extend_select"}, "[ruff]")
+    _known(shellcheck, {"enabled", "severity"}, "[shellcheck]")
+    _known(hook, {"autofix", "receipt", "on_edit"}, "[hook]")
+    receipt = hook.get("receipt", "changes")
+    if receipt not in RECEIPT_MODES:
+        raise ConfigError(f"[hook] 的 receipt 只能取 {', '.join(RECEIPT_MODES)}，收到：{receipt}")
+    severity = shellcheck.get("severity", DEFAULT_SHELLCHECK_SEVERITY)
+    if severity not in SHELLCHECK_SEVERITIES:
+        raise ConfigError(f"[shellcheck] 的 severity 只能取 {', '.join(SHELLCHECK_SEVERITIES)}，收到：{severity}")
+    chosen = ruff.get("select", DEFAULT_RUFF_SELECT)
+    select = None if chosen == "repo" else _strings({"select": chosen}, "select", (), "[ruff]")
+    patterns = _strings(rules, "allow_comment_patterns", (), "[rules]")
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as error:
+            raise ConfigError(f"[rules] 的 allow_comment_patterns 不是合法正则：{pattern}（{error}）") from error
+    docstrings = rules.get("docstrings", "allow")
+    if docstrings not in DOCSTRING_MODES:
+        raise ConfigError(f"[rules] 的 docstrings 只能取 {', '.join(DOCSTRING_MODES)}，收到：{docstrings}")
+    languages = _strings(data, "languages", KNOWN_LANGUAGES, CONFIG_NAME)
+    unknown = sorted(set(languages) - set(KNOWN_LANGUAGES))
+    if unknown:
+        raise ConfigError(f"languages 只能取 {', '.join(KNOWN_LANGUAGES)}，收到：{', '.join(unknown)}")
+    if not languages or len(set(languages)) != len(languages):
+        raise ConfigError("languages 至少写一种语言，且不能重复")
+    banned = tuple(_banned(item) for item in _tables(data, "banned"))
+    boundaries = tuple(_boundary(item) for item in _tables(data, "boundary"))
+    guidance = tuple(_guidance(item) for item in _tables(data, "guidance"))
+    rules_with_language: tuple[BannedApi | Boundary, ...] = (*banned, *boundaries)
+    for item in rules_with_language:
+        if item.lang not in languages:
+            name = item.api if isinstance(item, BannedApi) else item.source
+            raise ConfigError(f"规则 {name} 的 lang 是 {item.lang}，但 languages 里没有启用它")
+    extends = _strings(data, "extends", (), CONFIG_NAME)
+    shared = [_shared(ref, root, languages, reader) for ref in extends]
+    banned_by_scope: dict[tuple, BannedApi] = {}
+    boundaries_by_scope: dict[tuple, Boundary] = {}
+    for part in shared:
+        for item in part.banned:
+            banned_by_scope.setdefault(item.scope, item)
+        for item in part.boundaries:
+            boundaries_by_scope.setdefault(item.scope, item)
+    guidance_by_rule = {item.rule: item for part in shared for item in part.guidance}
+    own_banned = {item.scope for item in banned}
+    own_boundaries = {item.scope for item in boundaries}
+    own_guidance = {item.rule for item in guidance}
+    banned = (*(item for item in banned_by_scope.values() if item.scope not in own_banned), *banned)
+    boundaries = (*(item for item in boundaries_by_scope.values() if item.scope not in own_boundaries), *boundaries)
+    guidance = (*(item for key, item in guidance_by_rule.items() if key not in own_guidance), *guidance)
+    paths = _strings(data, "paths", (".",), CONFIG_NAME)
+    commands = tuple(_command(item) for item in _tables(data, "command"))
+    names: set[str] = set()
+    for command in commands:
+        if command.name in names:
+            raise ConfigError(f"[[command]] 名称重复：{command.name}")
+        names.add(command.name)
+    return Config(
+        root=root,
+        paths=paths,
+        import_cycles=cycles == "on",
+        frozen=tuple(_frozen(item) for item in _tables(data, "frozen")),
+        mypy=_mypy(_table(data, "mypy"), paths, languages),
+        docs=_docs(_table(data, "docs")),
+        exclude=_strings(data, "exclude", (), CONFIG_NAME),
+        source_roots=tuple(root.strip("/").removeprefix("./") or "." for root in _strings(data, "source_roots", ("src", "."), CONFIG_NAME)),
+        languages=languages,
+        comment_ban=_flag(rules, "comment_ban", True, "[rules]"),
+        no_suppression=_flag(rules, "no_suppression", True, "[rules]"),
+        allow_comment_patterns=patterns,
+        docstrings=docstrings,
+        ruff_enabled=_flag(ruff, "enabled", True, "[ruff]"),
+        ruff_extend_select=_strings(ruff, "extend_select", (), "[ruff]"),
+        ruff_select=select,
+        shellcheck_enabled=_flag(shellcheck, "enabled", True, "[shellcheck]"),
+        shellcheck_severity=severity,
+        comment_exclude=_strings(rules, "comment_exclude", (), "[rules]"),
+        hook_autofix=_flag(hook, "autofix", False, "[hook]"),
+        hook_receipt=receipt,
+        hook_on_edit=_flag(hook, "on_edit", True, "[hook]"),
+        banned=banned,
+        boundaries=boundaries,
+        guidance=guidance,
+        commands=commands,
+        loosened=tuple(_loosened(item) for item in _tables(data, "loosened")),
+        extends=extends,
+        shared_digests=tuple((part.ref, part.digest) for part in shared),
+    )
+
+
+def load_config(root: Path, *, reader: SharedReader | None = None) -> Config:
+    root = root.resolve()
+    path = root / CONFIG_NAME
+    if not path.is_file():
+        raise ConfigError(f"{root} 下没有 {CONFIG_NAME}。先运行 `vibe-engine init`。")
+    return parse_config(path.read_text(encoding="utf-8"), root, reader)
+
+
+def find_root(start: Path) -> Path | None:
+    start = start.resolve()
+    for candidate in (start, *start.parents):
+        if (candidate / CONFIG_NAME).is_file():
+            return candidate
+    return None

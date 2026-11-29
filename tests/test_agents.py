@@ -1,0 +1,503 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+from conftest import NO_RUFF
+
+from vibe_engine import agents, codex_status, doctor, hook, scaffold
+from vibe_engine.cli import main
+from vibe_engine.config import load_config
+
+OFF = NO_RUFF + "[shellcheck]\nenabled = false\n"
+
+
+@pytest.fixture
+def homes(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(home / "codex"))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    return home
+
+
+def hooks_of(path: Path) -> list[dict]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return [entry for group in data["hooks"]["Stop"] for entry in group["hooks"]]
+
+
+def test_parse_agents():
+    assert agents.parse_agents(None) is None
+    assert agents.parse_agents("codex, claude,codex") == ("codex", "claude")
+    with pytest.raises(ValueError):
+        agents.parse_agents("claude,gemini")
+
+
+def test_detect_agents_follows_what_the_repo_already_has(repo):
+    assert agents.detect_agents(repo.root) == ("claude", "codex")
+    (repo.root / "CLAUDE.md").write_text("x", encoding="utf-8")
+    assert agents.detect_agents(repo.root) == ("claude",)
+    (repo.root / "AGENTS.md").write_text("x", encoding="utf-8")
+    assert agents.detect_agents(repo.root) == ("claude", "codex")
+
+
+def test_init_for_codex_only_writes_codex_files(repo):
+    lines = scaffold.init(repo.root, agents=("codex",))
+    assert not (repo.root / ".claude").exists()
+    [entry] = hooks_of(repo.root / ".codex" / "hooks.json")
+    assert entry == {"type": "command", "command": "vibe-engine hook stop", "timeout": 120, "statusMessage": "vibe-engine 检查"}
+    assert (repo.root / ".agents/skills/correction-to-rule/SKILL.md").read_text(encoding="utf-8").startswith("---\nname: correction-to-rule")
+    assert any("/hooks" in line and "设置 > 钩子" in line for line in lines)
+
+
+def test_init_for_claude_only_and_default_both(repo):
+    scaffold.init(repo.root, agents=("claude",))
+    assert (repo.root / ".claude/skills/correction-to-rule/SKILL.md").is_file()
+    assert hooks_of(repo.root / ".claude" / "settings.json")[0]["timeout"] == 120
+    assert not (repo.root / ".codex").exists() and not (repo.root / ".agents").exists()
+    fresh = repo.root / "fresh"
+    fresh.mkdir()
+    scaffold.init(fresh)
+    assert (fresh / ".claude/settings.json").is_file() and (fresh / ".codex/hooks.json").is_file()
+
+
+def test_init_keeps_other_hooks_is_repeatable_and_leaves_broken_files_alone(repo):
+    repo.write(".codex/hooks.json", json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}], "PreToolUse": []}}))
+    scaffold.init(repo.root, agents=("codex",))
+    scaffold.init(repo.root, agents=("codex",))
+    assert [entry["command"] for entry in hooks_of(repo.root / ".codex" / "hooks.json")] == ["other", "vibe-engine hook stop"]
+    repo.write(".claude/settings.json", "{ not json")
+    lines = scaffold.init(repo.root, agents=("claude",))
+    assert (repo.root / ".claude/settings.json").read_text(encoding="utf-8") == "{ not json"
+    assert any("无法解析" in line for line in lines)
+
+
+def test_install_hooks_writes_user_level_files_with_an_absolute_command(repo, homes):
+    stable = homes / ".local" / "bin" / "vibe-engine"
+    stable.parent.mkdir(parents=True)
+    stable.write_text("#!/bin/sh\n", encoding="utf-8")
+    lines = agents.install_user(agents.AGENTS)
+    command = f"{stable} hook stop"
+    assert hooks_of(homes / "claude" / "settings.json")[0]["command"] == command
+    assert hooks_of(homes / "codex" / "hooks.json")[0]["command"] == command
+    assert any("信任" in line for line in lines)
+    before = (homes / "codex" / "hooks.json").read_text(encoding="utf-8")
+    again = agents.install_user(agents.AGENTS)
+    assert (homes / "codex" / "hooks.json").read_text(encoding="utf-8") == before
+    assert all("已接入" in line for line in again if line.endswith("已接入"))
+
+
+def test_install_hooks_quotes_paths_with_spaces_and_supports_dry_run(repo, homes, monkeypatch):
+    spaced = homes / "My Tools"
+    stable = spaced / ".local" / "bin" / "vibe-engine"
+    stable.parent.mkdir(parents=True)
+    stable.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: spaced))
+    assert agents.absolute_command() == f"'{stable}' hook stop"
+    lines = agents.install_user(("claude",), dry_run=True)
+    assert not (homes / "claude").exists() and any("试运行" in line for line in lines)
+
+
+def test_install_hooks_does_not_rewrite_an_existing_hook_with_another_command(homes):
+    path = homes / "codex" / "hooks.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "vibe-engine hook stop"}]}]}}), encoding="utf-8")
+    lines = agents.install_user(("codex",))
+    assert [entry["command"] for entry in hooks_of(path)] == ["vibe-engine hook stop"]
+    assert any("没有改" in line for line in lines)
+    assert agents.hook_state(path, "UserPromptSubmit").present
+
+
+def test_install_hooks_command(homes, capsys):
+    assert main(["install-hooks", "--agents", "claude", "--dry-run"]) == 0
+    assert "试运行" in capsys.readouterr().out and not (homes / "claude").exists()
+    assert main(["install-hooks", "--agents", "gemini"]) == 2
+
+
+def payload(repo, **extra):
+    return json.dumps({"cwd": str(repo.root), "session_id": "s1", **extra})
+
+
+def test_hook_prints_an_empty_json_object_when_nothing_blocks(repo, capsys, tmp_path):
+    repo.configure(OFF)
+    repo.write("a.py", "x = 1\n")
+    assert hook.stop(payload(repo)) == 0
+    assert capsys.readouterr().out.strip() == "{}"
+    assert hook.stop(json.dumps({"cwd": str(tmp_path)})) == 0
+    assert capsys.readouterr().out.strip() == "{}"
+
+
+def test_hook_output_is_brief_and_tells_the_agent_not_to_bypass(repo, capsys, monkeypatch):
+    monkeypatch.setattr("tempfile.tempdir", str(repo.root / "state"))
+    (repo.root / "state").mkdir()
+    repo.configure(OFF)
+    repo.write("a.py", "x = 1\n")
+    main(["baseline", "--root", str(repo.root)])
+    repo.write("a.py", "".join(f"x{n} = 1  # stray\n" for n in range(40)))
+    assert hook.stop(payload(repo)) == hook.BLOCK
+    err = capsys.readouterr().err
+    assert "有 40 处新增违规" in err
+    assert err.count("[engine:comment-ban]") == 1 and "40 处：a.py:1, a.py:2" in err and "等共 40 处" in err
+    assert "不要用注释" in err
+    assert len(err) < 2500
+
+
+def test_hook_recognizes_the_agent_and_can_log_real_payloads(repo, monkeypatch, tmp_path):
+    log = tmp_path / "hook.log"
+    monkeypatch.setenv(hook.LOG_ENV, str(log))
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    repo.configure(OFF)
+    repo.write("a.py", "x = 1\n")
+    hook.stop(payload(repo, turn_id="t1", hook_event_name="Stop", stop_hook_active=False))
+    hook.stop(payload(repo, hook_event_name="Stop"))
+    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [record["agent"] for record in records] == ["codex", "claude"]
+    assert records[0]["outcome"] == "pass" and json.loads(records[0]["payload"])["turn_id"] == "t1"
+
+
+def test_doctor_reports_hooks_duplicates_and_unfindable_commands(repo, homes, monkeypatch):
+    repo.configure(OFF)
+    repo.write("a.py", "x = 1\n")
+    text = "\n".join(doctor.agent_lines(load_config(repo.root)))
+    assert "claude：没有接入" in text and "没有任何钩子" in text
+    scaffold.init(repo.root, agents=("codex",))
+    agents.install_user(("codex",))
+    monkeypatch.setattr(agents, "bare_command_findable", lambda: False)
+    text = "\n".join(doctor.agent_lines(load_config(repo.root)))
+    assert "codex：项目、用户级已接入" in text and "各运行一次" in text and "绝对路径" in text
+
+
+CODEX_BACKGROUND = {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "turn_id": "00000000-0000-4000-8000-000000000002",
+    "transcript_path": None,
+    "hook_event_name": "Stop",
+    "model": "test-model",
+    "permission_mode": "bypassPermissions",
+    "stop_hook_active": False,
+    "last_assistant_message": '{"suggestions":[]}',
+}
+CODEX_SESSION = {
+    "session_id": "00000000-0000-4000-8000-000000000003",
+    "turn_id": "00000000-0000-4000-8000-000000000004",
+    "transcript_path": "/example/.codex/sessions/test-session.jsonl",
+    "hook_event_name": "Stop",
+    "model": "test-model",
+    "permission_mode": "bypassPermissions",
+    "stop_hook_active": False,
+    "last_assistant_message": "已在 a.py 添加 sub(a, b)，返回 a - b。",
+}
+
+
+def test_codex_background_suggestion_sessions_are_never_blocked(repo, monkeypatch, tmp_path, capsys):
+    log = tmp_path / "hook.log"
+    monkeypatch.setenv(hook.LOG_ENV, str(log))
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    repo.configure(OFF)
+    repo.write("a.py", "x = 1  # stray\n")
+    background = json.dumps({**CODEX_BACKGROUND, "cwd": str(repo.root)})
+    assert hook.stop(background) == 0
+    assert capsys.readouterr().out.strip() == "{}"
+    later = json.dumps({**CODEX_BACKGROUND, "cwd": str(repo.root), "stop_hook_active": True, "last_assistant_message": '{"suggestions":[{"title":"x"}]}'})
+    assert hook.stop(later) == 0
+    assert [json.loads(line)["outcome"] for line in log.read_text(encoding="utf-8").splitlines()] == ["background", "background"]
+
+
+def test_real_codex_sessions_still_block_and_then_pass(repo, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    repo.configure(OFF)
+    repo.write("a.py", "x = 1\n")
+    main(["baseline", "--root", str(repo.root)])
+    repo.write("a.py", "x = 1  # stray\n")
+    first = json.dumps({**CODEX_SESSION, "cwd": str(repo.root)})
+    assert hook.detect_agent(json.loads(first)) == "codex"
+    assert hook.stop(first) == hook.BLOCK
+    assert "engine:comment-ban" in capsys.readouterr().err
+    repo.write("a.py", "x = 1\n")
+    assert hook.stop(json.dumps({**CODEX_SESSION, "cwd": str(repo.root), "stop_hook_active": True})) == 0
+    assert capsys.readouterr().out.strip() == "{}"
+
+
+def test_a_codex_session_without_a_transcript_but_with_a_normal_reply_is_still_checked(repo, monkeypatch, tmp_path):
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    repo.configure(OFF)
+    repo.write("a.py", "x = 1\n")
+    main(["baseline", "--root", str(repo.root)])
+    repo.write("a.py", "x = 1  # stray\n")
+    payload = {**CODEX_SESSION, "transcript_path": None, "cwd": str(repo.root)}
+    assert hook.is_background(payload, "codex") is False
+    assert hook.stop(json.dumps(payload)) == hook.BLOCK
+
+
+def git_repo(repo, **files):
+    repo.configure(OFF)
+    for name, text in files.items():
+        repo.write(name, text)
+    repo.commit_all()
+
+
+def prompt_payload(repo, session="s9"):
+    return json.dumps({"cwd": str(repo.root), "session_id": session, "hook_event_name": "UserPromptSubmit"})
+
+
+def stop_payload(repo, session="s9", **extra):
+    return json.dumps({"cwd": str(repo.root), "session_id": session, "hook_event_name": "Stop", **extra})
+
+
+@pytest.fixture
+def state_dir(monkeypatch, tmp_path_factory):
+    folder = tmp_path_factory.mktemp("hook-state")
+    monkeypatch.setattr("tempfile.tempdir", str(folder))
+    return folder
+
+
+def baselined_repo(repo, **files):
+    repo.configure(OFF)
+    for name, text in files.items():
+        repo.write(name, text)
+    main(["baseline", "--root", str(repo.root)])
+    repo.commit_all()
+
+
+def test_only_files_changed_during_the_turn_can_block(repo, state_dir, capsys):
+    baselined_repo(repo, **{"user.py": "x = 1\n", "agent.py": "y = 1\n"})
+    repo.write("user.py", "x = 1  # my own note\n")
+    assert hook.prompt(prompt_payload(repo)) == 0
+    repo.write("agent.py", "y = 1\nz = 2\n")
+    capsys.readouterr()
+    assert hook.stop(stop_payload(repo)) == 0
+    assert "新增违规 0 处" in json.loads(capsys.readouterr().out)["systemMessage"]
+    repo.write("agent.py", "y = 1\nz = 2  # agent note\n")
+    assert hook.stop(stop_payload(repo)) == hook.BLOCK
+    err = capsys.readouterr().err
+    assert "agent.py:2" in err and "user.py" not in err
+
+
+def test_a_turn_that_changes_nothing_never_blocks(repo, state_dir, capsys):
+    baselined_repo(repo, **{"a.py": "x = 1\n"})
+    repo.write("a.py", "x = 1  # written by the user before the turn\n")
+    hook.prompt(prompt_payload(repo))
+    capsys.readouterr()
+    assert hook.stop(stop_payload(repo)) == 0
+    assert capsys.readouterr().out.strip() == "{}"
+    from vibe_engine import events
+
+    assert events.load(repo.root)[-1]["outcome"] == "idle"
+
+
+def test_without_a_prompt_hook_every_uncommitted_file_counts(repo, state_dir):
+    baselined_repo(repo, **{"a.py": "x = 1\n"})
+    repo.write("a.py", "x = 1  # before the turn\n")
+    assert hook.stop(stop_payload(repo, session="fresh")) == hook.BLOCK
+
+
+def test_files_committed_during_the_turn_are_still_checked(repo, state_dir):
+    baselined_repo(repo, **{"a.py": "x = 1\n"})
+    hook.prompt(prompt_payload(repo))
+    repo.write("a.py", "x = 1  # added and committed in the same turn\n")
+    repo.commit_all("agent commit")
+    assert hook.stop(stop_payload(repo)) == hook.BLOCK
+
+
+def test_without_a_baseline_the_hook_only_advises(repo, state_dir, capsys):
+    git_repo(repo, **{"a.py": "x = 1\n"})
+    hook.prompt(prompt_payload(repo))
+    repo.write("a.py", "x = 1  # new\n")
+    assert hook.stop(stop_payload(repo)) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "还没有基线" in out["systemMessage"] and "vibe-engine baseline" in out["systemMessage"]
+
+
+def test_hook_does_not_trap_the_agent_when_a_checker_breaks_or_a_command_times_out(repo, state_dir, capsys):
+    repo.configure(OFF + '[[command]]\nname = "slow"\nrun = "sleep 5"\ntimeout = 1\ngates = ["hook"]\n')
+    repo.write("a.py", "x = 1\n")
+    main(["baseline", "--root", str(repo.root)])
+    repo.commit_all()
+    hook.prompt(prompt_payload(repo))
+    repo.write("a.py", "x = 2\n")
+    capsys.readouterr()
+    assert hook.stop(stop_payload(repo)) == 0
+    assert "超时" in json.loads(capsys.readouterr().out)["systemMessage"]
+
+
+def test_failing_command_output_reaches_the_agent_and_files_filter_skips_unrelated_turns(repo, state_dir, capsys):
+    repo.configure(OFF + '[[command]]\nname = "tests"\nrun = "echo boom-detail; exit 1"\ngates = ["hook"]\nfiles = ["**/*.py"]\n')
+    repo.write("a.py", "x = 1\n")
+    repo.write("notes.md", "hello\n")
+    main(["baseline", "--root", str(repo.root)])
+    repo.commit_all()
+    hook.prompt(prompt_payload(repo))
+    repo.write("notes.md", "hello again\n")
+    assert hook.stop(stop_payload(repo)) == 0
+    capsys.readouterr()
+    repo.write("a.py", "x = 2\n")
+    assert hook.stop(stop_payload(repo)) == hook.BLOCK
+    err = capsys.readouterr().err
+    assert "命令 tests 失败" in err and "boom-detail" in err
+
+
+def test_autofix_option_repairs_safe_violations_in_touched_files_before_checking(repo, state_dir, capsys):
+    repo.configure("[hook]\nautofix = true\n")
+    repo.write("a.py", "x = 1\n")
+    main(["baseline", "--root", str(repo.root)])
+    repo.commit_all()
+    hook.prompt(prompt_payload(repo))
+    repo.write("a.py", "import os\nx = 1\n")
+    assert hook.stop(stop_payload(repo)) == 0
+    assert (repo.root / "a.py").read_text(encoding="utf-8") == "x = 1\n"
+
+
+def test_report_lists_the_fix_command_and_groups_by_rule(repo, state_dir, capsys):
+    repo.configure("")
+    repo.write("a.py", "x = 1\n")
+    main(["baseline", "--root", str(repo.root)])
+    repo.commit_all()
+    hook.prompt(prompt_payload(repo))
+    repo.write("a.py", "import os\nimport sys\nx = 1\n")
+    assert hook.stop(stop_payload(repo)) == hook.BLOCK
+    err = capsys.readouterr().err
+    assert err.count("[ruff:F401]") == 1 and "2 处" in err
+    assert "运行 `vibe-engine fix --rule ruff:F401`" in err
+
+
+def test_events_and_stats_track_blocks_and_fixes(repo, state_dir, capsys):
+    from vibe_engine import events, stats
+
+    baselined_repo(repo, **{"a.py": "x = 1\n"})
+    hook.prompt(prompt_payload(repo))
+    repo.write("a.py", "x = 1  # a\ny = 2  # b\n")
+    hook.stop(stop_payload(repo))
+    repo.write("a.py", "x = 1\ny = 2\n")
+    hook.stop(stop_payload(repo, stop_hook_active=True))
+    summary = stats.summarize(events.load(repo.root))
+    assert (summary["blocks"], summary["passes"], summary["blocked_sessions"], summary["recovered_sessions"]) == (1, 1, 1, 1)
+    assert summary["rules"]["engine:comment-ban"] == {"blocked": 1, "violations": 2, "fixed": 2}
+    text = stats.render(summary)
+    assert "拦截 1 次" in text and "1 个在同一会话内改好了（100%）" in text and "之后修好 2 处" in text
+    assert "events.jsonl" in (repo.root / ".engine" / ".gitignore").read_text(encoding="utf-8")
+    capsys.readouterr()
+    assert main(["stats", "--root", str(repo.root)]) == 0
+    assert "拦得最多的规则" in capsys.readouterr().out
+    assert "还没有" in stats.render(None)
+
+
+def test_init_registers_both_hooks_for_both_agents(repo):
+    scaffold.init(repo.root, agents=("claude", "codex"))
+    for agent in agents.AGENTS:
+        path = repo.root / agents.HOOK_FILES[agent]
+        assert agents.hook_state(path).present and agents.hook_state(path, "UserPromptSubmit").present
+
+
+@pytest.mark.parametrize(
+    ("profile", "comment_ban", "suppress", "docstrings", "extra", "severity"),
+    [
+        ("minimal", False, False, "allow", (), "warning"),
+        ("balanced", False, True, "allow", (), "info"),
+        ("strict", True, True, "public", ("SIM", "UP"), "style"),
+    ],
+)
+def test_init_profiles_set_how_strict_the_rules_are(tmp_path, profile, comment_ban, suppress, docstrings, extra, severity):
+    scaffold.init(tmp_path, agents=("claude",), profile=profile)
+    config = load_config(tmp_path)
+    assert (config.comment_ban, config.no_suppression, config.docstrings) == (comment_ban, suppress, docstrings)
+    assert (config.ruff_extend_select, config.shellcheck_severity) == (extra, severity)
+    assert config.ruff_select == ("F", "E9", "B", "PLE") and config.hook_autofix is False
+
+
+def test_init_with_baseline_records_existing_violations_and_keeps_an_existing_config(repo):
+    repo.write("old.py", "x = 1  # legacy\nimport os\n")
+    lines = scaffold.init(repo.root, agents=("claude",), profile="strict", record_baseline=True)
+    assert any("基线已写入：" in line for line in lines)
+    assert load_config(repo.root).comment_ban is True
+    again = scaffold.init(repo.root, agents=("claude",), profile="minimal", record_baseline=True)
+    assert any("基线已存在" in line for line in again) and any("没有用上" in line for line in again)
+    assert load_config(repo.root).comment_ban is True
+    assert "events.jsonl" in (repo.root / ".engine" / ".gitignore").read_text(encoding="utf-8")
+
+
+def test_shellcheck_severity_and_ruff_select_are_validated_and_used(repo):
+    from vibe_engine.config import ConfigError
+    from vibe_engine.runner import collect_full
+
+    repo.configure('[shellcheck]\nseverity = "loud"\n')
+    with pytest.raises(ConfigError):
+        load_config(repo.root)
+    repo.configure(NO_RUFF.replace("enabled = false", 'enabled = true\nselect = ["F"]'))
+    repo.write("a.py", "import os\n\n\ndef f(x=[]):\n    return x\n")
+    assert {violation.rule for violation in collect_full(load_config(repo.root)).violations} == {"ruff:F401"}
+    repo.configure(NO_RUFF.replace("enabled = false", 'enabled = true\nselect = "repo"'))
+    assert load_config(repo.root).ruff_select is None
+    repo.configure(NO_RUFF.replace("enabled = false", 'enabled = true\nselect = ["F", "UP"]'))
+    repo.write("b.py", "from typing import Optional\n\n\ndef g(x: Optional[int] = None):\n    return x\n")
+    assert "ruff:UP045" in {violation.rule for violation in collect_full(load_config(repo.root)).violations}
+
+
+def test_comment_exclude_only_silences_the_comment_ban(repo):
+    from vibe_engine.runner import collect_full
+
+    repo.configure(OFF + '[rules]\ncomment_ban = true\ncomment_exclude = ["tests"]\n')
+    repo.write("tests/t.py", "x = 1  # fine here\ny = 2  # noqa\n")
+    repo.write("src/a.py", "x = 1  # not fine here\n")
+    found = [(violation.rule, violation.path) for violation in collect_full(load_config(repo.root)).violations]
+    assert sorted(found) == [("engine:comment-ban", "src/a.py"), ("engine:no-suppression", "tests/t.py")]
+
+
+def test_committed_skill_copies_match_the_template():
+    root = Path(__file__).resolve().parent.parent
+    if not (root / agents.SKILL_DIRS[agents.CLAUDE]).is_dir():
+        pytest.skip("只在仓库检出里有 skill 副本；源码包里没有")
+    for agent in agents.AGENTS:
+        for name in agents.SKILL_NAMES:
+            rel = agents.skill_path(agent, name)
+            template = (scaffold.TEMPLATES / scaffold.template_skill(name)).read_text(encoding="utf-8")
+            assert (root / rel).read_text(encoding="utf-8") == template, f"{rel} 和模板不一致：重新运行 vibe-engine init"
+
+
+def test_session_hook_summarizes_rules_within_the_limit(repo, capsys):
+    rules = "".join(
+        f'[[banned]]\napi = "pkg{index}.call"\nwhy = "reason number {index} " \ninstead = "use helper {index} in src/helpers.py"\n'
+        for index in range(30)
+    )
+    repo.configure(OFF + rules)
+    assert hook.session(json.dumps({"cwd": str(repo.root), "session_id": "x"})) == 0
+    out = capsys.readouterr().out
+    assert "banned:pkg0.call" in out and "其余 18 条规则" in out and len(out) <= hook.SESSION_LIMIT
+
+
+def test_session_hook_is_silent_outside_an_engine_repo(tmp_path, capsys):
+    assert hook.session(json.dumps({"cwd": str(tmp_path)})) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_init_registers_the_session_hook_for_both_agents(repo):
+    scaffold.init(repo.root, agents=agents.AGENTS)
+    for agent in agents.AGENTS:
+        assert agents.hook_state(repo.root / agents.HOOK_FILES[agent], "SessionStart").present
+    again = scaffold.init(repo.root, agents=agents.AGENTS)
+    assert not any("已加入" in line for line in again)
+
+
+def test_codex_hook_review_status_uses_original_group_and_handler_indices(repo, homes):
+    path = repo.root / ".codex/hooks.json"
+    command = {"type": "command", "command": "vibe-engine hook stop", "timeout": 120}
+    repo.write(".codex/hooks.json", json.dumps({"hooks": {"Stop": [{"hooks": []}, {"hooks": [{"command": "other"}, command]}]}}))
+    [unavailable] = codex_status.inspect(repo.root)["hooks"]
+    assert unavailable["status"] == "unknown"
+    user = homes / "codex" / "config.toml"
+    user.parent.mkdir(parents=True)
+    identity = b'{"event_name":"stop","hooks":[{"async":false,"command":"vibe-engine hook stop","timeout":120,"type":"command"}]}'
+    trusted = "sha256:" + hashlib.sha256(identity).hexdigest()
+    key = json.dumps(f"{path.resolve()}:stop:1:1")
+    project = json.dumps(str(repo.root.resolve()))
+    for flag, saved, expected in ((True, None, "unreviewed"), (True, trusted, "trusted"), (True, "sha256:old", "mismatch"), (False, trusted, "disabled")):
+        text = f'[features]\nhooks = {json.dumps(flag)}\n[projects.{project}]\ntrust_level = "trusted"\n'
+        if saved:
+            text += f'[hooks.state.{key}]\ntrusted_hash = {json.dumps(saved)}\n'
+        user.write_text(text, encoding="utf-8")
+        found = codex_status.inspect(repo.root)
+        assert found["project"] == "trusted"
+        assert found["hooks"] == [{"scope": "project", "event": "Stop", "status": expected}]
+        assert bool(codex_status.todo(found)) == (expected != "trusted")

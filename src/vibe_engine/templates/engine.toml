@@ -1,0 +1,53 @@
+# vibe-engine 配置。字段说明见 vibe-engine 仓库的 README。
+
+# 要检查的路径、排除的路径、Python 包的根目录（用来把文件路径换算成模块名）。
+paths = ["."]
+exclude = []
+source_roots = ["src", "."]
+
+# 启用的语言：python、shell、js（JavaScript 和 TypeScript）。不写则启用所有已支持的语言。
+languages = ["python", "shell", "js"]
+
+[rules]
+import_cycles = "off"
+# 禁止注释和当注释用的裸字符串。shebang、格式严格的工具指令、笔记本单元格标记（# %%）、
+# region 标记、打包器的魔法注释和 JSDoc 类型断言不算。
+comment_ban = false
+# 在这些路径下不查注释禁令（只对 comment_ban 有效），例如 ["tests", "docs"]。
+comment_exclude = []
+# docstring："allow" 全部允许；"public" 只允许模块、公开类和公开函数；"ban" 全部禁止。
+docstrings = "allow"
+# 禁止 noqa、type: ignore、@ts-ignore、eslint-disable、# shellcheck disable 这类就地屏蔽。
+no_suppression = true
+# 允许保留的注释，正则列表，例如版权头：["Copyright"]。
+allow_comment_patterns = []
+
+[ruff]
+enabled = true
+# 默认只查会出错的类别：F（未定义、未使用）、E9（语法）、B（易错写法）、PLE（pylint 错误）。
+# 写 "repo" 则改用本仓自己的 ruff 配置（没有配置时是 ruff 自带的默认规则，会包含很多风格类）。
+select = ["F", "E9", "B", "PLE"]
+# 在 select 之外再加的类别，例如 ["SIM", "UP"]（风格和现代化写法，可以用 vibe-engine fix 自动改）。
+extend_select = []
+
+[shellcheck]
+enabled = true
+# 最低严重度：error、warning、info、style。
+severity = "info"
+
+[hook]
+# agent 收工时，先自动修掉这一轮改过的文件里可以安全修复的违规（ruff、shellcheck），再检查。
+autofix = false
+
+# 命令型检查：退出码非 0 即失败。gates 可选 hook（agent 收工）、commit、ci，默认 commit 和 ci；
+# timeout 是秒；files 写了就只在这一轮改过匹配的文件时才运行（只对 hook 有效）。
+# 运行 `vibe-engine commands` 会检测测试和类型检查，实际跑一遍验证通过后才写进来。
+# [[command]]
+# name = "tests"
+# run = "python -m pytest -x -q"
+# gates = ["hook", "commit", "ci"]
+# timeout = 120
+# files = ["**/*.py"]
+
+# 下面的 [[banned]]、[[boundary]]、[[guidance]] 由 `vibe-engine rule ban` / `rule boundary` / `rule guide` 追加。
+# 每条 [[banned]] 和 [[boundary]] 都必须同时写 why（为什么禁）和 instead（改用什么）。

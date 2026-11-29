@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from importlib import metadata
+from pathlib import Path
+
+from .config import BannedApi
+from .model import Violation
+
+CHUNK = 300
+STDERR_TAIL = 400
+
+
+@dataclass(frozen=True)
+class Match:
+    rule: str
+    path: str
+    line: int
+    column: int
+    text: str
+
+
+def find_tool(name: str) -> str | None:
+    sibling = Path(sys.executable).parent / name
+    if sibling.is_file():
+        return str(sibling)
+    return shutil.which(name)
+
+
+def distribution_version(distribution: str) -> str | None:
+    try:
+        return metadata.version(distribution)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def missing(tool: str, package: str, purpose: str) -> str:
+    return (
+        f"找不到 {tool}，{purpose}没有运行。在安装 vibe-engine 的同一个 Python 环境里执行 `pip install {package}`，"
+        f"或重新安装 vibe-engine。"
+    )
+
+
+def relative(path: str) -> str:
+    return path.removeprefix("./")
+
+
+def scan(root: Path, rules: list[dict], files: list[str]) -> tuple[list[Match], list[str]]:
+    if not rules or not files:
+        return [], []
+    executable = find_tool("ast-grep")
+    if executable is None:
+        return [], [missing("ast-grep", "ast-grep-cli", "注释和 pattern 规则检查")]
+    folder = Path(tempfile.mkdtemp(prefix="vibe-engine-"))
+    try:
+        rule_file = folder / "rules.json"
+        rule_file.write_text("\n---\n".join(json.dumps(rule) for rule in rules) + "\n", encoding="utf-8")
+        found: list[Match] = []
+        errors: list[str] = []
+        for start in range(0, len(files), CHUNK):
+            paths = [f"./{name}" for name in files[start : start + CHUNK]]
+            command = [executable, "scan", "--rule", str(rule_file), "--json=stream", *paths]
+            try:
+                finished = subprocess.run(command, cwd=root, capture_output=True, encoding="utf-8", errors="replace", check=False)
+            except OSError as error:
+                errors.append(f"ast-grep 无法启动：{error}")
+                break
+            errors += _stderr_errors(finished.stderr)
+            if finished.returncode != 0:
+                tail = finished.stderr.strip()[-STDERR_TAIL:]
+                errors.append(f"ast-grep 运行失败（退出码 {finished.returncode}）：{tail}")
+                continue
+            found += _parse(finished.stdout, errors)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    found.sort(key=lambda match: (match.path, match.line, match.column, match.rule))
+    return found, errors
+
+
+def _stderr_errors(stderr: str) -> list[str]:
+    return [f"ast-grep 报错：{line.strip()}" for line in stderr.splitlines() if line.startswith("ERROR")]
+
+
+def _parse(output: str, errors: list[str]) -> list[Match]:
+    found = []
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+            start = item["range"]["start"]
+            found.append(Match(item["ruleId"], relative(item["file"]), start["line"] + 1, start["column"], item["text"]))
+        except (ValueError, KeyError, TypeError):
+            errors.append(f"ast-grep 输出无法解析：{line[:200]}")
+    return found
+
+
+def _source_regex(module: str) -> str:
+    return "^[\"']" + re.escape(module) + "(?:/[^\"']*)?[\"']$"
+
+
+def banned_rules(items: list[BannedApi], ast_languages: tuple[str, ...]) -> tuple[list[dict], dict[str, BannedApi]]:
+    rules = []
+    index = {}
+    for number, item in enumerate(items):
+        if item.form == "command":
+            body = {"kind": "command", "has": {"field": "name", "regex": f"^{re.escape(item.api)}$"}}
+        elif item.form == "call":
+            body = {"pattern": f"{item.api}($$$A)"}
+        elif item.form == "import":
+            names = "|".join(re.escape(name) for name in item.names)
+            body = {
+                "kind": "import_specifier",
+                "has": {"field": "name", "regex": f"^(?:{names})$"},
+                "inside": {
+                    "stopBy": "end",
+                    "kind": "import_statement",
+                    "has": {"field": "source", "kind": "string", "regex": _source_regex(item.api)},
+                },
+            }
+        else:
+            body = {"pattern": item.pattern}
+        for language in ast_languages:
+            rule_id = f"banned-{number}|{language}"
+            rules.append({"id": rule_id, "language": language, "rule": body})
+            index[rule_id] = item
+    return rules, index
+
+
+_SPECIFIER = re.compile(r"(?:type\s+)?([\w$]+)")
+
+
+def banned_violations(matches: list[Match], index: dict[str, BannedApi], sources: dict[str, list[str]]) -> list[Violation]:
+    found = []
+    for match in matches:
+        item = index.get(match.rule)
+        if item is None or not item.applies_to(match.path):
+            continue
+        name = item.api
+        if item.form == "import":
+            imported = _SPECIFIER.match(match.text)
+            name = f"{item.api}.{imported.group(1)}" if imported else item.api
+        lines = sources[match.path]
+        found.append(Violation(f"banned:{name}", match.path, match.line, item.message, lines[match.line - 1].strip()))
+    return found

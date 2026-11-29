@@ -1,0 +1,126 @@
+# vibe-engine 用自己检查自己。
+
+paths = ["src", "tests", "scripts"]
+exclude = []
+source_roots = ["src", "tests"]
+
+[rules]
+comment_ban = true
+no_suppression = true
+allow_comment_patterns = []
+
+[ruff]
+enabled = true
+extend_select = ["B", "SIM"]
+
+[mypy]
+enabled = true
+targets = ["src"]
+gates = ["hook", "commit", "ci"]
+
+[docs]
+enabled = true
+paths = ["README.md", "docs", "docs-site"]
+
+[[command]]
+name = "tests"
+run = "sh scripts/run-tests.sh"
+gates = ["hook", "commit", "ci"]
+timeout = 120
+files = ["src/*", "tests/*", "scripts/*", "engine.toml", "pyproject.toml"]
+
+[[command]]
+name = "check-flow"
+feature = "检查和基线"
+run = "sh scripts/verify-engine.sh check"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["scripts/verify-engine.sh", "src/vibe_engine/cli.py", "src/vibe_engine/runner.py", "src/vibe_engine/baseline.py", "src/vibe_engine/config.py", "src/vibe_engine/files.py", "src/vibe_engine/rules_edit.py", "src/vibe_engine/rules_verify.py", "src/vibe_engine/checks/**", "src/vibe_engine/languages/**", "src/vibe_engine/astgrep.py", "src/vibe_engine/jsresolve.py", "src/vibe_engine/modules.py", "src/vibe_engine/staged.py", "src/vibe_engine/report.py", "src/vibe_engine/rules_table.py", "src/vibe_engine/detect.py"]
+verify = true
+
+[[command]]
+name = "hook-stop"
+feature = "收工钩子"
+run = "sh scripts/verify-engine.sh hook"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["scripts/verify-engine.sh", "src/vibe_engine/hook.py", "src/vibe_engine/touch.py", "src/vibe_engine/statefiles.py", "src/vibe_engine/events.py", "src/vibe_engine/evidence.py", "src/vibe_engine/loosening.py"]
+verify = true
+
+[[command]]
+name = "guard-flow"
+feature = "基线守卫"
+run = "sh scripts/verify-engine.sh guard"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["scripts/verify-engine.sh", "src/vibe_engine/guard.py", "src/vibe_engine/loosening.py", "src/vibe_engine/baseline.py"]
+verify = true
+
+[[command]]
+name = "report-flow"
+feature = "问题浏览器"
+run = "sh scripts/verify-engine.sh report"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["scripts/verify-engine.sh", "src/vibe_engine/webreport.py", "src/vibe_engine/export.py", "src/vibe_engine/templates/report.html", "src/vibe_engine/doctor.py", "src/vibe_engine/codex_status.py", "src/vibe_engine/agents.py", "src/vibe_engine/hook.py", "src/vibe_engine/events.py", "src/vibe_engine/stats.py", "src/vibe_engine/rules_table.py"]
+verify = true
+
+[[command]]
+name = "fix-flow"
+feature = "自动修复"
+run = "sh scripts/verify-engine.sh fix"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["scripts/verify-engine.sh", "src/vibe_engine/fixing.py"]
+verify = true
+
+[[command]]
+name = "dist"
+run = "sh scripts/check-dist.sh"
+gates = ["ci"]
+timeout = 300
+
+[[command]]
+name = "mypy-flow"
+feature = "Python 类型检查"
+run = "sh scripts/verify-engine.sh mypy"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["scripts/verify-engine.sh", "src/vibe_engine/checks/mypy.py", "src/vibe_engine/runner.py", "src/vibe_engine/config.py", "src/vibe_engine/baseline.py"]
+verify = true
+
+[[command]]
+name = "init-flow"
+feature = "仓库接入"
+run = "sh scripts/verify-engine.sh init"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["scripts/verify-engine.sh", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/cli.py", "src/vibe_engine/templates/engine.toml"]
+verify = true
+
+[[command]]
+name = "architecture-flow"
+feature = "导入图与循环依赖"
+run = "sh scripts/verify-engine.sh architecture"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["scripts/verify-engine.sh", "src/vibe_engine/architecture.py", "src/vibe_engine/config.py", "src/vibe_engine/runner.py", "src/vibe_engine/cli.py", "src/vibe_engine/languages/**", "src/vibe_engine/checks/boundaries.py", "src/vibe_engine/jsresolve.py", "src/vibe_engine/modules.py", "src/vibe_engine/astgrep.py", "src/vibe_engine/baseline.py", "src/vibe_engine/templates/engine.toml"]
+verify = true
+
+[[command]]
+name = "freeze-flow"
+feature = "冻结路径"
+run = "sh scripts/verify-engine.sh freeze"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["scripts/verify-engine.sh", "src/vibe_engine/freeze.py", "src/vibe_engine/guard.py", "src/vibe_engine/hook.py", "src/vibe_engine/touch.py", "src/vibe_engine/loosening.py", "src/vibe_engine/config.py", "src/vibe_engine/doctor.py"]
+verify = true
+
+[[command]]
+name = "docs-flow"
+feature = "文档链接检查"
+run = "sh scripts/verify-engine.sh docs"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["scripts/verify-engine.sh", "src/vibe_engine/checks/doclinks.py", "src/vibe_engine/config.py", "src/vibe_engine/runner.py", "src/vibe_engine/model.py", "src/vibe_engine/fixing.py", "src/vibe_engine/guard.py", "src/vibe_engine/hook.py", "src/vibe_engine/loosening.py", "src/vibe_engine/rules_table.py", "src/vibe_engine/files.py", "src/vibe_engine/staged.py", "src/vibe_engine/touch.py", "tests/test_doclinks.py"]
+verify = true

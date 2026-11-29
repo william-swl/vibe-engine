@@ -1,0 +1,72 @@
+site_name: vibe-engine
+site_description: 让 AI 写的代码在每个仓里都过同一套确定性检查
+docs_dir: docs-site
+site_dir: site
+strict: true
+
+theme:
+  name: material
+  language: zh
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - toc.follow
+    - search.highlight
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.details
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+nav:
+  - 首页: index.md
+  - 认识 vibe-engine:
+      - 价值点与上下游关系: overview/why-and-position.md
+      - 底层实现原理: overview/architecture.md
+  - 上手与接入:
+      - 快速开始: getting-started.md
+      - 旧仓落地与 AGENTS.md 瘦身: onboarding-workflow.md
+  - 核心机制:
+      - 三道关卡: concepts/gates.md
+      - 存量基线（只减不增）: concepts/baseline.md
+      - 规则体系与报错: concepts/rules.md
+      - 屏蔽、注释与 Docstring: concepts/comments-and-suppressions.md
+      - 自动修复与 Linter 边界: concepts/autofix-and-linters.md
+      - 类型检查与单元测试: concepts/types-and-testing.md
+  - 进阶指南:
+      - 接入 Claude Code 和 Codex: guides/agents.md
+      - 功能验证（内容哈希证据）: guides/verification.md
+      - 放宽留痕与路径冻结: guides/loosening-and-frozen.md
+      - 文档与代码同步: guides/docs-sync.md
+      - 共享规则与内置预设: guides/shared-rules.md
+      - 问题浏览器、统计与依赖图: guides/report-and-graph.md
+  - 生效验证与排查:
+      - 如何判断工具按预期工作: troubleshooting/verify-it-works.md
+      - 开发者意愿与工具冲突场景: troubleshooting/intent-mismatches.md
+      - 异常排查与解决方案: troubleshooting/debugging.md
+  - 参考:
+      - 三语言实现总矩阵: reference/language-matrix.md
+      - engine.toml 配置参考: reference/engine-toml.md
+      - CLI 命令参考: reference/commands.md
+      - 已知局限: reference/limitations.md

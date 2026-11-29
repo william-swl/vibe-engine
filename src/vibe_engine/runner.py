@@ -1,0 +1,276 @@
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import tempfile
+import time
+from collections import Counter
+from dataclasses import dataclass, field, replace
+from pathlib import PurePosixPath
+
+from . import baseline, evidence, rules_verify
+from .architecture import ImportGraph
+from .checks import doclinks, mypy
+from .checks.shared import COMMENT_BAN
+from .config import IMPORT_CYCLE, Config, Guidance, under
+from .files import discover, python_stubs
+from .languages import REGISTRY
+from .model import Violation
+
+OUTPUT_TAIL = 40
+
+
+@dataclass
+class CommandResult:
+    name: str
+    run: str
+    ok: bool
+    output: str
+    timed_out: bool = False
+
+
+@dataclass
+class Result:
+    gate: str | None
+    violations: list[Violation]
+    new: list[Violation]
+    allowed: Counter
+    loose: int
+    rewrote: bool
+    has_baseline: bool
+    errors: list[str]
+    commands: list[CommandResult]
+    files: frozenset[str] = frozenset()
+    notices: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        if self.new or self.errors:
+            return False
+        if self.gate in ("commit", "ci") and self.loose:
+            return False
+        return all(command.ok or (command.timed_out and self.gate == "hook") for command in self.commands)
+
+
+@dataclass
+class Collected:
+    violations: list[Violation]
+    errors: list[str]
+    notices: list[str]
+    files: set[str]
+    graph: ImportGraph | None = None
+
+
+def _with_guidance(violations: list[Violation], guidance: tuple[Guidance, ...]) -> list[Violation]:
+    if not guidance:
+        return violations
+    ordered = sorted(guidance, key=lambda item: len(item.rule), reverse=True)
+    guided = []
+    for violation in violations:
+        matched = next((item for item in ordered if violation.rule.startswith(item.rule)), None)
+        if matched:
+            violation = replace(violation, message=f"{violation.message} 本仓做法：{matched.instead}")
+        guided.append(violation)
+    return guided
+
+
+def collect_full(
+    config: Config, restrict: set[str] | None = None, *, with_mypy: bool = True, staged: bool = False,
+    with_cycles: bool = True, graph_only: bool = False,
+) -> Collected:
+    discovered = discover(config)
+    if graph_only:
+        config = replace(config, comment_ban=False, no_suppression=False, docstrings="allow", ruff_enabled=False, shellcheck_enabled=False, banned=())
+    graph = ImportGraph(config, discovered) if graph_only or (config.import_cycles and with_cycles and restrict is None) else None
+    violations: list[Violation] = []
+    errors: list[str] = []
+    notices: list[str] = []
+    files: set[str] = set()
+    for name in config.languages:
+        if graph_only and name == "shell":
+            continue
+        wanted = discovered[name] if restrict is None else [rel for rel in discovered[name] if rel in restrict]
+        outcome = REGISTRY[name].check(config, wanted, graph)
+        violations += outcome.violations
+        errors += outcome.errors
+        notices += outcome.notices
+        files.update(discovered[name])
+    if graph is not None and not graph_only:
+        violations += graph.violations()
+    if config.mypy.enabled and with_mypy and restrict is None and not graph_only:
+        type_files = {path for path in (*discovered["python"], *python_stubs(config)) if config.mypy.covers(path)}
+        files.update(type_files)
+        typed, error, type_notices = mypy.check(config, type_files, command_env(snapshot_env(config) if staged else None), staged)
+        violations += typed
+        notices += type_notices
+        if error:
+            errors.append(error)
+    if config.docs.enabled and restrict is None and not graph_only:
+        links, docs_errors, docs_files = doclinks.check(config)
+        violations += links
+        errors += docs_errors
+        files.update(docs_files)
+    if config.comment_exclude:
+        violations = [
+            violation
+            for violation in violations
+            if not (violation.rule == COMMENT_BAN and any(under(violation.path, prefix) for prefix in config.comment_exclude))
+        ]
+    violations.sort(key=lambda violation: (violation.path, violation.line, violation.rule))
+    return Collected(_with_guidance(violations, config.guidance), errors, notices, files, graph)
+
+
+def collect(config: Config) -> tuple[list[Violation], list[str], set[str]]:
+    collected = collect_full(config)
+    return collected.violations, collected.errors, collected.files
+
+
+def glob_match(path: str, pattern: str) -> bool:
+    return evidence.glob_match(path, pattern)
+
+
+NO_GIT_HINT = "提示：提交关卡在暂存区快照里运行命令，快照里没有 .git，所以需要 git 历史的命令（读版本号、git describe 等）会失败。把这条命令的 gates 改成只在 ci 关卡运行，或让它不依赖 git。"
+GIT_BINDING = ("GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_NAMESPACE")
+
+
+def command_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {key: value for key, value in os.environ.items() if key not in GIT_BINDING}
+    env.update(extra or {})
+    return env
+
+
+def _run_shell(command: str, cwd, timeout: int, extra_env: dict[str, str] | None = None) -> tuple[int, str, bool]:
+    try:
+        process = subprocess.Popen(
+            command,
+            shell=True,
+            cwd=cwd,
+            env=command_env(extra_env),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+        )
+    except (OSError, ValueError) as error:
+        return 127, f"无法启动命令：{error}", False
+    try:
+        output, _ = process.communicate(timeout=timeout)
+        return process.returncode, output or "", False
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
+        output, _ = process.communicate()
+        return -1, output or "", True
+
+
+def run_commands(
+    config: Config,
+    gate: str | None,
+    touched: set[str] | None = None,
+    home: Config | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> list[CommandResult]:
+    results = []
+    for command in config.commands:
+        if gate is not None and gate not in command.gates and not (gate == "ci" and command.verify):
+            continue
+        if command.files and touched is not None and not any(glob_match(path, pattern) for path in touched for pattern in command.files):
+            continue
+        before = evidence.digest(config, command) if command.verify else ""
+        started = time.monotonic()
+        code, output, timed_out = _run_shell(command.run, config.root, command.timeout, extra_env)
+        passed = code == 0 and not timed_out
+        tail = "\n".join(output.strip().splitlines()[-OUTPUT_TAIL:])
+        if timed_out:
+            tail = f"超过 {command.timeout} 秒没有结束，已终止。\n{tail}".strip()
+        if extra_env and not passed and "not a git repository" in output.lower():
+            tail = f"{tail}\n{NO_GIT_HINT}".strip()
+        if command.verify:
+            problem = evidence.settle(
+                config, command, before, passed, timed_out, output, time.monotonic() - started, home.root if home else None
+            )
+            if problem:
+                passed = False
+                tail = f"{tail}\n{problem}".strip()
+        results.append(CommandResult(command.name, command.run, passed, tail, timed_out))
+    return results
+
+
+def snapshot_env(checked: Config) -> dict[str, str]:
+    roots = [str((checked.root / name.strip("/")).resolve()) for name in checked.source_roots]
+    inherited = os.environ.get("PYTHONPATH")
+    return {
+        "PYTHONPATH": os.pathsep.join([*roots, *([inherited] if inherited else [])]),
+        "GIT_CEILING_DIRECTORIES": tempfile.gettempdir(),
+    }
+
+
+def run_files(config: Config, files: set[str]) -> Result:
+    collected = collect_full(config, files)
+    stored = baseline.load(config.root)
+    comparison = baseline.compare(collected.violations, stored if stored is not None else Counter(), collected.files)
+    return Result(
+        gate="edit",
+        violations=collected.violations,
+        new=comparison.new,
+        allowed=comparison.allowed,
+        loose=comparison.loose,
+        rewrote=False,
+        has_baseline=stored is not None,
+        errors=collected.errors,
+        commands=[],
+        files=frozenset(collected.files),
+        notices=collected.notices,
+    )
+
+
+def run_check(
+    config: Config,
+    gate: str | None = None,
+    with_commands: bool = True,
+    only: set[str] | None = None,
+    source: Config | None = None,
+    check_rules: bool = True,
+    with_mypy: bool | None = None,
+) -> Result:
+    checked = source or config
+    run_mypy = with_mypy if with_mypy is not None else (gate is None or gate in checked.mypy.gates)
+    if gate == "hook" and only is not None:
+        run_mypy = run_mypy and any(path.endswith((".py", ".pyi")) for path in only)
+    run_cycles = gate != "hook"
+    collected = collect_full(checked, with_mypy=run_mypy, staged=source is not None, with_cycles=run_cycles)
+    stored = baseline.load(checked.root)
+    base = stored if stored is not None else Counter()
+    held = Counter({key: count for key, count in base.items() if
+                    (not run_mypy and key[0].startswith(mypy.PREFIX)) or (not run_cycles and key[0] == IMPORT_CYCLE)})
+    comparison = baseline.compare(collected.violations, base - held, collected.files)
+    comparison.allowed.update(held)
+    rewrote = False
+    if stored is not None and gate not in ("commit", "ci") and source is None and not collected.errors and comparison.allowed != base:
+        baseline.save(config.root, comparison.allowed, config.languages, config.shared_digests, config.shared_rule_names)
+        rewrote = True
+    errors = list(collected.errors)
+    if gate in ("commit", "ci") and check_rules:
+        errors += [f"规则自检失败 {failure.rule}：{failure.message}" for failure in rules_verify.verify(checked)]
+    new = comparison.new
+    if only is not None:
+        related = only | {parent.as_posix() for path in only for parent in PurePosixPath(path).parents}
+        new = [violation for violation in new if violation.path in only or related.intersection(violation.related)]
+    return Result(
+        gate=gate,
+        violations=collected.violations,
+        new=new,
+        allowed=comparison.allowed,
+        loose=comparison.loose,
+        rewrote=rewrote,
+        has_baseline=stored is not None,
+        errors=errors,
+        commands=run_commands(checked, gate, only, config, snapshot_env(checked) if source else None) if with_commands else [],
+        files=frozenset(collected.files),
+        notices=collected.notices,
+    )

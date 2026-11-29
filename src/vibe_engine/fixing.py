@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import astgrep
+from .checks.doclinks import ABSOLUTE
+from .checks.ruff import CHUNK
+from .config import Config, under
+from .files import git
+from .model import TextEdit, Violation
+
+STDERR_TAIL = 300
+
+
+def safe_fixes(violations: list[Violation]) -> list[Violation]:
+    return [violation for violation in violations if violation.fix and violation.fix.safe]
+
+
+FILES_SLOT = "{files}"
+PATHS_SLOT = "{paths}"
+
+
+def auto_fix_template(rule: str) -> str | None:
+    if rule == ABSOLUTE:
+        return f"vibe-engine fix --rule {ABSOLUTE} {PATHS_SLOT}"
+    code = rule.partition(":")[2]
+    if rule.startswith("ruff:"):
+        return f"ruff check --fix --select {shlex.quote(code)} -- {FILES_SLOT}"
+    if rule.startswith("shellcheck:"):
+        return f"for f in {FILES_SLOT}; do shellcheck -f diff --include={shlex.quote(code)} -- \"$f\" | git apply; done"
+    return None
+
+
+def auto_fix_command(rule: str, files: list[str]) -> str | None:
+    files = sorted(set(files))
+    template = auto_fix_template(rule)
+    if not files or template is None:
+        return None
+    if rule == ABSOLUTE:
+        paths = (f"./{name}" if name.startswith("-") else name for name in files)
+        return template.replace(PATHS_SLOT, " ".join(f"--path {shlex.quote(path)}" for path in paths))
+    return template.replace(FILES_SLOT, " ".join(shlex.quote(name) for name in files))
+
+
+@dataclass
+class FixReport:
+    lines: list[str]
+    attempted: int
+
+
+def _apply_diff(config: Config, diff: str) -> bool:
+    inside = git(config.root, "rev-parse", "--is-inside-work-tree")
+    command = ["git", "apply", "-"] if inside.stdout.strip() == "true" else ["patch", "-p1", "-s"]
+    try:
+        finished = subprocess.run(command, cwd=config.root, input=diff, capture_output=True, encoding="utf-8", errors="replace", check=False)
+    except OSError:
+        return False
+    return finished.returncode == 0
+
+
+def _fix_ruff(config: Config, codes: set[str], files: list[str]) -> str | None:
+    command = [sys.executable, "-m", "ruff", "check", "--fix", "--select", ",".join(sorted(codes)), "--force-exclude", "--no-unsafe-fixes", "--exit-zero", "--"]
+    for start in range(0, len(files), CHUNK):
+        batch = files[start : start + CHUNK]
+        try:
+            finished = subprocess.run([*command, *batch], cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
+        except OSError as error:
+            return f"ruff 无法启动：{error}"
+        if finished.returncode != 0:
+            return f"ruff 运行失败：{finished.stderr.strip()[-STDERR_TAIL:]}"
+    return None
+
+
+def _fix_shell(config: Config, files: list[str], codes: set[str]) -> list[str]:
+    executable = astgrep.find_tool("shellcheck")
+    if executable is None:
+        return [astgrep.missing("shellcheck", "shellcheck-py", "shellcheck 自动修复")]
+    notes = []
+    for name in files:
+        command = [executable, "-f", "diff", "-S", config.shellcheck_severity, f"--include={','.join(sorted(codes))}", "--", name]
+        try:
+            finished = subprocess.run(command, cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
+        except OSError as error:
+            notes.append(f"shellcheck 无法启动：{error}")
+            break
+        if finished.returncode not in (0, 1):
+            notes.append(f"{name} 的 shellcheck 运行失败：{finished.stderr.strip()[-STDERR_TAIL:]}")
+        elif finished.stdout.strip() and not _apply_diff(config, finished.stdout):
+            notes.append(f"{name} 的 shellcheck 补丁没能应用，请手动处理")
+    return notes
+
+
+def _write_text_edit(path: Path, source: str, updated: str) -> bool:
+    with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as handle:
+        scratch = Path(handle.name)
+    try:
+        scratch.write_bytes(updated.encode("utf-8"))
+        if path.resolve() != path or path.read_bytes() != source.encode("utf-8"):
+            return False
+        scratch.chmod(path.stat().st_mode)
+        os.replace(scratch, path)
+        return True
+    finally:
+        scratch.unlink(missing_ok=True)
+
+
+def _fix_text(config: Config, violations: list[Violation]) -> list[str]:
+    by_file: dict[str, list[TextEdit]] = defaultdict(list)
+    for violation in violations:
+        if violation.fix and violation.fix.edit is not None:
+            by_file[violation.path].append(violation.fix.edit)
+    notes = []
+    root = config.root.resolve()
+    for rel, edits in sorted(by_file.items()):
+        path = root / rel
+        try:
+            source = edits[0].source
+            updated = source
+            for edit in sorted(edits, key=lambda item: item.start, reverse=True):
+                end = edit.start + len(edit.original)
+                updated = updated[:edit.start] + edit.replacement + updated[end:]
+            if not _write_text_edit(path, source, updated):
+                notes.append(f"{rel} 在检查后变了，请重新运行修复。")
+        except (OSError, UnicodeError) as error:
+            notes.append(f"{rel} 无法应用修复：{error}")
+    return notes
+
+
+def selected_fixes(violations: list[Violation], rules: list[str] | None, paths: list[str] | None) -> list[Violation]:
+    return [
+        violation
+        for violation in safe_fixes(violations)
+        if (not rules or any(violation.rule.startswith(prefix) for prefix in rules))
+        and (not paths or any(under(violation.path, prefix) for prefix in paths))
+    ]
+
+
+def apply(
+    config: Config,
+    violations: list[Violation],
+    rules: list[str] | None = None,
+    paths: list[str] | None = None,
+    dry_run: bool = False,
+) -> FixReport:
+    chosen = selected_fixes(violations, rules, paths)
+    by_rule: dict[str, list[Violation]] = defaultdict(list)
+    for violation in chosen:
+        by_rule[violation.rule].append(violation)
+    lines: list[str] = []
+    if not chosen:
+        return FixReport(["没有可以安全自动修复的违规。"], 0)
+    for rule, found in sorted(by_rule.items()):
+        files = sorted({violation.path for violation in found})
+        lines.append(f"{rule}：{len(found)} 处，涉及 {len(files)} 个文件")
+        if dry_run and rule == ABSOLUTE:
+            lines += [f"    {item.path}:{item.line}：{item.fix.message}" for item in found if item.fix]
+        elif dry_run:
+            command = auto_fix_command(rule, files)
+            lines.append(f"    将运行：{command}" if command else "    没有对应的自动修复命令")
+    if dry_run:
+        return FixReport(lines, len(chosen))
+    ruff_files = sorted({violation.path for violation in chosen if violation.rule.startswith("ruff:")})
+    if ruff_files:
+        codes = {violation.rule.partition(":")[2] for violation in chosen if violation.rule.startswith("ruff:")}
+        problem = _fix_ruff(config, codes, ruff_files)
+        if problem:
+            lines.append(problem)
+    shell_files = sorted({violation.path for violation in chosen if violation.rule.startswith("shellcheck:")})
+    if shell_files:
+        shell_codes = {violation.rule.partition(":")[2] for violation in chosen if violation.rule.startswith("shellcheck:")}
+        lines += _fix_shell(config, shell_files, shell_codes)
+    lines += _fix_text(config, by_rule.get(ABSOLUTE, []))
+    return FixReport(lines, len(chosen))

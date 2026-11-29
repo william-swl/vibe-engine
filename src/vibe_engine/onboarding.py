@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import json
+import shlex
+import shutil
+import subprocess
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import baseline, detect
+from .checks import mypy
+from .config import CONFIG_NAME, Config, ConfigError, parse_config, under
+from .files import discover, python_stubs, write_atomic
+from .runner import command_env
+
+ANNOTATIONS = ("ANN001", "ANN201")
+PYTEST_RULES = ("PT010", "PT011", "PT012", "PT015", "PT017")
+RULE_GUIDANCE = {
+    "ANN": "为函数参数和公开函数返回值标注具体类型，按实际契约选择类型。",
+    "PT": "用 pytest.raises 验证预期异常，只在上下文中执行会抛出该异常的操作；显式失败时用 pytest.fail。",
+}
+
+
+def profile_rules(text: str, *, typed: bool, pytest: bool, strict: bool) -> str:
+    selected = [*(ANNOTATIONS if typed or strict else ()), *(("PT",) if pytest and strict else PYTEST_RULES if pytest else ())]
+    if not selected:
+        return text
+    previous = detect.toml(text)["ruff"]["extend_select"]
+    updated = text.replace(f"extend_select = {json.dumps(previous)}", f"extend_select = {json.dumps([*previous, *selected])}", 1)
+    categories = sorted({"ANN" if rule.startswith("ANN") else "PT" for rule in selected})
+    guidance = [f'[[guidance]]\nrule = "ruff:{name}"\ninstead = {json.dumps(RULE_GUIDANCE[name], ensure_ascii=False)}' for name in categories]
+    return updated.rstrip() + "\n\n" + "\n\n".join(guidance) + "\n"
+
+
+@dataclass(frozen=True)
+class Task:
+    text: str
+    command: str = ""
+
+    def render(self) -> str:
+        return f"{self.text}：{self.command}" if self.command else self.text
+
+
+def tasks(config: Config, *, has_baseline: bool, python_files: bool) -> list[Task]:
+    root = config.root
+    found = []
+    if not has_baseline:
+        found.append(Task("记录存量违规，否则收工时只提示", "vibe-engine baseline"))
+    workflows = root / ".github" / "workflows"
+    if not any("vibe-engine check" in detect._read(path) for path in workflows.glob("*.y*ml")):
+        found.append(Task("接入 GitHub Actions", "vibe-engine init --install-spec '<安装来源>'"))
+    candidates = detect.candidates(root)
+    commands = {command.name for command in config.commands}
+    if any(item.name != "mypy" and item.name not in commands for item in candidates):
+        found.append(Task("检查并接入已有测试或类型检查命令", "vibe-engine commands"))
+    selected = (*config.ruff_select, *config.ruff_extend_select) if config.ruff_select is not None else config.ruff_extend_select
+    if config.mypy.enabled and config.ruff_enabled and config.ruff_select is not None and not any(rule.startswith("ANN") for rule in selected):
+        found.append(Task('按需启用函数签名类型检查，在 [ruff].extend_select 加入 "ANN001"、"ANN201"（可选）'))
+    if python_files and not config.mypy.enabled and "mypy" not in commands:
+        if detect.has_mypy_config(root) or (root / "uv.lock").is_file():
+            found.append(Task("接入 Mypy（可选）", "vibe-engine init --with-mypy"))
+        else:
+            found.append(Task("接入 Mypy（可选）：在项目环境加入开发依赖，再运行 vibe-engine init --with-mypy"))
+    return found
+
+
+def uv_command(root: Path, package: str | None) -> list[str]:
+    if not (root / "uv.lock").is_file() or not shutil.which("uv"):
+        raise ConfigError("请先在项目环境安装开发依赖 Mypy，再运行 vibe-engine init --with-mypy。目前只自动安装到已有 uv.lock 的 uv 项目。")
+    project = detect.pyproject(root)
+    workspace = project.get("tool", {}).get("uv", {}).get("workspace", {})
+    if workspace.get("members") and not package:
+        raise ConfigError("uv 工作区需要用 --package 指定要添加 Mypy 的包。")
+    return ["uv", "add", "--dev", *(["--package", package] if package else []), "mypy"]
+
+
+def configure_mypy(config: Config, *, explicit: bool, package: str | None, preview: bool) -> list[str]:
+    root = config.root
+    target = root / CONFIG_NAME
+    text = target.read_text(encoding="utf-8") if target.is_file() else ""
+    if config.mypy.enabled:
+        if explicit and not mypy.version(config):
+            raise ConfigError("Mypy 已接入但无法运行。请修复项目环境或 [mypy].command。")
+        return ["Mypy 已接入。"] if explicit else []
+    paths = {*discover(config).get("python", []), *python_stubs(config)} if "python" in config.languages else set()
+    if not paths:
+        if explicit:
+            raise ConfigError("当前检查范围内没有 Python 源码或类型存根。")
+        return []
+    if (text and "mypy" in detect.toml(text)) or any(item.name == "mypy" for item in config.commands):
+        if explicit:
+            raise ConfigError("已有 Mypy 设置，请调整原配置以免重复接入。")
+        return []
+    if not explicit and not detect.has_mypy_config(root):
+        return []
+    version = mypy.version(config)
+    install = uv_command(root, package) if explicit and (not version or package) else []
+    if not version and not explicit:
+        return []
+    candidates = (*config.paths, *config.source_roots)
+    roots = sorted({Path(path).as_posix() for path in candidates if (root / path).is_dir()}, key=lambda path: (-len(path), path))
+    selected = {next((base for base in roots if under(path, base)), path) for path in paths}
+    targets = sorted(path for path in selected if not any(other != path and under(path, other) for other in selected))
+    block = '[mypy]\nenabled = true\n' + (f"targets = {json.dumps(targets, ensure_ascii=False)}\n" if targets else "")
+    if preview:
+        return [*(["将运行：" + shlex.join(install)] if install else []), "将写入 engine.toml：", block, "将记录 Mypy 存量。"]
+    if install:
+        try:
+            subprocess.run(install, cwd=root, check=True, timeout=180)
+        except (OSError, subprocess.SubprocessError) as failure:
+            raise ConfigError(f"uv 添加 Mypy 失败：{failure}") from failure
+        version = mypy.version(config)
+        if not version:
+            raise ConfigError("uv 已添加依赖，但当前项目环境里的 Mypy 无法运行。请先运行 uv sync --dev。")
+    updated = text.rstrip() + "\n\n" + block
+    bound = parse_config(updated, root)
+    stored = baseline.load(root)
+    if explicit or stored is not None:
+        violations, error, notices = mypy.check(bound, {path for path in paths if bound.mypy.covers(path)}, command_env(), False)
+        if error:
+            raise ConfigError(error)
+        entries = Counter({key: count for key, count in (stored or {}).items() if not key[0].startswith(mypy.PREFIX)})
+        entries.update(baseline.count(violations))
+        if stored is None:
+            from .runner import collect_full
+
+            other = collect_full(bound, with_mypy=False)
+            if other.errors:
+                raise ConfigError("没有写入配置或基线：" + "；".join(other.errors))
+            entries.update(baseline.count(other.violations))
+        baseline.save(root, entries, bound.languages, bound.shared_digests, bound.shared_rule_names, mypy_version=version)
+        write_atomic(target, updated)
+        return [f"已绑定 Mypy {version}（{' '.join(mypy.command(bound))}），记录了 {len(violations)} 处存量。", *notices]
+    write_atomic(target, updated)
+    return [f"已绑定 Mypy {version}（{' '.join(mypy.command(bound))}）。"]
