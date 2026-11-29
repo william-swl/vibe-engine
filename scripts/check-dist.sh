@@ -66,4 +66,8 @@ SOURCE="$(find "$WORK/unpacked" -mindepth 1 -maxdepth 1 -type d)"
 [ "$fail" -eq 0 ] && echo "随源码包发布的测试：$(tail -1 "$WORK/tests.log")"
 
 [ "$fail" -eq 0 ] && echo "包内容检查通过：源码包 $(wc -l <"$WORK/sdist.top" | tr -d ' ') 个顶层条目，安装包只有 vibe_engine"
+if [ "$fail" -eq 0 ] && [ -n "${DIST_OUTPUT_DIR:-}" ]; then
+	mkdir "$DIST_OUTPUT_DIR"
+	cp "$WORK"/dist/*.tar.gz "$WORK"/dist/*.whl "$DIST_OUTPUT_DIR/"
+fi
 exit "$fail"
