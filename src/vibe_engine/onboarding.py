@@ -91,7 +91,8 @@ def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci:
         found.append(Task("接入 GitHub Actions（可选）", "vibe-engine init"))
     candidates = detect.candidates(root)
     commands = {command.name for command in config.commands}
-    if any(item.name != "mypy" and item.name not in commands for item in candidates):
+    if any(item.name != "mypy" and item.name not in config.init_skip_commands and not detect.configured_command(config, item)
+           for item in candidates):
         found.append(Task("检查并接入已有测试或类型检查命令", "vibe-engine commands"))
     selected = (*config.ruff_select, *config.ruff_extend_select) if config.ruff_select is not None else config.ruff_extend_select
     if config.mypy.enabled and config.ruff_enabled and config.ruff_select is not None and not any(rule.startswith("ANN") for rule in selected):
@@ -114,7 +115,9 @@ def uv_command(root: Path, package: str | None) -> list[str]:
     return ["uv", "add", "--dev", *(["--package", package] if package else []), "mypy"]
 
 
-def configure_mypy(config: Config, *, explicit: bool, package: str | None, preview: bool) -> list[str]:
+def configure_mypy(
+    config: Config, *, explicit: bool, package: str | None, preview: bool, record_baseline: bool = True,
+) -> list[str]:
     root = config.root
     target = root / CONFIG_NAME
     text = target.read_text(encoding="utf-8") if target.is_file() else ""
@@ -155,7 +158,7 @@ def configure_mypy(config: Config, *, explicit: bool, package: str | None, previ
     updated = text.rstrip() + "\n\n" + block
     bound = parse_config(updated, root)
     stored = baseline.load(root)
-    if explicit or stored is not None:
+    if record_baseline and (explicit or stored is not None):
         violations, error, notices = mypy.check(bound, {path for path in paths if bound.mypy.covers(path)}, command_env(), False)
         if error:
             raise ConfigError(error)

@@ -17,11 +17,13 @@ flowchart TD
 
 ### init
 
-在一个仓里接入配置、本地提交钩子、Agent 钩子和 GitHub Actions 工作流，可重复运行。
+在一个仓里配置语言规则和钩子，接入通过试跑的项目命令，记录基线，最后输出环境诊断及完整检查结果。同时生成 GitHub Actions 工作流，默认固定本机版本。
 
 | 选项 | 作用 |
 | --- | --- |
-| `--baseline` | 同时把现有违规记成基线 |
+| `--baseline` / `--no-baseline` | 默认记录首次存量和新启用规则的存量，用 `--no-baseline` 跳过 |
+| `--yes` | 跳过交互，使用新配置的推荐值或现有配置值 |
+| `--no-commands` | 跳过探测和执行仓库的 `[[command]]` 命令 |
 | `--profile minimal\|balanced\|strict` | 选规则的严格程度，见 [快速开始](../getting-started.md) |
 | `--agents claude,codex` | 为哪些 agent 接入钩子和 skill；不写则按仓里已有的 `.claude`、`.codex`、`AGENTS.md` 判断，都没有就两个都接 |
 | `--install-spec 来源` | 覆盖 CI 的 `pip install` 来源，默认固定为本机 `vibe-engine` 版本 |
@@ -30,13 +32,13 @@ flowchart TD
 | `--package 名称` | 指定安装 Mypy 的 uv 工作区成员 |
 | `--with-mypy --dry-run` | 预览配置和依赖安装命令 |
 
-首次运行时，如果项目已有 Mypy 配置和可执行的 Mypy，`init` 会自动绑定。首次生成配置时，`strict` 或已绑定 Mypy 的 Python 项目启用 Ruff 的 `ANN001` 和 `ANN201`。检测到 pytest 时，`strict` 启用整个 `PT` 类别，其他档位启用选定的 `PT` 规则。已有配置保留，可以用 `doctor` 查看待办。
+终端依次显示 Python、Shell 和 JS/TS 中适用于仓库的规则页。已有配置会显示当前勾选项。↑/↓ 移动，空格勾选，Enter 下一页或确认，Esc 返回，Ctrl+C 取消。启用 ESLint 和 TypeScript 检查会复用仓库已有脚本，按命令的退出码判断结果。
 
 `init` 会创建或更新：
 
 | 产物 | 作用 |
 | --- | --- |
-| `engine.toml` | 本仓的规则配置，已存在则保留 |
+| `engine.toml` | 本仓的规则配置，重跑时只写入本次选择和新接入的命令 |
 | `.claude/settings.json` 的 Stop、UserPromptSubmit、SessionStart、PostToolUse 钩子 | Claude Code：会话开始时输出本仓的规则摘要；每轮开始时记下当时的改动；改完一个文件立刻检查它；收工前跑检查，未通过就拦住并把报告交给 agent |
 | `.codex/hooks.json` | 同上，给 Codex，但没有“改完文件就检查”（Codex 的文档没写编辑后钩子的文件路径字段） |
 | `.engine/.gitignore` | 将报告 `report.html`、事件日志 `events.jsonl` 及其锁文件和验证记录目录 `evidence/` 和本地安装记录 `init-state.json` 排除出 Git |

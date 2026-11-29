@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import freeze
-from .files import git
 from .config import (
     DOCSTRING_MODES,
     SHELLCHECK_SEVERITIES,
@@ -14,11 +13,12 @@ from .config import (
     ConfigError,
     SharedReader,
     _read_shared,
+    normalize_path_prefix,
     parse_config,
     repo_relative,
-    normalize_path_prefix,
     under,
 )
+from .files import git
 
 
 def _covers(prefixes: tuple[str, ...], path: str) -> bool:
@@ -38,7 +38,8 @@ def _banned_key(item: BannedApi) -> tuple:
 
 
 def _covers_scope(after: BannedApi, before: BannedApi) -> bool:
-    return not _paths_narrower(before.paths, after.paths) and not _excepts_wider(before.except_paths, after.except_paths)
+    syntax_covers = not after.syntax or after.syntax == before.syntax
+    return syntax_covers and not _paths_narrower(before.paths, after.paths) and not _excepts_wider(before.except_paths, after.except_paths)
 
 
 def _covers_names(after: BannedApi, before: BannedApi) -> bool:
@@ -121,6 +122,7 @@ def _flags(before: Config, after: Config) -> list[str]:
         found.append(f"rules.docstrings 放宽为 {after.docstrings}")
     if SHELLCHECK_SEVERITIES.index(after.shellcheck_severity) < SHELLCHECK_SEVERITIES.index(before.shellcheck_severity):
         found.append(f"shellcheck.severity 调高为 {after.shellcheck_severity}")
+    found += [f"shellcheck.enable 去掉 {name}" for name in before.shellcheck_enable if name not in after.shellcheck_enable]
     if before.ruff_select is not None and after.ruff_select is not None:
         found += [f"ruff.select 去掉 {code}" for code in before.ruff_select if code not in after.ruff_select]
     elif (before.ruff_select is None) != (after.ruff_select is None):

@@ -12,6 +12,7 @@ from pathlib import Path
 from . import astgrep
 from .checks.doclinks import ABSOLUTE
 from .checks.ruff import CHUNK
+from .checks.shellcheck import optional_args
 from .config import Config, under
 from .files import git
 from .model import TextEdit, Violation
@@ -84,7 +85,7 @@ def _fix_shell(config: Config, files: list[str], codes: set[str]) -> list[str]:
         return [astgrep.missing("shellcheck", "shellcheck-py", "shellcheck 自动修复")]
     notes = []
     for name in files:
-        command = [executable, "-f", "diff", "-S", config.shellcheck_severity, f"--include={','.join(sorted(codes))}", "--", name]
+        command = [executable, "-f", "diff", "-S", config.shellcheck_severity, *optional_args(config), f"--include={','.join(sorted(codes))}", "--", name]
         try:
             finished = subprocess.run(command, cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
         except OSError as error:

@@ -36,13 +36,12 @@ pipx install vibe-engine
 
 ```bash
 cd 你的仓
-vibe-engine init --baseline
-vibe-engine commands --apply
-vibe-engine doctor
-vibe-engine check
+vibe-engine init
 ```
 
-`vibe-engine commands` 即使不带 `--apply` 也会执行探测到的脚本，请只在信任的仓库中运行。`--apply` 会把通过验证的命令写入 `engine.toml`。
+交互终端会依次显示 Python、Shell、JS/TS 规则页，跳过仓库里没有的语言。用 ↑/↓ 移动、空格勾选、Enter 下一页或确认、Esc 返回上一页、Ctrl+C 取消。再次运行 `init` 可以从现有勾选状态继续调整。
+
+`init` 会接入通过试跑的测试、类型检查和 ESLint 命令，记录存量基线，并运行诊断和首次检查。只在信任的仓库中执行，或传 `--no-commands` 跳过仓库脚本。
 
 `init` 自动生成 `.github/workflows/vibe-engine.yml`，从 PyPI 安装和本机相同的 `vibe-engine` 版本。使用 GitHub Actions 时提交这个文件。如果已接入测试或类型检查，在工作流的检查步骤前安装项目依赖。详见 [快速开始](https://william-swl.github.io/vibe-engine/getting-started/)。
 

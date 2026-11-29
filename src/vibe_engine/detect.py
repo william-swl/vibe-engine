@@ -99,9 +99,17 @@ def candidates(root: Path) -> list[Candidate]:
             if script in scripts:
                 found.append(Candidate("typecheck", f"{manager} run {script}", JS_FILES, f"package.json 里有 {script} 脚本"))
                 break
+        lint = next((name for name in ("lint:check", "lint") if isinstance(scripts.get(name), str)
+                     and re.search(r"\beslint\b", scripts[name]) and not re.search(r"(?:^|\s)--fix(?:\s|=|$)", scripts[name])), None)
+        if lint:
+            found.append(Candidate("eslint", f"{manager} run {lint}", JS_FILES, f"package.json 里有 {lint} 脚本"))
         test = scripts.get("test")
         if isinstance(test, str) and not re.search(r"no test specified", test):
             found.append(Candidate("test", f"{manager} test", JS_FILES, "package.json 里有 test 脚本"))
+    eslint = root / "node_modules" / "eslint" / "bin" / "eslint.js"
+    configs = (*root.glob("eslint.config.*"), *root.glob(".eslintrc*"))
+    if not any(item.name == "eslint" for item in found) and configs and eslint.is_file() and shutil.which("node"):
+        found.append(Candidate("eslint", "node node_modules/eslint/bin/eslint.js .", JS_FILES, "仓内已有 ESLint 配置和依赖"))
     return found
 
 
@@ -187,11 +195,11 @@ def render_block(checked: Checked) -> list[str]:
     ]
 
 
-def run(config: Config, apply: bool = False) -> list[str]:
+def run(config: Config, apply: bool = False, *, skip: tuple[str, ...] = ()) -> list[str]:
     root = config.root
     lines = []
     additions: list[Checked] = []
-    found = candidates(root)
+    found = [candidate for candidate in candidates(root) if candidate.name not in skip]
     if not config.docs.enabled and any(path.lower().endswith(".md") for path in all_files(root)):
         lines.append("检测到 Markdown。可在 engine.toml 启用 [docs]，用 `vibe-engine baseline --rule docs:` 记录已有链接问题。")
     if not found:

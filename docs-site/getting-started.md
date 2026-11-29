@@ -4,10 +4,10 @@
 
 ```mermaid
 flowchart TB
-    A["1. 本机安装 vibe-engine<br/>（一次即可）"] --> B["2. 在目标仓库运行<br/>vibe-engine init --baseline"]
-    B --> C["3. 探测并接入测试命令<br/>vibe-engine commands --apply"]
-    C --> D["4. 验证环境与首次检查<br/>vibe-engine doctor && vibe-engine check"]
-    D --> E["5. 提交生成的 CI 工作流（使用 GitHub Actions 时）"]
+    A["本机安装 vibe-engine<br/>（一次即可）"] --> B["在目标仓库运行 vibe-engine init"]
+    B --> C["选择规则、接入命令、记录基线"]
+    C --> D["查看环境诊断和首次检查结果"]
+    D --> E["使用 GitHub Actions 时提交生成的工作流"]
 ```
 
 ## 第 1 步：安装 `vibe-engine`
@@ -32,24 +32,17 @@ vibe-engine --help
 
 ## 第 2 步：在目标仓库接入
 
-进入你的项目根目录，依次运行：
+进入项目根目录后运行：
 
 ```bash
-cd /path/to/your-repo
-vibe-engine init --baseline
-vibe-engine commands --apply
-vibe-engine doctor
-vibe-engine check
+vibe-engine init
 ```
 
-每条命令实际做了什么：
+终端按 Python、Shell、JS/TS 的顺序显示仓库用到的语言。用 ↑/↓ 移动焦点，空格切换勾选，Enter 下一页或确认，Esc 返回上一页，Ctrl+C 取消。返回上一页时会保留已勾选的选项。再次运行会读取 `engine.toml` 中的现有配置，只回写你切换的选项；如果放宽规则，流程会要求填写原因。
 
-| 命令 | 做了什么 |
-| --- | --- |
-| `vibe-engine init --baseline` | 生成 `engine.toml`、接入本地 Git 与 Agent 钩子和 Skills，生成 CI 工作流，并把存量违规记入 `.engine/baseline.json`。如果检查器出错，命令返回非零退出码，保留接入文件供修复后重试。 |
-| `vibe-engine commands --apply` | 自动探测项目里的测试/类型检查命令（如 `pytest`、`package.json` 的 `test` / `typecheck`），**先在本机真实跑通（退出码 0）**，再写入 `engine.toml` 的 `[[command]]` |
-| `vibe-engine doctor` | 检查 Python 版本、依赖工具（ruff / ast-grep / shellcheck / mypy）、钩子注册状态、Codex 信任状态等 |
-| `vibe-engine check` | 执行一次完整检查；刚记完基线时应该直接通过 |
+`init` 接入本地关卡，试跑项目测试、类型检查和已有 ESLint，通过的命令写入 `[[command]]`，然后记录基线、诊断环境并运行一次完整检查。已有基线保留，新启用的规则只补记自己的存量。诊断会列出仍需处理的问题，首次检查失败时 `init` 返回非零退出码。
+
+非交互环境或使用 `--yes` 时直接采用推荐值（首次接入）或现有值（重新接入）。命令探测会执行项目脚本，请只在信任的仓库中运行。`--no-commands` 跳过探测和仓库命令，`--no-baseline` 跳过接入时记录存量。
 
 ### 在 GitHub Actions 接入 CI
 
@@ -72,7 +65,7 @@ vibe-engine check
    ```
    引擎按进程退出码判定结果：全部通过（退出码 `0`）放行，任一条失败（非 `0`）阻断，并直接透传 `pytest` 自身的失败输出。
 2. **日常关卡只执行已登记的命令**：测试通过 `[[command]]` 接入后，`check` 和钩子才会按关卡调用它。命令探测时的试跑独立于日常检查。
-3. **与 Mypy 的协作**：`init` 检测到项目已有 Mypy 配置和可执行程序时，会自动启用原生 `[mypy]`（而非将其写进 `[[command]]`），使类型错误支持按行进基线、只拦新增；也可显式运行 `vibe-engine init --baseline --with-mypy`。
+3. **与 Mypy 的协作**：`init` 检测到项目已有 Mypy 配置和可执行程序时，会自动启用原生 `[mypy]`（而非将其写进 `[[command]]`），使类型错误支持按行进基线、只拦新增；也可显式运行 `vibe-engine init --with-mypy`。
 
 ### 选择初始严格程度（`--profile`）
 
@@ -82,14 +75,13 @@ vibe-engine check
 | `balanced`（默认） | 关 | **开** | `allow` | `off` | 无 | `info` |
 | `strict` | **开** | **开** | `public`（仅公开接口） | `on` | `SIM`、`UP` | `style` |
 
-- Python 项目首次生成配置时：`strict` 会加入 `ANN001`、`ANN201`（参数和公开函数返回值注解），检测到 pytest 时还会加入整个 `PT` 类别。其他档位在接入 Mypy 时加入这两条 `ANN` 规则，检测到 pytest 时加入选定的 `PT` 规则。
-- Ruff 默认仅启用 `["F", "E9", "B", "PLE"]`（真会出错的缺陷类）；想沿用项目原有 Ruff 配置，在 `[ruff]` 里写 `select = "repo"`。
+首次接入时，Python 预选 Ruff 的缺陷检查、异常处理和调试断点规则，检测到 pytest、Mypy 或异步函数时会预选对应选项。JS/TS 可以复用已有 ESLint 和类型检查脚本。`debugger` 与空 `catch` 由引擎检查并支持基线。想沿用项目自身的 Ruff 规则，在 `[ruff]` 里设 `select = "repo"`。
 
 ### `init` 往仓库里放了哪些文件
 
 ```text
 你的仓库/
-├── engine.toml                         # 统一规则配置（已存在则保留，不覆盖）
+├── engine.toml                         # 统一规则配置（重复接入时按选择更新）
 ├── .engine/
 │   ├── baseline.json                   # 存量基线（需要提交进 git）
 │   ├── init-state.json                 # 本地安装记录（供卸载使用）

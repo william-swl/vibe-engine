@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__, baseline, codex_status, detect, engine_dir, install_state, onboarding
@@ -155,6 +157,18 @@ def _ci_gate(root: Path, install_spec: str | None, force: bool) -> list[str]:
     return lines
 
 
+def validate_install_spec(install_spec: str | None) -> None:
+    if install_spec is not None and (not install_spec.strip() or any(token in install_spec for token in ("\n", "\r", "${{"))):
+        raise ConfigError("--install-spec 必须是单行的 pip 安装来源。")
+
+
+@contextmanager
+def installation(root: Path) -> Iterator[install_state.InstallState]:
+    root.mkdir(parents=True, exist_ok=True)
+    with install_state.locked(root):
+        yield install_state.InstallState.load(root) or install_state.InstallState(root)
+
+
 def init(
     root: Path,
     install_spec: str | None = None,
@@ -168,56 +182,13 @@ def init(
     dry_run: bool = False,
 ) -> list[str]:
     root = root.resolve()
-    if install_spec is not None and (not install_spec.strip() or any(token in install_spec for token in ("\n", "\r", "${{"))):
-        raise ConfigError("--install-spec 必须是单行的 pip 安装来源。")
-    text = render_config(profile)
+    validate_install_spec(install_spec)
     if dry_run:
-        existed = (root / CONFIG_NAME).exists()
-        config = load_config(root) if existed else parse_config(text, root)
+        config = load_config(root) if (root / CONFIG_NAME).exists() else parse_config(render_config(profile), root)
         return onboarding.configure_mypy(config, explicit=True, package=package, preview=True)
-    root.mkdir(parents=True, exist_ok=True)
-    with install_state.locked(root):
-        agents = agents or agents_mod.detect_agents(root)
-        existed = (root / CONFIG_NAME).exists()
-        state = install_state.InstallState.load(root)
-        if state is None:
-            state = install_state.InstallState(root)
-        with state.track(install_state.IGNORE):
-            engine_dir.ensure_ignore(root, (*engine_dir.LOCAL_FILES, Path(install_state.STATE).name))
-        state.save()
-        if not existed:
-            fresh = parse_config(text, root)
-            python_files = bool(discover(fresh).get("python"))
-            typed = python_files and (with_mypy or (detect.has_mypy_config(root) and bool(mypy.version(fresh))))
-            pytest = python_files and any(item.name == "pytest" for item in detect.candidates(root))
-            text = onboarding.profile_rules(text, typed=typed, pytest=pytest, strict=profile == "strict" and python_files)
-        with state.track(CONFIG_NAME, BASELINE_NAME):
-            lines = ["已完成：", _create(root / CONFIG_NAME, text, root)]
-            if with_mypy or not existed:
-                try:
-                    lines += onboarding.configure_mypy(load_config(root), explicit=with_mypy, package=package, preview=False)
-                except ConfigError:
-                    if not existed:
-                        (root / CONFIG_NAME).unlink(missing_ok=True)
-                    raise
-        if existed:
-            lines.append(f"（已有 {CONFIG_NAME}，所以 --profile {profile} 没有用上）")
-        with state.track(*[agents_mod.HOOK_FILES[agent] for agent in agents]):
-            lines += _agent_gates(root, agents)
-        with state.track(install_state.SHARED_HOOK):
-            lines += _commit_gate(root, state)
-        with state.track(install_state.WORKFLOW):
-            lines += _ci_gate(root, install_spec, force)
-        for agent in agents:
-            for name in agents_mod.SKILL_NAMES:
-                skill = agents_mod.skill_path(agent, name)
-                with state.track(skill):
-                    lines.append(_create(root / skill, _template(template_skill(name)), root, overwrite=True))
-        with state.track(install_state.FEATURE_MAP):
-            lines.append(_create(root / install_state.FEATURE_MAP, _template("feature-map.md"), root))
-        if record_baseline:
-            with state.track(BASELINE_NAME):
-                lines.append(_record_baseline(root))
+    agents = agents or agents_mod.detect_agents(root)
+    with installation(root) as state:
+        lines = apply_init(state, install_spec, force, agents, profile, record_baseline, with_mypy=with_mypy, package=package)
         config = load_config(root)
         tasks = onboarding.tasks(config, has_baseline=baseline.load(root) is not None, python_files=bool(discover(config).get("python")), include_ci=False)
         pending = [task.render() for task in tasks]
@@ -230,7 +201,64 @@ def init(
     return lines
 
 
-def _record_baseline(root: Path) -> str:
+def apply_init(
+    state: install_state.InstallState,
+    install_spec: str | None,
+    force: bool,
+    agents: tuple[str, ...] | None,
+    profile: str,
+    record_baseline: bool = False,
+    *,
+    with_mypy: bool = False,
+    package: str | None = None,
+    config_text: str | None = None,
+    auto_mypy: bool = True,
+    mypy_baseline: bool = True,
+) -> list[str]:
+    root = state.root
+    agents = agents or agents_mod.detect_agents(root)
+    existed = (root / CONFIG_NAME).exists()
+    with state.track(install_state.IGNORE):
+        engine_dir.ensure_ignore(root, (*engine_dir.LOCAL_FILES, Path(install_state.STATE).name))
+    state.save()
+    text = config_text if config_text is not None else render_config(profile)
+    if not existed and config_text is None:
+        fresh = parse_config(text, root)
+        python_files = bool(discover(fresh).get("python"))
+        typed = python_files and (with_mypy or (detect.has_mypy_config(root) and bool(mypy.version(fresh))))
+        pytest = python_files and any(item.name == "pytest" for item in detect.candidates(root))
+        text = onboarding.profile_rules(text, typed=typed, pytest=pytest, strict=profile == "strict" and python_files)
+    with state.track(CONFIG_NAME, BASELINE_NAME):
+        lines = ["已完成：", _create(root / CONFIG_NAME, text, root)]
+        if with_mypy or auto_mypy and (not existed or config_text is not None):
+            try:
+                lines += onboarding.configure_mypy(load_config(root), explicit=with_mypy, package=package, preview=False, record_baseline=mypy_baseline)
+            except ConfigError:
+                if not existed:
+                    (root / CONFIG_NAME).unlink(missing_ok=True)
+                raise
+    if existed and config_text is None:
+        lines.append(f"（已有 {CONFIG_NAME}，所以 --profile {profile} 没有用上）")
+    with state.track(*[agents_mod.HOOK_FILES[agent] for agent in agents]):
+        lines += _agent_gates(root, agents)
+    with state.track(install_state.SHARED_HOOK):
+        lines += _commit_gate(root, state)
+    with state.track(install_state.WORKFLOW):
+        lines += _ci_gate(root, install_spec, force)
+    for agent in agents:
+        for name in agents_mod.SKILL_NAMES:
+            skill = agents_mod.skill_path(agent, name)
+            with state.track(skill):
+                lines.append(_create(root / skill, _template(template_skill(name)), root, overwrite=True))
+    with state.track(install_state.FEATURE_MAP):
+        lines.append(_create(root / install_state.FEATURE_MAP, _template("feature-map.md"), root))
+    if record_baseline:
+        with state.track(BASELINE_NAME):
+            lines.append(record_existing_baseline(root))
+    return lines
+
+
+def record_existing_baseline(root: Path) -> str:
     from .runner import collect_full
 
     config = load_config(root)

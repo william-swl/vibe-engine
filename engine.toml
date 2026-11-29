@@ -95,7 +95,7 @@ feature = "仓库接入"
 run = "sh scripts/verify-engine.sh init"
 gates = ["hook", "commit", "ci"]
 timeout = 60
-files = ["scripts/verify-engine.sh", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/cli.py", "src/vibe_engine/templates/engine.toml", "src/vibe_engine/templates/workflow.yml"]
+files = ["scripts/verify-engine.sh", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/cli.py", "src/vibe_engine/templates/engine.toml", "src/vibe_engine/install_state.py", "src/vibe_engine/templates/workflow.yml", "src/vibe_engine/init_*.py", "src/vibe_engine/presets/*.toml", "tests/test_init_wizard.py"]
 verify = true
 
 [[command]]

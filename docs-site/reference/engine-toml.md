@@ -95,6 +95,12 @@ run = "npm run typecheck"
 | `enabled` | 是否运行 ShellCheck（`.zsh` 自动跳过） | `true` |
 | `severity` | 最低严重度：`error`、`warning`、`info`、`style` | `"info"` |
 
+可通过 `enable = ["check-set-e-suppressed"]` 启用 ShellCheck 的可选检查。可用名称见 `shellcheck --list-optional`，结果仍受 `severity` 限制。
+
+## `[init]`
+
+`skip_commands` 保存交互中取消勾选的命令候选，例如 `skip_commands = ["eslint"]`。它只影响 `init` 的自动接入。
+
 ## `[hook]`
 
 | 字段 | 含义 | 默认值 |
@@ -118,6 +124,7 @@ run = "npm run typecheck"
 | `except_paths` | 这些路径除外 |
 | `lang` | 作用语言，默认 `"python"` |
 | `bad`、`good` | 供 `rules verify` 自证的正反样例 |
+| `syntax` | JS/TS 的 `pattern` 规则可设 `"typescript"`，仅在 TypeScript 和 TSX 文件中匹配 |
 | `example_extension` | 仅 `lang = "js"` 可用，默认 `".js"`；TypeScript 示例可设为 `".ts"` 或 `".tsx"` |
 
 ## `[[boundary]]`

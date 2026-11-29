@@ -18,6 +18,8 @@ from . import (
     export,
     fixing,
     hook,
+    init_toml,
+    init_wizard,
     install_state,
     rules_edit,
     rules_table,
@@ -40,6 +42,7 @@ from .config import (
     ConfigError,
     find_root,
     load_config,
+    parse_config,
 )
 from .guard import run_guard
 from .report import render
@@ -301,15 +304,70 @@ def _agent_names(args: argparse.Namespace) -> tuple[str, ...] | None:
 
 
 def _init(args: argparse.Namespace) -> int:
-    root = Path(args.root) if args.root else Path.cwd()
+    root = (Path(args.root) if args.root else Path.cwd()).resolve()
+    names = _agent_names(args)
+    scaffold.validate_install_spec(args.install_spec)
     if (args.dry_run or args.package) and not args.with_mypy:
         raise ConfigError("--dry-run 和 --package 需要配合 --with-mypy。")
-    lines = scaffold.init(
-        root, args.install_spec, args.force, _agent_names(args), args.profile, args.baseline,
-        with_mypy=args.with_mypy, package=args.package, dry_run=args.dry_run,
+    if args.dry_run:
+        print("\n".join(scaffold.init(root, args.install_spec, args.force, names, args.profile, with_mypy=True, package=args.package, dry_run=True)))
+        return 0
+    try:
+        return _run_init(args, root, names)
+    except (EOFError, KeyboardInterrupt):
+        print("\n已取消接入。", file=sys.stderr)
+        return 130
+
+
+def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | None) -> int:
+    path = root / CONFIG_NAME
+    fresh = not path.is_file()
+    text = scaffold.render_config(args.profile) if fresh else init_toml.read_config_text(path)
+    interactive = not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
+    config = parse_config(text, root)
+    candidates = {item.name: item for item in detect.candidates(root)}
+    updated, auto_mypy, skip, notes = init_wizard.select(
+        text, config, candidates, fresh=fresh, interactive=interactive, explicit_mypy=args.with_mypy,
     )
-    print("\n".join(lines))
-    return 0
+    if not fresh and updated != text:
+        updated = init_wizard.record_loosening(updated, config)
+    planned = parse_config(updated, root)
+    run_commands = not args.no_commands
+    pending = [item.run for item in candidates.values() if item.name not in (*skip, "mypy")
+               and detect.configured_command(planned, item) is None]
+    runs = list(dict.fromkeys([*(item.run for item in planned.commands), *pending]))
+    if interactive and run_commands and runs:
+        print("\n接入会执行以下仓库命令：", *(f"\n  {run}" for run in runs), sep="")
+        run_commands = input("在信任的仓库中执行这些命令？[y/N] ").strip().lower() in ("y", "yes")
+    with scaffold.installation(root) as state:
+        original = install_state.snapshot(install_state.target(root, CONFIG_NAME))
+        if (original is not None if fresh else original is None or original.text != text):
+            raise ConfigError("engine.toml 在交互期间已被其他进程修改，请重新运行 init。")
+        if not fresh and updated != text:
+            with state.track(CONFIG_NAME, BASELINE_NAME):
+                notes += init_wizard.save_changes(path, text, updated, config, planned, args.baseline)
+        lines = scaffold.apply_init(
+            state, args.install_spec, args.force, names, args.profile,
+            with_mypy=args.with_mypy, package=args.package, config_text=updated,
+            auto_mypy=auto_mypy and (fresh or interactive), mypy_baseline=args.baseline,
+        )
+        print("\n".join([*lines, *notes]), flush=True)
+        if run_commands:
+            print("\n接入仓库命令", flush=True)
+            with state.track(CONFIG_NAME):
+                print("\n".join(detect.run(load_config(root), apply=True, skip=skip)))
+        else:
+            print("\n跳过探测和执行仓库命令。")
+        if args.baseline:
+            with state.track(BASELINE_NAME):
+                print(scaffold.record_existing_baseline(root))
+        config = load_config(root)
+        lines, _ = doctor.report(config)
+        print("\n环境诊断\n" + "\n".join(lines), flush=True)
+        with state.track(BASELINE_NAME):
+            result = run_check(config, with_commands=run_commands)
+    print("\n首次检查\n" + render(result))
+    return 0 if result.ok else 1
 
 
 def _uninstall(args: argparse.Namespace) -> int:
@@ -450,7 +508,11 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--install-spec", help="覆盖 CI 的 pip 安装来源（默认从 PyPI 安装当前版本）")
     init.add_argument("--force", action="store_true", help="覆盖已有的 CI 工作流")
     init.add_argument("--profile", choices=scaffold.PROFILES, default="balanced", help="规则的严格程度：minimal 只查会出错的；balanced（默认）再加禁止屏蔽；strict 再加禁止注释、docstring 只留公开接口、风格类规则")
-    init.add_argument("--baseline", action="store_true", help="接入后立刻把现有违规记成基线（新规则只拦新增）")
+    base = init.add_mutually_exclusive_group()
+    base.add_argument("--baseline", action="store_true", default=True, help="接入后记录存量基线（默认，兼容旧用法）")
+    base.add_argument("--no-baseline", dest="baseline", action="store_false", help="跳过接入时记录存量基线")
+    init.add_argument("--no-commands", action="store_true", help="跳过探测和执行仓库命令")
+    init.add_argument("--yes", action="store_true", help="跳过交互，首次按推荐值接入，已有规则沿用当前配置")
     init.add_argument("--agents", help="为哪些 agent 接入钩子和 skill，逗号分隔：claude、codex（默认按仓里已有的 .claude、.codex、AGENTS.md 判断，都没有就两个都接）")
     init.add_argument("--with-mypy", action="store_true", help="接入 Mypy 并记录已有类型违规，必要时用 uv 添加开发依赖")
     init.add_argument("--package", help="把 Mypy 添加到指定的 uv 工作区成员")

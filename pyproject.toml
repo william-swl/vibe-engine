@@ -15,6 +15,7 @@ dependencies = [
     "ast-grep-cli>=0.51",
     "shellcheck-py>=0.10",
     "PyYAML>=6,<7",
+    "prompt-toolkit>=3.0.51,<4",
     "tomli>=2; python_version < '3.11'",
 ]
 

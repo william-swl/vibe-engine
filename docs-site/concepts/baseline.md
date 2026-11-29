@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
     subgraph S1["1. 首次接入"]
-        A["vibe-engine init --baseline"] --> B[(".engine/baseline.json<br/>（提交进 Git）")]
+        A["vibe-engine init"] --> B[(".engine/baseline.json<br/>（提交进 Git）")]
     end
     subgraph S2["2. 日常检查"]
         C{"命中违规<br/>在基线额度内？"} -->|是：历史存量| E["放行"]

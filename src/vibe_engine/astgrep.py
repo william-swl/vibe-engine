@@ -127,6 +127,8 @@ def banned_rules(items: list[BannedApi], ast_languages: tuple[str, ...]) -> tupl
         else:
             body = {"pattern": item.pattern}
         for language in ast_languages:
+            if item.syntax == "typescript" and language not in ("typescript", "tsx"):
+                continue
             rule_id = f"banned-{number}|{language}"
             rules.append({"id": rule_id, "language": language, "rule": body})
             index[rule_id] = item
