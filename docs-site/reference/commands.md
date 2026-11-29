@@ -24,7 +24,7 @@ flowchart TD
 | `--baseline` | 同时把现有违规记成基线 |
 | `--profile minimal\|balanced\|strict` | 选规则的严格程度，见 [快速开始](../getting-started.md) |
 | `--agents claude,codex` | 为哪些 agent 接入钩子和 skill；不写则按仓里已有的 `.claude`、`.codex`、`AGENTS.md` 判断，都没有就两个都接 |
-| `--install-spec 来源` | 生成 CI 工作流时 `pip install` 用的来源，例如 `git+https://…` |
+| `--install-spec 来源` | 生成 CI 工作流时 `pip install` 用的来源，例如固定 PyPI 版本 `vibe-engine==0.1.0` |
 | `--force` | 覆盖已有的 CI 工作流 |
 | `--with-mypy` | 显式接入 Mypy，记录现有类型违规。已有 `uv.lock` 且项目环境找不到 Mypy 时，使用 `uv add --dev mypy` |
 | `--package 名称` | 指定安装 Mypy 的 uv 工作区成员 |

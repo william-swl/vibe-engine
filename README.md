@@ -22,23 +22,15 @@
 
 支持 macOS 和 Linux。Windows 不受支持。引擎需要 Python 3.9 或更新版本。
 
-从 PyPI 安装稳定版：
+推荐用 [pipx](https://pipx.pypa.io/stable/installation/) 从 PyPI 安装 CLI。pipx 会隔离工具的依赖，不会改动你的项目环境：
 
 ```bash
-python -m pip install vibe-engine
+pipx install vibe-engine
 ```
 
-从源码安装或参与开发：
+如果终端找不到 `vibe-engine`，运行 `pipx ensurepath` 后重新打开终端，再用 `vibe-engine --help` 确认安装成功。
 
-```bash
-git clone https://github.com/william-swl/vibe-engine.git
-cd vibe-engine
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-ln -s "$PWD/.venv/bin/vibe-engine" ~/.local/bin/vibe-engine
-```
-
-建议用比你仓里代码更新的 Python 建这个虚拟环境，原因和做法见 [快速开始](https://github.com/william-swl/vibe-engine/blob/main/docs-site/getting-started.md)。
+如果已激活项目的虚拟环境，也可以运行 `python -m pip install vibe-engine`。要为 pipx 指定 Python 版本，见 [快速开始](https://william-swl.github.io/vibe-engine/getting-started/)。
 
 ## 在一个仓里接入
 
@@ -58,50 +50,26 @@ vibe-engine check
 vibe-engine init --install-spec 'vibe-engine==0.1.0'
 ```
 
-提交生成的 `.github/workflows/vibe-engine.yml`。如果已接入测试或类型检查，在工作流的检查步骤前安装项目依赖。详见 [快速开始](https://github.com/william-swl/vibe-engine/blob/main/docs-site/getting-started.md)。
-
-## 开发本仓
-
-CI 使用 Python 3.9 和 3.13 运行测试，并用 3.13 运行完整门禁。建议在本地用 3.13 创建并激活虚拟环境，让测试、Mypy 和命令行工具共享同一套依赖。
-
-```bash
-python3.13 -m venv .venv
-. .venv/bin/activate
-python -m pip install -e ".[dev,docs]"
-python -m pytest -q
-vibe-engine check --gate ci
-mkdocs build --strict
-```
-
-`[dev]` 在 Python 3.10 及以上安装本仓锁定版本的 Mypy。已有多个虚拟环境时，先用 `.venv/bin/python -m mypy --version` 确认开发依赖装在 `.venv` 里，避免不知情地借用 `venv` 里的 Mypy。完整门禁会检查本仓 Markdown 的文件链接，严格构建还会检查 MkDocs 的导航和站内引用。
+提交生成的 `.github/workflows/vibe-engine.yml`。如果已接入测试或类型检查，在工作流的检查步骤前安装项目依赖。详见 [快速开始](https://william-swl.github.io/vibe-engine/getting-started/)。
 
 ## 文档导航
 
-在线阅读 [vibe-engine 文档](https://william-swl.github.io/vibe-engine/)。`main` 分支上的文档通过 MkDocs 严格构建后自动发布到 GitHub Pages。
-
-文档源文件位于 `docs-site/`。在本地预览：
-
-```bash
-.venv/bin/pip install -e ".[docs]"
-.venv/bin/mkdocs serve
-```
-
-然后打开 <http://127.0.0.1:8000>，也可以直接阅读源文件：
+在线阅读 [vibe-engine 文档](https://william-swl.github.io/vibe-engine/)，或从下面的主题开始：
 
 | 想了解 | 看这里 |
 | --- | --- |
-| 价值点、上下游工具关系、负责/不负责什么 | [价值点与上下游关系](https://github.com/william-swl/vibe-engine/blob/main/docs-site/overview/why-and-position.md) |
-| 底层怎么实现（语言包、基线、快照、哈希） | [底层实现原理](https://github.com/william-swl/vibe-engine/blob/main/docs-site/overview/architecture.md) |
-| 安装与 5 分钟快速接入 | [快速开始](https://github.com/william-swl/vibe-engine/blob/main/docs-site/getting-started.md) |
-| 规则写不全怎么办、`AGENTS.md` 怎么瘦身 | [旧仓落地与 AGENTS.md 瘦身](https://github.com/william-swl/vibe-engine/blob/main/docs-site/onboarding-workflow.md) |
-| 收工 / 提交 / CI 三道关卡分别做什么 | [三道关卡](https://github.com/william-swl/vibe-engine/blob/main/docs-site/concepts/gates.md) |
-| 旧仓基线自动收紧与 `guard` | [存量基线](https://github.com/william-swl/vibe-engine/blob/main/docs-site/concepts/baseline.md) |
-| `banned` / `boundary` / `guidance` / `command` 区别与自证 | [规则体系与报错](https://github.com/william-swl/vibe-engine/blob/main/docs-site/concepts/rules.md) |
-| 屏蔽禁令、注释禁令与三语言 Docstring | [屏蔽、注释与 Docstring](https://github.com/william-swl/vibe-engine/blob/main/docs-site/concepts/comments-and-suppressions.md) |
-| `vibe-engine fix` 机制与为什么 `autofix` 默认关 | [自动修复与 Linter 边界](https://github.com/william-swl/vibe-engine/blob/main/docs-site/concepts/autofix-and-linters.md) |
-| 类型检查、空值防御与单元测试约束 | [类型检查与单元测试](https://github.com/william-swl/vibe-engine/blob/main/docs-site/concepts/types-and-testing.md) |
-| 怎么确认工具按预期生效、意愿冲突与故障排查 | [生效验证与排查](https://github.com/william-swl/vibe-engine/blob/main/docs-site/troubleshooting/verify-it-works.md) |
-| Python / Shell / JS-TS 实现细节总对照 | [三语言实现总矩阵](https://github.com/william-swl/vibe-engine/blob/main/docs-site/reference/language-matrix.md) |
-| `engine.toml` 全字段与 TOML 语法说明 | [engine.toml 配置参考](https://github.com/william-swl/vibe-engine/blob/main/docs-site/reference/engine-toml.md) |
-| 所有 CLI 命令一览 | [CLI 命令参考](https://github.com/william-swl/vibe-engine/blob/main/docs-site/reference/commands.md) |
-| 现在做不到什么 | [已知局限](https://github.com/william-swl/vibe-engine/blob/main/docs-site/reference/limitations.md) |
+| 价值点、上下游工具关系、负责/不负责什么 | [价值点与上下游关系](https://william-swl.github.io/vibe-engine/overview/why-and-position/) |
+| 底层怎么实现（语言包、基线、快照、哈希） | [底层实现原理](https://william-swl.github.io/vibe-engine/overview/architecture/) |
+| 安装与 5 分钟快速接入 | [快速开始](https://william-swl.github.io/vibe-engine/getting-started/) |
+| 规则写不全怎么办、`AGENTS.md` 怎么瘦身 | [旧仓落地与 AGENTS.md 瘦身](https://william-swl.github.io/vibe-engine/onboarding-workflow/) |
+| 收工 / 提交 / CI 三道关卡分别做什么 | [三道关卡](https://william-swl.github.io/vibe-engine/concepts/gates/) |
+| 旧仓基线自动收紧与 `guard` | [存量基线](https://william-swl.github.io/vibe-engine/concepts/baseline/) |
+| `banned` / `boundary` / `guidance` / `command` 区别与自证 | [规则体系与报错](https://william-swl.github.io/vibe-engine/concepts/rules/) |
+| 屏蔽禁令、注释禁令与三语言 Docstring | [屏蔽、注释与 Docstring](https://william-swl.github.io/vibe-engine/concepts/comments-and-suppressions/) |
+| `vibe-engine fix` 机制与为什么 `autofix` 默认关 | [自动修复与 Linter 边界](https://william-swl.github.io/vibe-engine/concepts/autofix-and-linters/) |
+| 类型检查、空值防御与单元测试约束 | [类型检查与单元测试](https://william-swl.github.io/vibe-engine/concepts/types-and-testing/) |
+| 怎么确认工具按预期生效、意愿冲突与故障排查 | [生效验证与排查](https://william-swl.github.io/vibe-engine/troubleshooting/verify-it-works/) |
+| Python / Shell / JS-TS 实现细节总对照 | [三语言实现总矩阵](https://william-swl.github.io/vibe-engine/reference/language-matrix/) |
+| `engine.toml` 全字段与 TOML 语法说明 | [engine.toml 配置参考](https://william-swl.github.io/vibe-engine/reference/engine-toml/) |
+| 所有 CLI 命令一览 | [CLI 命令参考](https://william-swl.github.io/vibe-engine/reference/commands/) |
+| 现在做不到什么 | [已知局限](https://william-swl.github.io/vibe-engine/reference/limitations/) |

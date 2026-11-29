@@ -46,7 +46,7 @@ vibe-engine doctor
       - **原因**：在 bash 语法树里，`sudo eval` 的命令节点是 `sudo`，`eval` 只是参数。
       - **解决**：改用 `pattern` 规则精确匹配 `sudo eval $$$A`。
     - **症状：报错缺少 `ast-grep` 或 `shellcheck`**
-      - **解决**：检查 `vibe-engine` 虚拟环境是否正确安装了 `ast-grep-cli` 和 `shellcheck-py`（`pip install -e ".[dev]"`）。
+      - **解决**：运行 `vibe-engine doctor` 检查 `ast-grep` 和 `shellcheck`。这两个工具随 `vibe-engine` 安装；如果用 pipx 安装却缺少它们，可先运行 `pipx reinstall vibe-engine`，再用 `doctor` 复查。
 
 === "JS / TS"
 

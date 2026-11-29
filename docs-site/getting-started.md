@@ -14,32 +14,21 @@ flowchart TB
 
 支持 macOS 和 Linux，运行 `vibe-engine` 需要 Python 3.9 或更新版本。Windows 不受支持。
 
-```bash
-git clone <本仓库的地址> vibe-engine
-cd vibe-engine
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-ln -s "$PWD/.venv/bin/vibe-engine" ~/.local/bin/vibe-engine
-```
-
-确认命令可用：
+推荐用 [pipx](https://pipx.pypa.io/stable/installation/) 从 PyPI 安装 CLI。pipx 为工具创建独立环境，不会改动项目依赖，也不用先进入目标仓库。
 
 ```bash
+pipx install vibe-engine
 vibe-engine --help
 ```
 
-!!! tip "建议用比你项目代码更新的 Python 来建这个虚拟环境"
-    `vibe-engine` 本身支持 Python 3.9+，但解析 Python 源码用的是它自身运行环境的 `ast` 模块。如果你的目标仓库用了 Python 3.12+ 的新语法（如 PEP 695 泛型 `def f[T](x: T)`），而 `vibe-engine` 装在 Python 3.10 里，引擎会跳过该文件的 AST 检查（只提示不失败，Ruff 照常）。用更新的 Python（如 3.13）装 `vibe-engine` 就能彻底避免这个问题。
+如果终端找不到 `vibe-engine`，运行 `pipx ensurepath` 后重新打开终端，再试一次。以后可用 `pipx upgrade vibe-engine` 升级。如果已激活项目的虚拟环境，也可以用 `python -m pip install vibe-engine` 安装。
 
-??? example "用 pixi 在仓库外装一个独立的新版 Python（不碰系统环境）"
+!!! tip "选择能解析项目语法的 Python 版本"
+    `vibe-engine` 使用自身运行环境里的 `ast` 模块。如果项目使用了 Python 3.12 新增的语法（如 `def f[T](x: T)`），而工具运行在 Python 3.10，引擎会提示并跳过该文件的 AST 检查，Ruff 仍会运行。初次安装时，如果本机已安装 Python 3.13，可用下面的命令替代 `pipx install vibe-engine`：
+
     ```bash
-    mkdir -p ~/.local/share/vibe-engine-python && cd ~/.local/share/vibe-engine-python
-    pixi init . && pixi add "python>=3.13"
-    cd - && rm -rf .venv
-    ~/.local/share/vibe-engine-python/.pixi/envs/default/bin/python -m venv .venv
-    .venv/bin/pip install -e ".[dev]"
+    pipx install --python python3.13 vibe-engine
     ```
-    虚拟环境会指向那个独立 Python，后续不要删它。
 
 ## 第 2 步：在目标仓库接入
 
