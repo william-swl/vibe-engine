@@ -1,13 +1,13 @@
 # 快速开始
 
-本机安装一次 `vibe-engine`，然后在每个目标仓库里配置本地检查。使用 GitHub Actions 的仓库还可以生成 CI 工作流。
+本机安装一次 `vibe-engine`，然后在每个目标仓库里配置本地检查。`init` 同时生成 GitHub Actions 工作流。
 
 ```mermaid
 flowchart TB
     A["1. 本机安装 vibe-engine<br/>（一次即可）"] --> B["2. 在目标仓库运行<br/>vibe-engine init --baseline"]
     B --> C["3. 探测并接入测试命令<br/>vibe-engine commands --apply"]
     C --> D["4. 验证环境与首次检查<br/>vibe-engine doctor && vibe-engine check"]
-    D --> E["5. 在 GitHub Actions 接入 CI<br/>vibe-engine init --install-spec …"]
+    D --> E["5. 提交生成的 CI 工作流（使用 GitHub Actions 时）"]
 ```
 
 ## 第 1 步：安装 `vibe-engine`
@@ -46,20 +46,16 @@ vibe-engine check
 
 | 命令 | 做了什么 |
 | --- | --- |
-| `vibe-engine init --baseline` | 生成 `engine.toml`、接入本地 Git 与 Agent 钩子和 Skills，并把存量违规记入 `.engine/baseline.json`。如果检查器出错，命令返回非零退出码，保留接入文件供修复后重试。 |
+| `vibe-engine init --baseline` | 生成 `engine.toml`、接入本地 Git 与 Agent 钩子和 Skills，生成 CI 工作流，并把存量违规记入 `.engine/baseline.json`。如果检查器出错，命令返回非零退出码，保留接入文件供修复后重试。 |
 | `vibe-engine commands --apply` | 自动探测项目里的测试/类型检查命令（如 `pytest`、`package.json` 的 `test` / `typecheck`），**先在本机真实跑通（退出码 0）**，再写入 `engine.toml` 的 `[[command]]` |
 | `vibe-engine doctor` | 检查 Python 版本、依赖工具（ruff / ast-grep / shellcheck / mypy）、钩子注册状态、Codex 信任状态等 |
 | `vibe-engine check` | 执行一次完整检查；刚记完基线时应该直接通过 |
 
 ### 在 GitHub Actions 接入 CI
 
-使用 PyPI 上已发布的版本生成工作流：
+`init` 自动生成工作流，固定安装 `vibe-engine==<本机版本>`。如果该版本尚未发布到 PyPI，或项目需要从其他来源安装，可用 `--install-spec` 覆盖。重新生成已经存在的工作流时需要 `--force`。
 
-```bash
-vibe-engine init --install-spec 'vibe-engine==0.1.0'
-```
-
-把生成的 `.github/workflows/vibe-engine.yml`、`engine.toml` 和 `.engine/baseline.json` 一并提交。如果项目的测试或类型检查需要额外依赖，在工作流的 `vibe-engine check --gate ci` 步骤之前安装这些依赖。默认工作流在 PR 和推送到 `main` 时运行检查，并在 PR 中运行 `guard`。默认分支名不同时，更新工作流里的 `push.branches`。
+把 `.github/workflows/vibe-engine.yml`、`engine.toml` 和 `.engine/baseline.json` 一并提交。如果已有工作流直接运行 `vibe-engine check --gate ci`，`init` 会指出文件位置，便于你清理重复步骤。如果项目的测试或类型检查需要额外依赖，在检查步骤前安装。默认在 PR 和推送到 `main` 时运行检查，并在 PR 中运行 `guard`。如果默认分支名不同，请更新 `push.branches`。
 
 ### `vibe-engine commands --apply` 的工作方式
 
@@ -96,14 +92,15 @@ vibe-engine init --install-spec 'vibe-engine==0.1.0'
 ├── engine.toml                         # 统一规则配置（已存在则保留，不覆盖）
 ├── .engine/
 │   ├── baseline.json                   # 存量基线（需要提交进 git）
-│   └── .gitignore                      # 自动忽略本地报告、事件日志及其锁文件、验证记录
+│   ├── init-state.json                 # 本地安装记录（供卸载使用）
+│   └── .gitignore                      # 忽略本地安装记录、报告、事件日志及验证记录
 ├── .claude/
 │   ├── settings.json                   # Claude Code 钩子（SessionStart/Prompt/Edit/Stop）
 │   └── skills/                         # correction-to-rule、verify-feature
 ├── .codex/hooks.json                   # Codex 钩子（需在 Codex 中信任后生效）
 ├── .agents/skills/                     # 给 Codex 的同名两个 skill
 ├── .githooks/pre-commit                # 本地提交关卡（并设置 git core.hooksPath）
-├── .github/workflows/vibe-engine.yml   # 仅在传入 --install-spec 时生成
+├── .github/workflows/vibe-engine.yml   # 自动生成，已存在时保留
 └── docs/feature-map.md                 # 功能地图模板（已存在则保留）
 ```
 

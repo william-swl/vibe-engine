@@ -73,13 +73,22 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 仓库接入
 
-- 功能：接入配置和关卡，绑定已有 Mypy，列出仍需要处理的事项。
+- 功能：接入配置和关卡，自动生成 GitHub Actions 工作流，绑定已有 Mypy。
 - 使用者怎么到达：`vibe-engine init`、`vibe-engine init --with-mypy`、`vibe-engine doctor`。
 - 入口：`src/vibe_engine/onboarding.py`
 - 怎么运行：`sh scripts/verify-engine.sh init`
 - 验证命令：`init-flow`
-- 什么结果算通过：已有 Mypy 配置的仓自动绑定，`doctor` 能复查待办。显式绑定可预览并记录已有类型违规，重复执行保留已有配置。
+- 什么结果算通过：已有 Mypy 配置的仓自动绑定，`doctor` 能复查待办。显式绑定可预览并记录已有类型违规。CI 默认固定本机版本，能提示重复工作流，并在显式覆盖时使用指定安装来源。
 - 证据：命令输出和 `.engine/evidence/init-flow-3016c292.json`。
+
+## 项目卸载
+
+- 功能：预览和撤销项目接入，按需清理规则、基线和功能地图。
+- 使用者怎么到达：`vibe-engine uninstall`、`vibe-engine uninstall --yes --purge`。
+- 入口：`src/vibe_engine/uninstall.py`
+- 怎么运行：`sh scripts/verify-engine.sh uninstall`
+- 验证命令：`uninstall-flow`
+- 什么结果算通过：预览不写文件，执行后移除项目钩子和工作流、恢复 Git 钩子设置，并保留混合配置里的原有设置。只有显式清理才删除接入生成的数据。
 
 ## 导入图与循环依赖
 

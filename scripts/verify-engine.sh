@@ -159,15 +159,22 @@ init_flow() {
 	"$CE" init --agents claude >"$WORK/out"
 	expect_text '已绑定 Mypy' "$WORK/out"
 	expect_text 'vibe-engine baseline' "$WORK/out"
-	expect_text '未发现 GitHub Actions 工作流' "$WORK/out"
-	mkdir -p .github/workflows
+	expect_text '创建 .github/workflows/vibe-engine.yml' "$WORK/out"
+	workflow=.github/workflows/vibe-engine.yml
+	version="$("$CE" --version)"
+	version="${version##* }"
+	grep -Fxq "          pip install -- vibe-engine==$version" "$workflow"
+	cp "$workflow" "$WORK/workflow-before"
 	printf 'jobs:\n  check:\n    steps:\n      - run: vibe-engine check --gate ci\n' >.github/workflows/ci.yml
-	"$CE" init --agents claude >"$WORK/out"
-	expect_text '在 .github/workflows/ci\.yml 中找到 .*vibe-engine check --gate ci.*；未生成额外工作流' "$WORK/out"
+	"$CE" init --agents claude --install-spec '.[dev]' >"$WORK/out"
+	expect_text '在 .github/workflows/ci\.yml 中也找到 .*vibe-engine check --gate ci.*' "$WORK/out"
+	cmp "$workflow" "$WORK/workflow-before"
 	printf 'jobs:\n  check:\n    steps:\n      - run: sh scripts/check.sh\n' >.github/workflows/ci.yml
-	"$CE" init --agents claude >"$WORK/out"
-	expect_text '已有 GitHub Actions 工作流，但未确认是否接入 vibe-engine；未生成额外工作流' "$WORK/out"
-	test ! -e .github/workflows/vibe-engine.yml
+	"$CE" init --agents claude --install-spec '.[dev]' --force >"$WORK/out"
+	if grep -q '请检查是否重复运行' "$WORK/out"; then
+		return 1
+	fi
+	grep -Fxq "          pip install -- '.[dev]'" "$workflow"
 	expect_text '^\[mypy\]' engine.toml
 	expect_text 'extend_select = \["ANN001", "ANN201", "PT010", "PT011", "PT012", "PT015", "PT017"\]' engine.toml
 	printf '{"cwd":"%s","hook_event_name":"SessionStart"}' "$PWD" | "$CE" hook session >"$WORK/out"
@@ -190,6 +197,44 @@ init_flow() {
 	expect_text '记录了 1 处存量' "$WORK/out"
 	expect_text 'mypy:assignment' .engine/baseline.json
 	"$CE" check >/dev/null
+}
+
+uninstall_flow() {
+	mkdir "$WORK/uninstall"
+	cd "$WORK/uninstall"
+	git init -q
+	mkdir .claude
+	printf '{"permissions":{"allow":["Read"]}}\n' >.claude/settings.json
+	cp .claude/settings.json "$WORK/settings-before"
+	printf 'x = 1\n' >a.py
+	"$CE" init --agents claude --baseline >"$WORK/out"
+	"$CE" init --agents claude >"$WORK/out"
+	workflow=.github/workflows/vibe-engine.yml
+	printf 'name: custom\n' >.github/workflows/ci.yml
+	cp .claude/settings.json "$WORK/settings-installed"
+	"$CE" uninstall --purge >"$WORK/out"
+	expect_text '项目卸载预览' "$WORK/out"
+	expect_text '删除 .github/workflows/vibe-engine.yml' "$WORK/out"
+	expect_text '删除 engine.toml' "$WORK/out"
+	cmp .claude/settings.json "$WORK/settings-installed"
+	test -s "$workflow"
+	test "$(git config --get core.hooksPath)" = .githooks
+	"$CE" uninstall --yes >"$WORK/out"
+	cmp .claude/settings.json "$WORK/settings-before"
+	test ! -e "$workflow"
+	test ! -e .githooks/pre-commit
+	test ! -e .claude/skills/verify-feature/SKILL.md
+	expect_fail git config --get core.hooksPath
+	test -s engine.toml
+	test -s .engine/baseline.json
+	test -s docs/feature-map.md
+	"$CE" uninstall --yes --purge >"$WORK/out"
+	test ! -e engine.toml
+	test ! -e .engine/baseline.json
+	test ! -e docs/feature-map.md
+	cmp .claude/settings.json "$WORK/settings-before"
+	grep -Fxq 'name: custom' .github/workflows/ci.yml
+	grep -Fxq 'x = 1' a.py
 }
 
 architecture_flow() {
@@ -330,11 +375,12 @@ report) report_flow ;;
 fix) fix_flow ;;
 mypy) mypy_flow ;;
 init) init_flow ;;
+uninstall) uninstall_flow ;;
 architecture) architecture_flow ;;
 freeze) freeze_flow ;;
 docs) docs_flow ;;
 *)
-	echo "用法：verify-engine.sh check|hook|guard|report|fix|mypy|init|architecture|freeze|docs" >&2
+	echo "用法：verify-engine.sh check|hook|guard|report|fix|mypy|init|uninstall|architecture|freeze|docs" >&2
 	exit 2
 	;;
 esac

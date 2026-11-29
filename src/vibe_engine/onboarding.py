@@ -72,10 +72,14 @@ def _has_direct_ci_check(path: Path) -> bool:
     return False
 
 
+def direct_ci_checks(root: Path, workflows: list[Path]) -> list[Path]:
+    return [path.relative_to(root) for path in workflows if _has_direct_ci_check(path)]
+
+
 def github_actions(root: Path) -> tuple[list[Path], Path | None]:
     workflows = github_workflows(root)
-    direct = next((path.relative_to(root) for path in workflows if _has_direct_ci_check(path)), None)
-    return workflows, direct
+    direct = direct_ci_checks(root, workflows)
+    return workflows, direct[0] if direct else None
 
 
 def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci: bool = True) -> list[Task]:
@@ -84,7 +88,7 @@ def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci:
     if not has_baseline:
         found.append(Task("记录存量违规，否则收工时只提示", "vibe-engine baseline"))
     if include_ci and not github_workflows(root):
-        found.append(Task("接入 GitHub Actions（可选）", "vibe-engine init --install-spec '<安装来源>'"))
+        found.append(Task("接入 GitHub Actions（可选）", "vibe-engine init"))
     candidates = detect.candidates(root)
     commands = {command.name for command in config.commands}
     if any(item.name != "mypy" and item.name not in commands for item in candidates):

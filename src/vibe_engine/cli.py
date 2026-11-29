@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -17,17 +18,29 @@ from . import (
     export,
     fixing,
     hook,
+    install_state,
     rules_edit,
     rules_table,
     rules_verify,
     scaffold,
     staged,
     stats,
+    uninstall,
     verifying,
     webreport,
 )
 from .checks import mypy
-from .config import BASELINE_NAME, DEFAULT_LANG, GATES, KNOWN_LANGUAGES, Config, ConfigError, find_root, load_config
+from .config import (
+    BASELINE_NAME,
+    CONFIG_NAME,
+    DEFAULT_LANG,
+    GATES,
+    KNOWN_LANGUAGES,
+    Config,
+    ConfigError,
+    find_root,
+    load_config,
+)
 from .guard import run_guard
 from .report import render
 from .runner import Result, collect, collect_full, run_check
@@ -86,7 +99,13 @@ def _check(args: argparse.Namespace) -> int:
 
 
 def _baseline(args: argparse.Namespace) -> int:
-    config = load_config(_root(args))
+    root = _root(args)
+    with install_state.locked(root):
+        return _write_baseline(args, root)
+
+
+def _write_baseline(args: argparse.Namespace, root: Path) -> int:
+    config = load_config(root)
     violations, errors, _ = collect(config)
     if errors:
         for error in errors:
@@ -115,7 +134,9 @@ def _baseline(args: argparse.Namespace) -> int:
         mypy.PREFIX.startswith(prefix) or prefix.startswith(mypy.PREFIX) for prefix in args.rule
     )
     mypy_version = mypy.version(config) if config.mypy.enabled and records_mypy else None
-    baseline.save(config.root, entries, config.languages, config.shared_digests, config.shared_rule_names, mypy_version=mypy_version)
+    recorded = install_state.InstallState.load(root) if not (root / BASELINE_NAME).exists() else None
+    with recorded.track(BASELINE_NAME) if recorded else nullcontext():
+        baseline.save(root, entries, config.languages, config.shared_digests, config.shared_rule_names, mypy_version=mypy_version)
     print(f"基线已写入 {BASELINE_NAME}：共 {sum(entries.values())} 处存量违规。")
     return 0
 
@@ -291,6 +312,16 @@ def _init(args: argparse.Namespace) -> int:
     return 0
 
 
+def _uninstall(args: argparse.Namespace) -> int:
+    cwd = Path.cwd()
+    root = Path(args.root) if args.root else next(
+        (path for path in (cwd, *cwd.parents) if any((path / name).exists() for name in (CONFIG_NAME, install_state.STATE, ".git"))),
+        cwd,
+    )
+    print("\n".join(uninstall.uninstall(root, apply=args.yes, purge=args.purge)))
+    return 0
+
+
 def _install_hooks(args: argparse.Namespace) -> int:
     print("\n".join(agents.install_user(_agent_names(args) or agents.AGENTS, args.dry_run)))
     return 0
@@ -416,7 +447,7 @@ def build_parser() -> argparse.ArgumentParser:
     table.set_defaults(handler=_rules)
 
     init = commands.add_parser("init", parents=[shared], help="在一个仓里接入配置和三个关卡，可重复运行")
-    init.add_argument("--install-spec", help="CI 里 pip install 用的来源，例如 git+https://…")
+    init.add_argument("--install-spec", help="覆盖 CI 的 pip 安装来源（默认从 PyPI 安装当前版本）")
     init.add_argument("--force", action="store_true", help="覆盖已有的 CI 工作流")
     init.add_argument("--profile", choices=scaffold.PROFILES, default="balanced", help="规则的严格程度：minimal 只查会出错的；balanced（默认）再加禁止屏蔽；strict 再加禁止注释、docstring 只留公开接口、风格类规则")
     init.add_argument("--baseline", action="store_true", help="接入后立刻把现有违规记成基线（新规则只拦新增）")
@@ -425,6 +456,11 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--package", help="把 Mypy 添加到指定的 uv 工作区成员")
     init.add_argument("--dry-run", action="store_true", help="预览 --with-mypy 的变更")
     init.set_defaults(handler=_init)
+
+    remove = commands.add_parser("uninstall", parents=[shared], help="预览移除当前项目的接入配置")
+    remove.add_argument("--yes", action="store_true", help="执行卸载")
+    remove.add_argument("--purge", action="store_true", help="同时清理规则配置、基线和功能地图")
+    remove.set_defaults(handler=_uninstall)
 
     install = commands.add_parser("install-hooks", help="把 agent 钩子装到用户级配置，对所有仓生效（绝对路径，桌面应用也找得到）")
     install.add_argument("--agents", help="逗号分隔：claude、codex（默认两个都装）")

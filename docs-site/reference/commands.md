@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart TD
-    CE(["vibe-engine"]) --> S["接入与环境<br/>init · install-hooks · doctor · commands"]
+    CE(["vibe-engine"]) --> S["接入与环境<br/>init · uninstall · install-hooks · doctor · commands"]
     CE --> C["检查<br/>check · fix"]
     CE --> B["基线<br/>baseline · guard"]
     CE --> R["规则<br/>rule · rules"]
@@ -17,14 +17,14 @@ flowchart TD
 
 ### init
 
-在一个仓里接入配置、本地提交钩子和 Agent 钩子，可重复运行。传入 `--install-spec` 时还会生成 GitHub Actions 工作流。
+在一个仓里接入配置、本地提交钩子、Agent 钩子和 GitHub Actions 工作流，可重复运行。
 
 | 选项 | 作用 |
 | --- | --- |
 | `--baseline` | 同时把现有违规记成基线 |
 | `--profile minimal\|balanced\|strict` | 选规则的严格程度，见 [快速开始](../getting-started.md) |
 | `--agents claude,codex` | 为哪些 agent 接入钩子和 skill；不写则按仓里已有的 `.claude`、`.codex`、`AGENTS.md` 判断，都没有就两个都接 |
-| `--install-spec 来源` | 生成 CI 工作流时 `pip install` 用的来源，例如固定 PyPI 版本 `vibe-engine==0.1.0` |
+| `--install-spec 来源` | 覆盖 CI 的 `pip install` 来源，默认固定为本机 `vibe-engine` 版本 |
 | `--force` | 覆盖已有的 CI 工作流 |
 | `--with-mypy` | 显式接入 Mypy，记录现有类型违规。已有 `uv.lock` 且项目环境找不到 Mypy 时，使用 `uv add --dev mypy` |
 | `--package 名称` | 指定安装 Mypy 的 uv 工作区成员 |
@@ -39,21 +39,37 @@ flowchart TD
 | `engine.toml` | 本仓的规则配置，已存在则保留 |
 | `.claude/settings.json` 的 Stop、UserPromptSubmit、SessionStart、PostToolUse 钩子 | Claude Code：会话开始时输出本仓的规则摘要；每轮开始时记下当时的改动；改完一个文件立刻检查它；收工前跑检查，未通过就拦住并把报告交给 agent |
 | `.codex/hooks.json` | 同上，给 Codex，但没有“改完文件就检查”（Codex 的文档没写编辑后钩子的文件路径字段） |
-| `.engine/.gitignore` | 将报告 `report.html`、事件日志 `events.jsonl` 及其锁文件和验证记录目录 `evidence/` 排除出 Git |
+| `.engine/.gitignore` | 将报告 `report.html`、事件日志 `events.jsonl` 及其锁文件和验证记录目录 `evidence/` 和本地安装记录 `init-state.json` 排除出 Git |
 | `.githooks/pre-commit` 和 `core.hooksPath` | git 提交前跑检查 |
-| `.github/workflows/vibe-engine.yml` | 只有给了 `--install-spec` 才生成 |
+| `.github/workflows/vibe-engine.yml` | 自动生成。已有文件时保留，`--force` 才覆盖 |
 | `.claude/skills/` 和 `.agents/skills/` 下的 `correction-to-rule`、`verify-feature` | 引导 agent 把纠正写成规则、为功能补验证的 skill，每次 `init` 都会更新 |
 | `docs/feature-map.md` | 功能地图模板（每个功能一节，写验证命令），已存在则保留 |
 
 `init` 不会修改 AGENTS.md。没有钩子的场景由提交关卡和 CI 兜底。
 
-未传 `--install-spec` 时，`init` 不生成 CI 工作流。如果现有 GitHub Actions 工作流的 `run` 步骤直接运行 `vibe-engine check --gate ci`，`init` 会报告文件位置；如果已有工作流但没有识别到直接调用，则提示「未确认」。通过脚本或可复用工作流间接调用时，检查现有配置即可，不必为了消除提示生成第二份。
+如果其他工作流的 `run` 步骤直接运行 `vibe-engine check --gate ci`，`init` 仍会生成工作流并指出重复检查的位置。通过脚本或可复用工作流间接调用时，需要查看现有工作流确认。
 
 ??? info "提交关卡的钩子文件怎么写，会不会覆盖你自己的"
     - 本仓已用 pre-commit 框架时，只打印要加的片段。
     - `.githooks/pre-commit` 只有在不存在、或内容和引擎生成的完全一致时才会被写入；里面有你自己加的命令就原样保留。
     - 仓库在 `.git/hooks` 里已有可执行的钩子时，不改 `core.hooksPath`（改了会停用它们），而是把提交检查装进 `.git/hooks/pre-commit`；那里已有 pre-commit 就不动，只提示手动加一行。
     - `core.hooksPath` 写在 `.git/config` 里，不随仓库同步，**每个新克隆需重新运行 `vibe-engine init`**。
+
+### uninstall
+
+```bash
+vibe-engine uninstall
+vibe-engine uninstall --yes
+```
+
+默认预览。加 `--yes` 后移除项目内由 `init` 加入的 Agent 钩子、Skills、Git 提交钩子和 CI 工作流。卸载会保留同一文件里的其他设置，并在安全时撤销 `init` 设置的本地 `core.hooksPath`。安装后手动修改过的独立文件会保留，并提示手动核对。
+
+| 选项 | 作用 |
+| --- | --- |
+| `--yes` | 执行预览中列出的卸载操作 |
+| `--purge` | 同时清理规则配置、基线和功能地图。有安装记录时保留接入前已存在的数据；如能安全还原则撤销 `init` 对这些文件的改动 |
+
+本地安装记录会随需要保留，供后续清理使用。旧版接入或新克隆若没有记录，只移除能按生成内容识别的接入项，Git 钩子路径需手动核对。没有安装记录时，`--purge` 也只清理与模板完全一致的规则配置或功能地图，保留来源无法确认的数据和基线。用户级钩子、CLI 安装、报告、验证记录以及通过 `uv` 安装的依赖仍保留。
 
 ### install-hooks
 
