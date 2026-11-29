@@ -44,6 +44,30 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "vibe-engine hook skill",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "UserPromptExpansion": [
+      {
+        "matcher": "correction-to-rule|verify-feature",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "vibe-engine hook skill",
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }
