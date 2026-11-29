@@ -167,7 +167,12 @@ def test_doctor_reports_hooks_duplicates_and_unfindable_commands(repo, homes, mo
     agents.install_user(("codex",))
     monkeypatch.setattr(agents, "bare_command_findable", lambda: False)
     text = "\n".join(doctor.agent_lines(load_config(repo.root)))
-    assert "codex：项目、用户级已接入" in text and "各运行一次" in text and "绝对路径" in text
+    assert "codex：项目、用户级已接入" in text and "各运行一次" in text
+    assert "若钩子实际运行正常，无需处理" in text
+    assert "安装使用绝对路径的用户级钩子，不会改写项目级钩子" in text
+    assert "同一 Agent 请只启用一套" in text
+    monkeypatch.setattr(agents, "bare_command_findable", lambda: True)
+    assert "桌面应用可能找不到" not in "\n".join(doctor.agent_lines(load_config(repo.root)))
 
 
 CODEX_BACKGROUND = {

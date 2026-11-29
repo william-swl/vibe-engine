@@ -6,10 +6,9 @@ import shlex
 import tempfile
 
 import pytest
-
 from conftest import NO_RUFF
 
-from vibe_engine import events, hook, rules_edit, scaffold, touch
+from vibe_engine import __version__, events, hook, rules_edit, scaffold, touch
 from vibe_engine.cli import main
 from vibe_engine.config import BASELINE_NAME, CONFIG_NAME, ConfigError, load_config
 from vibe_engine.guard import run_guard
@@ -197,7 +196,7 @@ def test_init_wires_the_gates_and_is_repeatable(repo):
     assert repo.git("config", "--get", "core.hooksPath") == ".githooks"
     assert (repo.root / ".claude/skills/correction-to-rule/SKILL.md").is_file()
     assert (repo.root / "docs/feature-map.md").is_file()
-    assert not (repo.root / ".github").exists()
+    assert (repo.root / ".github/workflows/vibe-engine.yml").is_file()
 
 
 def test_init_baseline_reports_checker_failure_and_can_be_retried(repo, capsys):
@@ -215,7 +214,42 @@ def test_init_baseline_reports_checker_failure_and_can_be_retried(repo, capsys):
     assert (repo.root / BASELINE_NAME).is_file()
 
 
-def test_init_writes_ci_workflow_only_with_an_install_source(repo):
+def test_init_generates_a_workflow_pinned_to_its_version(repo, capsys):
+    assert cli(repo, "init", "--agents", "codex") == 0
+    output = capsys.readouterr().out
+    assert "CI 关卡：创建 .github/workflows/vibe-engine.yml" in output
+    workflow = repo.root / ".github/workflows/vibe-engine.yml"
+    assert f"pip install -- vibe-engine=={__version__}" in workflow.read_text(encoding="utf-8")
+    assert cli(repo, "init", "--agents", "codex", "--install-spec", ".[dev]") == 0
+    assert "保留已有 .github/workflows/vibe-engine.yml" in capsys.readouterr().out
+    assert f"pip install -- vibe-engine=={__version__}" in workflow.read_text(encoding="utf-8")
+    assert cli(repo, "init", "--agents", "codex", "--force", "--install-spec", ".[dev]") == 0
+    assert "pip install -- '.[dev]'" in workflow.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("step", "direct"), [
+    ("run: vibe-engine check --gate ci", True),
+    ('run: "vibe-engine check --gate=ci" # comment', True),
+    ("run: >-\n          vibe-engine check\n          --gate ci", True),
+    ('run: \'echo "vibe-engine check --gate ci"\'', False),
+    ('name: "vibe-engine check --gate ci"\n        run: sh scripts/check.sh', False),
+    ("run: sh scripts/check.sh # vibe-engine check --gate ci", False),
+    ("uses: ./.github/actions/check", False),
+    ("run: [invalid yaml", False),
+])
+def test_init_generates_workflow_and_only_warns_of_direct_checks(repo, capsys, step, direct):
+    existing = f"jobs:\n  check:\n    steps:\n      - {step}\n"
+    workflow = repo.write(".github/workflows/ci.yaml", existing)
+    assert cli(repo, "init", "--agents", "codex") == 0
+    output = capsys.readouterr().out
+    assert ("在 .github/workflows/ci.yaml 中也找到 `vibe-engine check --gate ci`" in output) is direct
+    assert workflow.read_text(encoding="utf-8") == existing
+    assert (workflow.parent / "vibe-engine.yml").is_file()
+    assert cli(repo, "doctor") == 0
+    assert "--install-spec" not in capsys.readouterr().out
+
+
+def test_init_quotes_explicit_ci_install_source(repo):
     scaffold.init(repo.root, install_spec="git+https://example.com/vibe-engine.git")
     workflow = (repo.root / ".github/workflows/vibe-engine.yml").read_text(encoding="utf-8")
     command = next(line.strip() for line in workflow.splitlines() if line.strip().startswith("pip install"))

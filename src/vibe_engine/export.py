@@ -8,7 +8,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import doctor, rules_table, __version__, baseline, events, evidence, fixing, stats, trend
+from . import __version__, baseline, doctor, events, evidence, fixing, rules_table, stats, trend
 from .checks.shared import COMMENT_BAN, DOCSTRING_BAN, NO_SUPPRESSION
 from .config import Config, language_of
 from .model import Violation
@@ -156,6 +156,24 @@ def _verification(config: Config) -> list[dict]:
     return found
 
 
+def _attention_items(config: Config, found: dict, rules: dict[str, dict]) -> list[dict]:
+    def item(rule: str, kind: str, text: str, count: int | None = None) -> dict:
+        instead = (_configured(config, rule) or ("", ""))[1] or rules.get(rule, {}).get("instead", "")
+        advice = _guidance(config, rule) or (instead if instead != "-" else "")
+        return {"rule": rule, "kind": kind, "text": text, "count": count, "advice": advice}
+
+    descriptions = {
+        "released": "连拦 3 次仍被放行，放行时还有 {} 处",
+        "repeated": "在 {} 个会话里反复被拦",
+        "longest": "同一会话连续 {} 次检查都出现",
+    }
+    return [
+        *(item(rule, kind, text.format(count), count) for kind, text in descriptions.items() for rule, count in found[kind].items()),
+        *(item(rule, "quiet", f"记录跨度 {found['span_days']} 天，一次没拦过也没有存量") for rule in found["quiet"]),
+        *(item(rule, "unproven", "还没有 bad 示例，没人证明它能命中") for rule in found["unproven"]),
+    ]
+
+
 def build(
     config: Config,
     result: Result,
@@ -189,6 +207,7 @@ def build(
     ]
     counts = Counter(_language(rel) for rel in result.files)
     recorded = events.load(history_root or config.root) if with_health or with_trend else []
+    summary = stats.summarize(recorded, include_empty=with_health)
     details = {}
     if with_health:
         declared = {row.rule: row for row in rules_table.effective(config)}
@@ -196,13 +215,24 @@ def build(
             entry = rules.setdefault(name, _rule_entry(config, name, [], new_ids, ruff_docs))
             entry.update(why=row.why, instead=row.instead, gates=row.gates, origin=row.origin, example=row.example)
         attention = stats.attention(config, recorded)
-        advice = {name: _guidance(config, name) or (_configured(config, name) or ("", ""))[1] for name in set(attention["longest"]) | set(attention["released"]) | set(attention["repeated"])}
-        details = {
-            "health": doctor.health(config, dict(counts), recorded),
-            "activity": {**stats.activity(recorded), "attention": attention, "advice": advice},
+        attention_items = _attention_items(config, attention, rules)
+        summary = {
+            **(summary or {}),
+            "trial": stats.trial_items(stats.trial(config, recorded)),
+            "attention": attention_items,
         }
+        details = {
+            "health": doctor.diagnose(config, counts=dict(counts), recorded=recorded),
+            "activity": {
+                **stats.activity(recorded),
+                "attention": attention,
+                "advice": {item["rule"]: item["advice"] for item in attention_items},
+            },
+        }
+    elif summary is not None:
+        summary.pop("daily")
     return {
-        "schema": 2 if with_health else SCHEMA,
+        "schema": 3 if with_health else SCHEMA,
         **details,
         "generated_at": moment,
         "engine": {"version": __version__, "tools": baseline.tool_versions(config.languages, config.shared_digests)},
@@ -231,5 +261,5 @@ def build(
         "verification": _verification(config),
         "loosened": [{"what": item.what, "why": item.why, "date": item.date} for item in config.loosened],
         "trend": trend.history(history_root or config.root, moment, working_root=config.root) if with_trend else None,
-        "stats": stats.summarize(recorded) if with_trend else None,
+        "stats": summary,
     }

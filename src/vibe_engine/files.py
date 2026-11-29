@@ -111,11 +111,11 @@ def all_files(root: Path, staged_paths: tuple[str, ...] | None = None) -> list[s
     return sorted(_walk(root, ("",)))
 
 
-def write_atomic(path: Path, text: str, *, mode: int | None = None) -> None:
+def write_atomic(path: Path, text: str | bytes, *, mode: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as directory:
         scratch = Path(directory) / path.name
-        scratch.write_text(text, encoding="utf-8")
+        scratch.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
         if mode is None:
             with suppress(FileNotFoundError):
                 mode = stat.S_IMODE(path.stat().st_mode)

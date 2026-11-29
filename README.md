@@ -44,13 +44,9 @@ vibe-engine check
 
 `vibe-engine commands` 即使不带 `--apply` 也会执行探测到的脚本，请只在信任的仓库中运行。`--apply` 会把通过验证的命令写入 `engine.toml`。
 
-使用 GitHub Actions 时，显式指定 CI 安装的版本：
+`init` 自动生成 `.github/workflows/vibe-engine.yml`，从 PyPI 安装和本机相同的 `vibe-engine` 版本。使用 GitHub Actions 时提交这个文件。如果已接入测试或类型检查，在工作流的检查步骤前安装项目依赖。详见 [快速开始](https://william-swl.github.io/vibe-engine/getting-started/)。
 
-```bash
-vibe-engine init --install-spec 'vibe-engine==0.1.0'
-```
-
-提交生成的 `.github/workflows/vibe-engine.yml`。如果已接入测试或类型检查，在工作流的检查步骤前安装项目依赖。详见 [快速开始](https://william-swl.github.io/vibe-engine/getting-started/)。
+退出项目接入时，先运行 `vibe-engine uninstall` 预览，再用 `vibe-engine uninstall --yes` 执行。规则、基线和功能地图默认保留。详见 [卸载命令](https://william-swl.github.io/vibe-engine/reference/commands/#uninstall)。
 
 ## 文档导航
 

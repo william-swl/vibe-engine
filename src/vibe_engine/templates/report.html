@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>代码问题浏览器</title>
+<title>vibe-engine · 仓库报告</title>
 <style>
 :root {
   color-scheme: light;
@@ -23,29 +23,38 @@
   --good: #0ca30c;
   --neutral: #9b9a95;
   --mark: #fff3c4;
+  --accent: #205fa7;
+  --bar-pass: #2a78d6;
+  --bar-block: #d03b3b;
+  --bar-release: #eda100;
+  --bar-advisory: #6250d6;
+  --bar-idle: #008300;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --sans: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --page: #121211;
-    --surface: #1a1a19;
-    --raised: #222221;
-    --ink: #f0efec;
-    --ink-2: #c3c2b7;
-    --ink-3: #928f86;
-    --line: #3a3a37;
-    --line-soft: #2c2c2a;
-    --fill: #2a2a28;
-    --python: #3987e5;
-    --shell: #d95926;
-    --js: #199e70;
-    --critical: #e66767;
-    --good: #0ca30c;
-    --neutral: #6f6e69;
-    --mark: #4a4220;
-  }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --page: #121211;
+  --surface: #1a1a19;
+  --raised: #222221;
+  --ink: #f0efec;
+  --ink-2: #c3c2b7;
+  --ink-3: #928f86;
+  --line: #3a3a37;
+  --line-soft: #2c2c2a;
+  --fill: #2a2a28;
+  --python: #3987e5;
+  --shell: #d95926;
+  --js: #199e70;
+  --critical: #e66767;
+  --good: #0ca30c;
+  --neutral: #6f6e69;
+  --mark: #4a4220;
+  --accent: #92bafb;
+  --bar-pass: #3987e5;
+  --bar-release: #c98500;
+  --bar-advisory: #9085e9;
+  --bar-idle: #0ca30c;
 }
 * { box-sizing: border-box; }
 html { background: var(--page); }
@@ -87,11 +96,11 @@ header.top { background: var(--surface); border-bottom: 1px solid var(--line); }
 
 .tabs { display: flex; gap: 2px; margin: 14px 0 12px; border-bottom: 1px solid var(--line); }
 .tabs button { border: 0; background: transparent; padding: 8px 14px; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }
-.tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 650; }
+.tabs button[aria-pressed=true] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 650; }
 .tabs .count { color: var(--ink-3); font-weight: 400; margin-left: 5px; }
 
 .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-@media (min-width: 1120px) { .layout { grid-template-columns: minmax(0, 1fr) 420px; } }
+@media (min-width: 1120px) { .layout { grid-template-columns: minmax(0, 1fr) minmax(270px, .62fr); } }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
 .card + .card { margin-top: 14px; }
 .card h2 { margin: 0 0 10px; font-size: 14.5px; font-weight: 650; }
@@ -208,17 +217,94 @@ details.fail pre { margin: 6px 0 0; white-space: pre-wrap; font-size: 12.5px; ba
 #tip { position: fixed; z-index: 10; pointer-events: none; padding: 5px 9px; border-radius: 6px; background: var(--ink); color: var(--surface); font-size: 12.5px; max-width: 320px; display: none; box-shadow: 0 0 0 2px var(--surface); }
 @media (prefers-reduced-motion: no-preference) { .btn, .vhead, .queue button.row { transition: background-color .12s; } }
 @media (max-width: 720px) { .top-inner, .wrap { padding-left: 12px; padding-right: 12px; } .barrow { grid-template-columns: minmax(90px, 1fr) minmax(0, 1fr) 44px; } .node { grid-template-columns: 22px minmax(0, 1fr) 54px 44px 40px; } .filters input.rule, .filters input.dir { width: 100%; } }
+[hidden] { display: none !important; }
+.report-shell { display: grid; grid-template-columns: 175px minmax(0, 1fr); gap: 24px; align-items: start; }
+.report-nav { position: sticky; top: 16px; display: grid; gap: 12px; min-width: 0; }
+.nav-group { display: grid; gap: 3px; }
+.nav-label { color: var(--ink-2); font-size: 12px; padding: 4px 10px; }
+.nav-link { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 6px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--ink-2); text-decoration: none; white-space: nowrap; }
+.nav-link:hover, .nav-link[aria-current=page] { background: var(--surface); color: var(--ink); border-color: var(--line); }
+.nav-link[aria-current=page] { font-weight: 650; }
+.nav-icon { width: 18px; color: var(--accent); text-align: center; }
+.nav-count { margin-left: auto; background: var(--fill); border-radius: 999px; padding: 0 7px; font-size: 12px; }
+.nav-count.bad { color: var(--critical); }
+.report-content, #view { min-width: 0; }
+#issue-intro { margin-bottom: 14px; }
+.page-head { margin: 0 0 18px; }
+.page-head h2 { margin: 0; font-size: 23px; }
+.page-head p { margin: 3px 0 0; color: var(--ink-2); }
+.report-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 14px 0; }
+.report-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.report-grid > .card { margin: 0; min-width: 0; }
+.report-grid .stat { padding: 0; }
+.section-note { color: var(--ink-2); margin: 0 0 12px; font-size: 13px; }
+.report-card { margin: 14px 0; min-width: 0; }
+.report-card h2 { font-size: 16px; }
+.table-scroll { overflow-x: auto; }
+.table-scroll td, .table-scroll th { overflow-wrap: anywhere; }
+.table-scroll td:first-child { text-align: left; }
+.detail-rows { list-style: none; margin: 0; padding: 0; }
+.detail-rows li { padding: 9px 0; border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.detail-rows li:first-child { border: 0; }
+.detail-rows p { margin: 4px 0; }
+.state-tag { display: inline-block; border-radius: 5px; padding: 1px 7px; background: var(--fill); font-size: 12px; white-space: nowrap; }
+.state-tag.good { border-inline-start: 3px solid var(--good); }
+.state-tag.warning { border-inline-start: 3px solid #fab219; }
+.state-tag.serious { border-inline-start: 3px solid var(--critical); }
+.report-value { font-size: 27px; font-weight: 680; line-height: 1.25; margin-bottom: 4px; }
+.report-meter { width: 100%; margin-top: 7px; accent-color: var(--accent); }
+.report-chart { width: 100%; min-width: 510px; display: block; }
+.report-chart .series-mark { stroke: var(--surface); stroke-width: 2px; }
+.report-chart .grid-line { stroke: var(--line); }
+.report-chart text { fill: var(--ink-2); font-size: 11px; }
+.chart-scroll { overflow: auto; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--ink-2); margin-bottom: 10px; }
+.chart-legend i { display: inline-block; width: 12px; height: 9px; margin-right: 5px; border-radius: 2px; }
+.chart-hit { fill: transparent; }
+.chart-hit:hover, .chart-hit:focus { fill: var(--ink); opacity: .08; }
+.chart-table { margin-top: 12px; }
+.chart-table summary, .report-card summary { cursor: pointer; }
+.rank-chart td { min-width: 72px; }
+.rank-chart .track { display: block; min-width: 42px; }
+.rank-chart .fill { display: block; background: var(--accent); }
+@media (max-width: 920px) { .report-grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .report-grid:not(.four) { grid-template-columns: minmax(0, 1fr); } .card { padding: 13px; } }
+@media print, (forced-colors: active) { .chart-graphic { display: none; } .chart-table:not([open]) > .table-scroll { display: block; } }
+@media (max-width: 850px) {
+  .report-shell { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .report-nav, .nav-group { display: flex; gap: 3px; }
+  .report-nav { position: static; overflow: auto; padding: 4px; }
+  .nav-label { display: none; }
+  aside.panel { position: static; max-height: none; }
+}
+
+.overview-hero { border-left: 4px solid var(--good); padding: 21px 22px; }
+.overview-hero.bad { border-left-color: var(--critical); }
+.overview-head { display: flex; gap: 13px; align-items: flex-start; margin-bottom: 14px; }
+.overview-head .stamp { display: grid; place-items: center; flex: none; width: 37px; height: 37px; border-radius: 10px; border: 1px solid var(--line); font-size: 20px; background: var(--fill); }
+.overview-head h2 { margin: 0; font-size: 20px; }
+.overview-head p { margin: 4px 0 0; color: var(--ink-2); }
+.summary-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.summary-links .card { margin: 0; text-decoration: none; color: var(--ink); }
+.summary-links .card:hover { border-color: var(--accent); }
+.summary-links .card p { margin: 7px 0 0; color: var(--ink-2); }
+.summary-links .card strong { color: var(--accent); }
+@media (max-width: 560px) { .summary-links { grid-template-columns: minmax(0, 1fr); } .overview-hero { padding: 15px; } }
 </style>
 </head>
 <body>
 <header class="top"><div class="top-inner" id="top"></div></header>
-<div class="wrap">
+<div class="wrap report-shell">
+  <nav class="report-nav" id="navigation" aria-label="报告页面"></nav>
+  <div class="report-content">
+  <div id="issue-intro" hidden></div>
   <section class="filters" id="filters" aria-label="筛选"></section>
   <div class="chips" id="chips" aria-live="polite"></div>
-  <div class="tabs" role="tablist" id="tabs"></div>
-  <div class="layout">
+  <div class="tabs" role="group" aria-label="违规视图" id="tabs"></div>
+  <div id="page-layout">
     <main id="view" tabindex="-1"></main>
     <aside class="panel" id="panel" aria-label="修复指引"></aside>
+  </div>
   </div>
 </div>
 <div id="tip" role="tooltip"></div>
@@ -283,7 +369,7 @@ function copy(text, say) {
 }
 
 const tip = document.getElementById("tip");
-document.addEventListener("mouseover", (e) => {
+function positionTip(e) {
   const t = e.target.closest && e.target.closest("[data-tip]");
   if (!t) { tip.style.display = "none"; return; }
   tip.textContent = t.getAttribute("data-tip");
@@ -291,26 +377,89 @@ document.addEventListener("mouseover", (e) => {
   const r = t.getBoundingClientRect();
   tip.style.left = Math.max(8, Math.min(window.innerWidth - tip.offsetWidth - 8, r.left)) + "px";
   tip.style.top = Math.max(8, r.top - tip.offsetHeight - 8) + "px";
-});
-document.addEventListener("focusin", (e) => { if (!(e.target.closest && e.target.closest("[data-tip]"))) tip.style.display = "none"; });
+}
+document.addEventListener("mouseover", positionTip);
+document.addEventListener("focusin", positionTip);
+document.addEventListener("focusout", () => { tip.style.display = "none"; });
 
 const FILTER_KEYS = ["rule", "dir", "lang", "status", "fix"];
-function select(patch) {
-  if (FILTER_KEYS.some((k) => k in patch) && !("focus" in patch)) { patch.focus = null; patch.taskScope = "filter"; }
-  Object.assign(state, patch);
+const ISSUE_VIEWS = new Set(["rules", "dirs", "list"]);
+const NAV = [["概览", [["overview", "总览", "◈"]]], ["代码", [["issues", "违规问题", "≡"], ["verify", "功能验证", "✓"]]], ["接入", [["doctor", "环境诊断", "⊕"], ["stats", "拦截统计", "▥"]]]];
+const PAGES = new Set(NAV.flatMap(([, entries]) => entries.map(([id]) => id)));
+let issueView = "rules";
+const themePreference = window.matchMedia("(prefers-color-scheme: dark)");
+let chosenTheme = "";
+try { chosenTheme = window.localStorage.getItem("vibe-engine-theme") || ""; } catch (_) {}
+function applyTheme() {
+  document.documentElement.dataset.theme = chosenTheme || (themePreference.matches ? "dark" : "light");
+}
+applyTheme();
+if (themePreference.addEventListener) themePreference.addEventListener("change", () => { if (!chosenTheme) { applyTheme(); renderTop(); } });
+
+function pageOf(view) { return ISSUE_VIEWS.has(view) ? "issues" : view; }
+function route() {
+  const name = window.location.hash.slice(1);
+  return PAGES.has(name) ? name : "overview";
+}
+function fromHash() {
+  const page = route();
+  state.view = page === "issues" ? issueView : page;
   render();
 }
-
+window.addEventListener("hashchange", () => {
+  if (route() !== pageOf(state.view)) {
+    fromHash();
+    document.getElementById("view").focus();
+  }
+});
+function select(patch) {
+  const previous = pageOf(state.view);
+  if (FILTER_KEYS.some((k) => k in patch) && !("focus" in patch)) { patch.focus = null; patch.taskScope = "filter"; }
+  if (patch.view === "issues") patch.view = issueView;
+  Object.assign(state, patch);
+  if (ISSUE_VIEWS.has(state.view)) issueView = state.view;
+  const page = pageOf(state.view);
+  if (page !== previous && window.location.protocol !== "data:") window.location.hash = page;
+  render();
+  if (page !== previous) document.getElementById("view").focus();
+}
+function followPage(event, page) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.button !== 0) return;
+  event.preventDefault();
+  if (page !== pageOf(state.view)) select({ view: page });
+}
+function needVerify() { return (D.verification || []).filter((row) => !row.fresh).length; }
+function needDoctor() { return (D.health?.items || []).filter((item) => item.level === "serious").length; }
+function renderNav() {
+  const badge = { issues: D.summary.new, verify: needVerify(), doctor: needDoctor() };
+  const box = clear(document.getElementById("navigation"));
+  for (const [group, entries] of NAV) box.append(h("div", { class: "nav-group" }, h("div", { class: "nav-label", text: group }),
+    entries.map(([id, label, glyph]) => h("a", { id: "nav-" + id, class: "nav-link", href: "#" + id, onclick: (event) => followPage(event, id), "aria-current": id === pageOf(state.view) ? "page" : null },
+      h("span", { class: "nav-icon", "aria-hidden": "true", text: glyph }), label,
+      badge[id] ? h("span", { class: "nav-count" + (id === "issues" ? " bad" : ""), text: fmt(badge[id]) }) : null))));
+  const current = box.querySelector?.("[aria-current=page]");
+  if (current && box.scrollWidth > box.clientWidth) box.scrollLeft += Math.max(0, current.getBoundingClientRect().right - box.getBoundingClientRect().right) - Math.max(0, box.getBoundingClientRect().left - current.getBoundingClientRect().left);
+}
 function renderTop() {
   const s = D.summary;
   const root = clear(document.getElementById("top"));
   const name = D.repo.root.split("/").filter(Boolean).pop() || D.repo.root;
+  const dark = document.documentElement.dataset.theme === "dark";
+  const toggle = h("button", { type: "button", id: "theme-toggle", class: "btn", "aria-label": "切换深浅色", "aria-pressed": String(dark), text: dark ? "浅色" : "深色", onclick: () => {
+    chosenTheme = dark ? "light" : "dark";
+    try { window.localStorage.setItem("vibe-engine-theme", chosenTheme); } catch (_) {}
+    applyTheme();
+    renderTop();
+    document.getElementById("theme-toggle").focus();
+  } });
   root.append(
-    h("h1", { text: "代码问题浏览器" }),
-    h("span", { class: "meta mono", text: name }),
-    h("span", { class: "meta", text: new Date(D.generated_at).toLocaleString("zh-CN") + " 生成 · vibe-engine " + D.engine.version }),
+    h("h1", { text: "vibe-engine" }),
+    h("span", { class: "meta mono", text: name + " · " + D.engine.version }),
+    h("span", { class: "meta", text: new Date(D.generated_at).toLocaleString("zh-CN") + " 生成" }),
     h("span", { class: "spacer" }),
-    h("span", { class: "pill " + (s.ok ? "ok" : "bad") }, h("span", { class: "glyph", "aria-hidden": "true", text: s.ok ? "✓" : "✕" }), s.ok ? "检查通过" : "检查未通过")
+    h("span", { class: "meta", text: "CI 视角 · 本地扫描" }),
+    h("span", { class: "pill " + (s.ok ? "ok" : "bad") }, h("span", { class: "glyph", "aria-hidden": "true", text: s.ok ? "✓" : "✕" }), s.ok ? "扫描通过" : "扫描未通过"),
+    toggle
   );
 }
 
@@ -343,11 +492,11 @@ function renderFilters() {
   if (state.fix) add("仅可自动修复", { fix: false });
 }
 
-const TABS = [["overview", "总览"], ["rules", "按规则"], ["dirs", "按目录"], ["list", "违规明细"]];
+const TABS = [["rules", "按规则"], ["dirs", "按目录"], ["list", "违规明细"]];
 function renderTabs() {
   const box = clear(document.getElementById("tabs"));
   const n = filtered().length;
-  TABS.forEach(([id, label]) => box.append(h("button", { type: "button", role: "tab", id: "tab-" + id, "aria-selected": String(state.view === id), onclick: () => select({ view: id }) }, label, id === "list" ? h("span", { class: "count num", text: fmt(n) }) : null)));
+  TABS.forEach(([id, label]) => box.append(h("button", { type: "button", id: "tab-" + id, "aria-pressed": String(state.view === id), onclick: () => { select({ view: id }); document.getElementById("tab-" + id).focus(); } }, label, id === "list" ? h("span", { class: "count num", text: fmt(n) }) : null)));
 }
 
 function stat(value, label, dot) { return h("div", { class: "stat" }, h("div", { class: "v num", text: fmt(value) }), h("div", { class: "k" }, dot ? h("span", { class: "dot " + dot }) : null, label)); }
@@ -356,7 +505,7 @@ function queueItems() {
   const items = [];
   const seen = new Set();
   const push = (rule, reason, count, patch) => { if (!seen.has(rule) && count > 0) { seen.add(rule); items.push({ rule, reason, count, patch }); } };
-  Object.entries(R).filter(([, e]) => e.new > 0).sort((a, b) => b[1].new - a[1].new).forEach(([r, e]) => push(r, "新增违规，会挡住提交", e.new, { status: "new" }));
+  Object.entries(R).filter(([, e]) => e.new > 0).sort((a, b) => b[1].new - a[1].new).forEach(([r, e]) => push(r, "本次扫描发现新增违规", e.new, { status: "new" }));
   Object.entries(R).filter(([, e]) => e.fix.safe > 0).sort((a, b) => b[1].fix.safe - a[1].fix.safe).forEach(([r, e]) => push(r, "可安全自动修复，先清掉最省事", e.fix.safe, { fix: true }));
   Object.entries(R).filter(([, e]) => e.instead || e.guidance).sort((a, b) => b[1].count - a[1].count).forEach(([r, e]) => push(r, "写明了改用什么，可以直接交给 AI", e.count, {}));
   return items.slice(0, 8);
@@ -433,105 +582,179 @@ function trendCard() {
   return card;
 }
 
-function statsCard() {
-  const S = D.stats;
-  if (!S) return null;
-  const card = h("section", { class: "card" }, h("h2", null, "收工钩子拦截", h("span", { class: "hint", text: "agent 每次收工时钩子的运行记录（只在本机，不提交）" })));
-  const share = S.blocked_sessions ? Math.round((S.recovered_sessions * 100) / S.blocked_sessions) : null;
-  card.append(h("div", { class: "stats" },
-    stat(S.runs, "次运行，" + fmt(S.sessions) + " 个会话"),
-    stat(S.blocks, "次拦截"),
-    stat(S.released, "次连拦 3 次后放行"),
-    share == null ? null : h("div", { class: "stat" }, h("div", { class: "v num", text: share + "%" }), h("div", { class: "k", text: "被拦的会话在同一会话内改好" }))));
-  const rows = Object.entries(S.rules).slice(0, 8);
-  if (rows.length) {
-    const body = h("tbody");
-    rows.forEach(([rule, e]) => body.append(h("tr", null,
-      h("td", null, h("button", { type: "button", class: "link", onclick: () => select({ view: "list", rule, page: 0, batch: 0 }), text: rule })),
-      h("td", { class: "r num", text: fmt(e.blocked) }), h("td", { class: "r num", text: fmt(e.violations) }), h("td", { class: "r num", text: fmt(e.fixed) }))));
-    card.append(h("table", { class: "rules", style: "margin-top:12px" }, h("thead", null, h("tr", null, ["拦得最多的规则", "拦截次数", "涉及处数", "之后修好"].map((t, i) => h("th", { class: i ? "r" : "", text: t })))), body));
-  }
-  return card;
-}
-
-function verifyCard() {
+function viewVerify() {
   const rows = D.verification || [];
   const loose = D.loosened || [];
-  if (!rows.length && !loose.length) return null;
-  const card = h("section", { class: "card" }, h("h2", null, "功能验证", h("span", { class: "hint", text: "改了相关文件后，要有针对当前内容的验证记录（只在本机）" })));
-  if (rows.length) {
-    const body = h("tbody");
-    rows.forEach((r) => body.append(h("tr", null,
-      h("td", { text: r.feature || r.name }), h("td", { class: "mono", text: r.name }),
-      h("td", { class: "r num", text: fmt(r.files) }),
-      h("td", { text: r.fresh ? "记录有效" : (r.at ? "文件改过，需要重新验证" : "还没有记录") }))));
-    card.append(h("table", { class: "rules" }, h("thead", null, h("tr", null, ["功能", "命令", "覆盖文件", "状态"].map((t, i) => h("th", { class: i === 2 ? "r" : "", text: t })))), body));
-  }
-  if (loose.length) {
-    const body = h("tbody");
-    loose.forEach((r) => body.append(h("tr", null, h("td", { text: r.what }), h("td", { text: r.why }), h("td", { class: "mono", text: r.date }))));
-    card.append(h("table", { class: "rules", style: "margin-top:12px" }, h("thead", null, h("tr", null, ["已记录的放宽", "理由", "日期"].map((t) => h("th", { text: t })))), body));
-  }
-  return card;
+  const frag = document.createDocumentFragment();
+  frag.append(pageHead("功能验证", "记录只对本机的当前文件内容有效。报告不会执行这些验证命令。"),
+    section("验证记录", fmt(rows.length) + " 条验证命令，" + fmt(needVerify()) + " 条需要重新运行。", rows.length ? table(["功能", "验证命令", "覆盖文件", "最近通过", "状态"], rows.map((row) => [
+      row.feature || row.name, row.fresh ? h("code", { text: row.name }) : commandLine("vibe-engine verify " + quote(row.name)), fmt(row.files), row.at || "—",
+      row.fresh ? badge("✓ 记录有效", "good") : row.at ? badge("△ 内容已变更", "warning") : badge("! 还没有记录", "serious")])) : empty("没有配置验证命令。")),
+    section("已记录的放宽", "展示 engine.toml 中的记录，由 guard 单独核验。", loose.length ? table(["放宽了什么", "理由", "日期"], loose.map((row) => [row.what, row.why, row.date])) : empty("没有已记录的放宽。")));
+  return frag;
 }
 
-function activityCard() {
-  const A = D.activity;
-  if (!A) return null;
-  const card = h("section", { class: "card" }, h("h2", { text: "多轮仍出错的规则" }));
-  const attention = A.attention;
-  const names = [...new Set([...Object.keys(attention.longest), ...Object.keys(attention.released), ...Object.keys(attention.repeated)])];
-  names.sort((a, b) => (attention.longest[b] || 0) - (attention.longest[a] || 0) || a.localeCompare(b));
-  if (!names.length) card.append(h("p", { text: "保留的收工记录里没有多轮重复违规。" }));
-  names.forEach((rule) => {
-    const counts = [];
-    if (attention.longest[rule]) counts.push("连续 " + fmt(attention.longest[rule]) + " 次检查");
-    if (attention.released[rule]) counts.push("放行时仍有 " + fmt(attention.released[rule]) + " 处");
-    if (attention.repeated[rule]) counts.push(fmt(attention.repeated[rule]) + " 个会话触犯");
-    card.append(h("p", null, h("strong", { text: rule }), " · " + counts.join("，"), A.advice[rule] ? h("span", { text: " · 改用：" + A.advice[rule] }) : null));
-  });
-  card.append(h("h2", { text: "按关卡和执行环境" }));
-  card.append(h("p", { text: "只显示本机当前克隆保留的记录，CI 未汇总。" + (A.first ? " " + A.first.slice(0, 10) + " 至 " + A.last.slice(0, 10) : "") }));
-  const gates = { hook: "收工", edit: "编辑", commit: "提交" };
-  A.groups.forEach((group) => {
-    const label = (gates[group.gate] || group.gate) + " / " + group.agent + " · " + fmt(group.runs) + " 次运行";
-    card.append(h("details", null, h("summary", { text: label }), h("ul", null,
-      Object.entries(group.rules).map(([rule, row]) => h("li", { text: rule + " · 触犯 " + fmt(row.hits) + " 次，" + fmt(row.violations) + " 处，拦截 " + fmt(row.blocks) + " 次" })))));
-  });
-  if (A.usage?.length) {
-    const sources = { agent: "工具调用尝试", user: "斜杠命令展开", command: "成功执行的命令" };
-    card.append(h("h2", { text: "Skill 活动" }), h("ul", null, A.usage.map((row) =>
-      h("li", { text: (sources[row.source] || row.source) + " · " + row.agent + " · " + row.name + " · " + fmt(row.count) + " 次" }))));
-  }
-  return card;
+const LEVELS = { serious: ["需要处理", "!"], warning: ["提醒", "△"], info: ["可选", "·"] };
+const TRUST = { trusted: "已信任", untrusted: "未信任", unknown: "无法确认", unreviewed: "未审查", disabled: "已停用", mismatch: "定义不匹配或版本不兼容" };
+const TOOL_STATES = { ready: "正常", missing: "缺失", stale: "与模板不同", unused: "无需安装" };
+const GATE_STATES = { active: ["已接入", "good"], configured: ["已配置", ""], inactive: ["需要处理", "serious"], unknown: ["无法确认", "warning"], missing: ["未配置", "warning"] };
+function badge(text, kind) { return h("span", { class: "state-tag " + (kind || ""), text }); }
+function empty(text) { return h("div", { class: "empty", text }); }
+function section(title, detail, ...kids) {
+  return h("section", { class: "card report-card" }, h("h2", { text: title }), detail ? h("p", { class: "section-note", text: detail }) : null, kids);
 }
-
-function healthCard() {
+function table(headers, rows, className = "") {
+  return h("div", { class: "table-scroll", tabindex: "0", role: "region", "aria-label": headers.join("、") }, h("table", { class: "rules " + className },
+    h("thead", null, h("tr", null, headers.map((label) => h("th", { scope: "col", text: label })))),
+    h("tbody", null, rows.map((row) => h("tr", null, row.map((value) => h("td", null, value)))))));
+}
+function commandLine(command) {
+  const status = h("div", { class: "live", "aria-live": "polite" });
+  return h("div", null, h("div", { class: "cmd" }, h("code", { text: command }), h("button", { class: "btn", type: "button", text: "复制命令", onclick: () => copy(command, (m) => { status.textContent = m; }) })), status);
+}
+function metric(value, label, detail, more) {
+  return h("section", { class: "card" }, h("div", { class: "report-value num", text: typeof value === "number" ? fmt(value) : value }), h("strong", { text: label }), detail ? h("div", { class: "section-note", text: detail }) : null, more);
+}
+function diagnosticRows(items, commands = true) {
+  return h("ul", { class: "detail-rows" }, items.map((item) => {
+    const [label, icon] = LEVELS[item.level];
+    return h("li", null, badge(icon + " " + label, item.level), " ", h("strong", { text: item.title }),
+      item.detail ? h("p", { class: "section-note", text: item.detail }) : null, commands && item.command ? commandLine(item.command) : null);
+  }));
+}
+function diagnosticItems() {
+  const items = D.health?.items || [];
+  return Object.keys(LEVELS).flatMap((level) => items.filter((item) => item.level === level));
+}
+function hookMatrix(H) {
+  const columns = [["claude", "project", "Claude 项目"], ["claude", "user", "Claude 用户"], ["codex", "project", "Codex 项目"], ["codex", "user", "Codex 用户"]];
+  const events = [...new Set(H.hooks.map((item) => item.event))];
+  return section("Agent 钩子", "配置存在不等于钩子已执行。最后运行时间来自本机保留的收工记录。",
+    table(["事件", ...columns.map(([, , label]) => label)], events.map((event) => [h("code", { text: event }), ...columns.map(([agent, scope]) => {
+      const row = H.hooks.find((item) => item.agent === agent && item.scope === scope && item.event === event);
+      return !row?.supported ? "不支持" : row.present ? badge("✓ 已配置", "good") : "未配置";
+    })])), h("ul", { class: "detail-rows" }, Object.entries(H.last_hook).map(([agent, at]) => h("li", { text: agent + " 最近收工运行：" + (at || "无保留记录") }))));
+}
+function viewDoctor() {
   const H = D.health;
-  if (!H) return null;
-  const states = { ready: "正常", missing: "缺失", stale: "与模板不同", unused: "无需安装" };
+  if (!H) return empty("报告没有诊断数据。");
+  const items = diagnosticItems();
+  const ready = H.tools.filter((tool) => tool.status === "ready").length;
   const codex = H.codex;
-  const trust = { trusted: "已信任", untrusted: "未信任", unknown: "无法确认", unreviewed: "未审查", disabled: "已停用", mismatch: "定义不匹配或版本不兼容" };
-  const hooks = H.hooks.filter((item) => item.present || item.scope === "project");
-  const agents = Object.entries(H.last_hook).map(([name, at]) => name + " 最近运行：" + (at || "无保留记录"));
-  return h("section", { class: "card" }, h("h2", { text: "接入状态" }),
-    h("p", { text: H.baseline.present ? "基线已存在，" + fmt(H.baseline.count) + " 处存量" : "基线缺失" }),
-    h("details", null, h("summary", { text: "工具" }), h("ul", null, H.tools.map((item) => h("li", { text: states[item.status] + " · " + item.detail })))),
-    h("details", null, h("summary", { text: "钩子和 skill" }), h("ul", null,
-      [...agents.map((text) => h("li", { text })), ...hooks.map((item) => h("li", { text: item.agent + " · " + item.event + " · " + (item.scope === "project" ? "项目级" : "用户级") + " · " + (item.present ? "已配置" : "缺失") })),
-      ...H.skills.map((item) => h("li", { text: item.path + " · " + states[item.status] }))])),
-    codex?.hooks.length ? h("details", null, h("summary", { text: "Codex 钩子审查" }),
-      h("p", { text: "钩子功能：" + ({ true: "启用", false: "停用" }[String(codex.enabled)] || "无法确认") + " · 项目信任：" + trust[codex.project] }),
-      h("ul", null, codex.hooks.map((row) => h("li", { text: (row.scope === "project" ? "项目级" : "用户级") + " · " + row.event + " · " + trust[row.status] })))) : null,
-    H.tasks.length || H.warnings.length ? h("details", null, h("summary", { text: "待办与提醒" }), h("ul", null, [...H.tasks, ...H.warnings].map((text) => h("li", { text })))) : null);
+  const setup = [["hook", "Agent 收工"], ["commit", "本地提交"], ["ci", "CI"]].map(([key, name]) => {
+    const row = H.gates[key];
+    return [name, badge(...GATE_STATES[row.status]), row.detail];
+  });
+  setup.push(["基线", H.baseline.present ? badge("✓ 已记录", "good") : badge("未记录", "warning"), H.baseline.present ? fmt(H.baseline.count) + " 处存量" : "没有基线记录"]);
+  const info = "vibe-engine " + H.engine.version + " / Python " + H.engine.python + "。文件数：" + Object.entries(H.languages).map(([name, n]) => (LANG_NAMES[name] || name) + " " + fmt(n)).join("、");
+  const frag = document.createDocumentFragment();
+  frag.append(pageHead("环境诊断", info), h("div", { class: "report-grid four" }, metric(ready + "/" + H.tools.length, "工具可用"),
+    Object.entries(LEVELS).map(([level, [label]]) => metric(items.filter((item) => item.level === level).length, label))),
+    section("待办与提醒", H.status === "broken" ? "缺失的必需工具会导致检查失败。" : "工具状态和关卡状态分别列出。", items.length ? diagnosticRows(items) : empty("没有待处理的诊断项。")),
+    section("三道关卡与基线", "CI 只看本地工作流，不代表远端已经运行，或受分支保护约束。", table(["关卡", "状态", "说明"], setup)),
+    section("检查工具", "", table(["工具", "状态", "版本", "位置或说明"], H.tools.map((tool) => [tool.name, badge(TOOL_STATES[tool.status], tool.status === "ready" ? "good" : tool.status === "missing" ? "serious" : ""), tool.version || "—", (tool.status === "ready" && tool.where) || tool.detail]))),
+    hookMatrix(H),
+    h("div", { class: "report-grid" }, section("Codex 钩子审查", "钩子功能：" + ({ true: "启用", false: "停用" }[String(codex.enabled)] || "无法确认") + "；项目信任：" + TRUST[codex.project],
+      codex.hooks.length ? table(["范围", "事件", "审查状态"], codex.hooks.map((row) => [row.scope === "project" ? "项目" : "用户", row.event, TRUST[row.status]])) : empty("没有检测到 Codex 钩子。")),
+    section("Skill 副本", "对照当前引擎版本随附的模板。", table(["路径", "状态"], H.skills.map((row) => [h("code", { text: row.path }), TOOL_STATES[row.status]])))));
+  return frag;
 }
 
+const DAILY_SERIES = [["通过", "--bar-pass"], ["拦截", "--bar-block"], ["连拦后放行", "--bar-release"], ["只提示没拦", "--bar-advisory"], ["无待检改动", "--bar-idle"]];
+function dailyCard(days, runs) {
+  if (!days.length) return section("每日收工检查结果", "", empty(runs ? "没有可按日期归类的收工记录。" : "暂无收工记录。"));
+  const visible = days.slice(-30);
+  const width = 760, height = 210, left = 42, bottom = 178;
+  const step = (width - left - 12) / visible.length;
+  const yScale = Math.max(1, ...visible.map(([, ...values]) => values.reduce((a, b) => a + b, 0)));
+  const y = (n) => bottom - n * (bottom - 12) / yScale;
+  const chart = svg("svg", { class: "report-chart", viewBox: `0 0 ${width} ${height}`, "aria-label": "每日结果堆叠柱状图" });
+  [...new Set([0, Math.floor(yScale / 2), yScale])].forEach((n) => {
+    chart.append(svg("line", { class: "grid-line", x1: left, x2: width - 12, y1: y(n), y2: y(n) }));
+    const label = svg("text", { x: left - 6, y: y(n) + 4, "text-anchor": "end" });
+    label.textContent = fmt(n); chart.append(label);
+  });
+  visible.forEach(([day, ...values], i) => {
+    const cx = left + (i + .5) * step;
+    const barWidth = Math.min(30, step * .68);
+    let total = 0;
+    values.forEach((n, j) => {
+      if (!n) return;
+      chart.append(svg("rect", { class: "series-mark", x: cx - barWidth / 2, y: y(total + n), width: barWidth, height: y(total) - y(total + n), rx: 2, fill: `var(${DAILY_SERIES[j][1]})` }));
+      total += n;
+    });
+    if (i % Math.ceil(visible.length / 8) === 0 || i === visible.length - 1) {
+      const label = svg("text", { x: cx, y: bottom + 17, "text-anchor": "middle" });
+      label.textContent = day.slice(5); chart.append(label);
+    }
+    const summary = day + " · " + values.map((n, j) => DAILY_SERIES[j][0] + " " + fmt(n)).join("，");
+    chart.append(svg("rect", { class: "chart-hit", x: cx - step / 2, y: 11, width: step, height: bottom - 10, tabindex: 0, "data-tip": summary, "aria-label": summary }));
+  });
+  const legend = h("div", { class: "chart-legend" }, DAILY_SERIES.map(([name, color]) => h("span", null, h("i", { style: "background:var(" + color + ")" }), name)));
+  return section("每日收工检查结果", "按生成报告时的本地日期分组，只绘制最近 30 个有记录的日期；数据表包含所有可归类的日期。通过与无待检改动合计对应终端的‘通过’。",
+    h("div", { class: "chart-graphic" }, legend, h("div", { class: "chart-scroll" }, chart)), h("details", { class: "chart-table" }, h("summary", { text: "查看数据表" }),
+      table(["日期", ...DAILY_SERIES.map(([name]) => name)], days.map(([day, ...values]) => [day, ...values.map(fmt)]))));
+}
+function openRule(rule) {
+  select({ view: "list", rule, dir: "", lang: "", status: "all", fix: false, page: 0, batch: 0, focus: null, taskScope: "filter" });
+}
+function blockedRules(S) {
+  const rows = Object.entries(S.rules).filter(([, row]) => row.blocked > 0).slice(0, 8);
+  if (!rows.length) return section("拦得最多的规则", "", empty("没有按规则记录的拦截。"));
+  return section("拦得最多的规则", "柱长是拦截次数。点击当前报告收录的规则，可跳转到违规页。", table(["规则", "拦截次数", "修好 / 涉及"], rows.map(([rule, row]) => [
+    R[rule] ? h("button", { type: "button", class: "link", text: rule, onclick: () => openRule(rule) }) : h("code", { text: rule }),
+    h("div", null, fmt(row.blocked), h("span", { class: "track", "aria-hidden": "true" }, h("span", { class: "fill", style: "width:" + row.blocked * 100 / rows[0][1].blocked + "%" }))), fmt(row.fixed) + " / " + fmt(row.violations)]), "rank-chart"));
+}
+function trialCard(S) {
+  const labels = { good: ["✓ 达标", "good"], critical: ["✕ 不达标", "serious"], "no-data": ["无数据", ""], none: ["需人工判断", "warning"] };
+  return section("两周试用对照", "对应 stats --trial。自动指标基于本机保留记录，并非强制截取最近两周。",
+    h("div", { class: "report-grid four" }, S.trial.map((row) => {
+      const status = !S.runs && row.status !== "none" ? "no-data" : row.status;
+      const value = row.value == null || status === "no-data" ? "—" : fmt(row.value) + row.unit;
+      return metric(value, row.name, "目标：" + row.target + (row.note ? "。" + row.note : ""), badge(...labels[status]));
+    })));
+}
+function statsGroups(A) {
+  const gates = { hook: "收工", edit: "编辑后", commit: "提交" };
+  const sources = { agent: "工具调用尝试", user: "斜杠命令展开", command: "成功执行的命令" };
+  return h("div", { class: "report-grid" }, section("按关卡和执行环境", "同一次运行命中多条规则，仍只计一次拦截。", A.groups.length ? h("div", null,
+    table(["关卡", "执行环境", "运行", "拦截"], A.groups.map((row) => [gates[row.gate] || row.gate, row.agent, fmt(row.runs), fmt(row.blocks)])),
+    A.groups.filter((row) => Object.keys(row.rules).length).map((row) => h("details", { class: "chart-table" }, h("summary", { text: (gates[row.gate] || row.gate) + " / " + row.agent + " 的规则明细" }),
+      table(["规则", "触发次数", "涉及处数", "拦截次数"], Object.entries(row.rules).map(([name, item]) => [name, fmt(item.hits), fmt(item.violations), fmt(item.blocks)]))))) : empty("没有本地关卡记录。")),
+    section("Skill 与命令使用", "只显示有记录的触发或成功执行。", A.usage.length ? table(["名称", "来源", "执行环境", "次数"], A.usage.map((row) => [row.name, sources[row.source] || row.source, row.agent, fmt(row.count)])) : empty("没有 Skill 或命令使用记录。")));
+}
+function viewStats() {
+  const S = D.stats, A = D.activity;
+  if (!S || !A) return empty("报告没有统计数据。");
+  const share = S.blocked_sessions ? Math.floor(S.recovered_sessions * 100 / S.blocked_sessions) : null;
+  const attempts = S.runs ? "占 " + Math.round(S.blocks * 100 / S.runs) + "% 的收工检查" : "没有收工检查记录";
+  const kinds = { released: "连拦后放行", repeated: "多会话反复", longest: "同会话连续", quiet: "从没拦过", unproven: "没有示例" };
+  const attention = section("值得看一眼的规则", "对应 stats --attention。", S.attention.length ? h("ul", { class: "detail-rows" }, S.attention.map((row) => h("li", null,
+    badge(kinds[row.kind]), " ", h("code", { text: row.rule }), h("p", { text: row.text }), row.advice ? h("p", { class: "section-note", text: "改用：" + row.advice }) : null))) : empty("当前没有需关注的规则。"));
+  const frag = document.createDocumentFragment();
+  frag.append(pageHead("拦截统计", "来自本机当前克隆保留的 .engine/events.jsonl，不含远端 CI。" + (S.first && S.last ? " 收工记录：" + S.first.slice(0, 10) + " 至 " + S.last.slice(0, 10) + "。" : "")),
+    !S.runs ? h("p", { class: "note", text: "还没有收工钩子的运行记录。先在环境诊断页确认接入；Agent 收工并触发检查后，再生成报告。" }) : h("p", { class: "note", text: "通过 " + fmt(S.passes) + " 次（含无待检改动），只提示 " + fmt(S.advisory) + " 次。" }),
+    h("div", { class: "report-grid four" }, metric(S.runs, "收工检查", fmt(S.sessions) + " 个会话"), metric(S.blocks, "拦截", attempts),
+      metric(share == null ? "—" : share + "%", "同会话改好", share == null ? "没有被拦过的会话" : fmt(S.recovered_sessions) + " / " + fmt(S.blocked_sessions) + " 个被拦会话", share == null ? null : h("progress", { class: "report-meter", value: share, max: 100, "aria-label": "被拦后同会话改好比例" })),
+      metric(S.released, "连拦 3 次后放行", "只表示收工关卡放行")),
+    trialCard(S), dailyCard(S.daily, S.runs), h("div", { class: "report-grid" }, blockedRules(S), attention), statsGroups(A));
+  return frag;
+}
+
+function overviewLink(id, title, detail) {
+  return h("a", { class: "card", href: "#" + id, onclick: (event) => followPage(event, id) }, h("strong", { text: title }), h("p", { text: detail }));
+}
 function viewOverview() {
   const s = D.summary;
   const all = V;
-  const files = new Set(all.map((v) => v.path)).size;
+  const files = Object.values(s.files).reduce((a, b) => a + b, 0);
   const safe = all.filter((v) => v.fix === "safe").length;
   const frag = document.createDocumentFragment();
+  const verdict = s.errors.length ? "静态扫描未完整执行" : s.new ? "发现 " + fmt(s.new) + " 处新增违规" : s.ok ? "静态扫描通过" : "静态扫描未通过";
+  frag.append(pageHead("总览", "在一次快照里查看代码违规、关卡接入和本机拦截记录。"),
+    h("section", { class: "card overview-hero" + (s.ok ? "" : " bad") }, h("div", { class: "overview-head" }, h("span", { class: "stamp", "aria-hidden": "true", text: s.ok ? "✓" : "!" }),
+      h("div", null, h("h2", { text: verdict }), h("p", { text: "以 CI 规则扫描当前工作区。没有执行配置的命令或规则自证，也不是暂存区提交检查。" }))),
+      h("div", { class: "stats" }, stat(s.new, "新增违规", "new"), stat(s.baselined, "基线内的存量", "base"), stat(safe, "可安全自动修复", "safe"), stat(files, "扫描文件"))));
   const notes = [];
   if (D.report && D.report.context < 3) notes.push(h("div", { class: "note" }, h("strong", { text: "页面体积较大：" }), "每条违规附的代码上下文已从 3 行减到 " + D.report.context + " 行。"));
   if (D.report && D.report.commands_skipped) notes.push(h("div", { class: "note" }, h("strong", { text: "没有运行命令型检查：" }), "engine.toml 里的 [[command]] 不在这份报告里，运行 vibe-engine check 才会执行。"));
@@ -541,23 +764,19 @@ function viewOverview() {
   (s.notices || []).slice(0, 3).forEach((e) => notes.push(h("div", { class: "note" }, h("strong", { text: "提示：" }), e)));
   s.commands.filter((c) => !c.ok).forEach((c) => notes.push(h("div", { class: "note" }, h("strong", { text: "命令 " + c.name + " 失败：" }), h("code", { text: c.run }), h("details", { class: "fail" }, h("summary", { text: "输出" }), h("pre", { text: c.output })))));
   notes.forEach((n) => frag.append(n));
-  const activity = activityCard();
-  if (activity) frag.append(activity);
-  const health = healthCard();
-  if (health) frag.append(health);
-  frag.append(h("div", { class: "card" }, h("div", { class: "stats" },
-    stat(s.new, "新增违规（挡住提交）", "new"), stat(s.baselined, "基线内的存量", "base"), stat(s.total, "违规总数"),
-    stat(files, "涉及文件"), stat(safe, "可安全自动修复", "safe"))));
-  frag.append(trendCard());
-  const hookStats = statsCard();
-  if (hookStats) frag.append(hookStats);
-  const verified = verifyCard();
-  if (verified) frag.append(verified);
+  const diagnostic = diagnosticItems().filter((item) => item.level !== "info");
+  const hookStats = D.stats;
+  frag.append(h("div", { class: "summary-links" },
+    overviewLink("issues", "违规问题", fmt(s.total) + " 处违规，" + fmt(s.new) + " 处新增"),
+    overviewLink("doctor", "环境诊断", fmt(needDoctor()) + " 项需要处理，" + fmt(diagnostic.length - needDoctor()) + " 项提醒"),
+    overviewLink("stats", "拦截统计", hookStats?.runs ? fmt(hookStats.runs) + " 次本机收工检查，" + fmt(hookStats.blocks) + " 次拦截" : "暂无本机收工记录")));
   const q = queueItems();
   const queue = h("ol", { class: "queue" });
   q.forEach((item) => queue.append(h("li", null, h("button", { type: "button", class: "row", onclick: () => select(Object.assign({ view: "list", rule: item.rule, status: "all", fix: false, dir: "", lang: "", page: 0, batch: 0, focus: null }, item.patch)) },
     h("span", { class: "rank", "aria-hidden": "true" }), h("span", { class: "name", text: item.rule }), h("span", { class: "why", text: item.reason }), h("span", { class: "n num", text: fmt(item.count) })))));
-  frag.append(h("section", { class: "card" }, h("h2", null, "建议先清理", h("span", { class: "hint", text: "按顺序：新增的、能自动修的、写明了怎么改的" })), q.length ? queue : h("div", { class: "empty", text: all.length ? "没有可排序的分组。" : "没有任何违规。" })));
+  frag.append(h("div", { class: "report-grid" },
+    section("建议先处理", "依次看新增、可自动修和有明确改法的违规。", q.length ? queue : empty(all.length ? "没有可排序的规则。" : "没有发现违规。")),
+    section("环境待办", "查看会影响本地检查的问题。", diagnostic.length ? diagnosticRows(diagnostic.slice(0, 3), false) : empty("没有需要处理或提醒的诊断项。"), h("a", { href: "#doctor", onclick: (event) => followPage(event, "doctor"), text: "查看全部诊断" }))));
   const langCount = {};
   all.forEach((v) => { langCount[v.language] = (langCount[v.language] || 0) + 1; });
   const langs = Object.keys(langCount).sort((a, b) => langCount[b] - langCount[a]);
@@ -781,16 +1000,39 @@ function renderPanel() {
   box.append(card);
 }
 
+function pageHead(title, detail) {
+  return h("header", { class: "page-head" }, h("h2", { text: title }), h("p", { text: detail }));
+}
+
 function render() {
   renderTop();
-  renderFilters();
-  renderTabs();
+  renderNav();
   const view = clear(document.getElementById("view"));
-  view.setAttribute("aria-labelledby", "tab-" + state.view);
-  view.append(state.view === "overview" ? viewOverview() : state.view === "rules" ? viewRules() : state.view === "dirs" ? viewDirs() : viewList());
-  renderPanel();
+  tip.style.display = "none";
+  const page = pageOf(state.view);
+  const issues = page === "issues";
+  for (const id of ["filters", "chips", "tabs", "panel"]) document.getElementById(id).hidden = !issues;
+  document.getElementById("page-layout").className = issues ? "layout" : "";
+  view.setAttribute("aria-labelledby", "nav-" + page);
+  const intro = clear(document.getElementById("issue-intro"));
+  intro.hidden = !issues;
+  if (issues) {
+    intro.append(pageHead("违规问题", "按规则、目录或明细定位问题，选中规则后可查看修复指引。"), trendCard());
+    renderFilters();
+    renderTabs();
+    view.append(state.view === "rules" ? viewRules() : state.view === "dirs" ? viewDirs() : viewList());
+    renderPanel();
+  } else if (page === "doctor") {
+    view.append(viewDoctor());
+  } else if (page === "stats") {
+    view.append(viewStats());
+  } else if (page === "verify") {
+    view.append(viewVerify());
+  } else {
+    view.append(viewOverview());
+  }
 }
-render();
+fromHash();
 </script>
 </body>
 </html>

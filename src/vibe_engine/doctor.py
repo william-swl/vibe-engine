@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import sys
+from pathlib import Path
+
+import yaml
 
 from . import __version__, agents, astgrep, baseline, codex_status, events, freeze, onboarding
 from .checks import mypy
 from .config import Config, shared_path
-from .files import discover
+from .files import discover, git
 
 
 def _line(ok: bool, text: str) -> str:
@@ -15,13 +19,15 @@ def _line(ok: bool, text: str) -> str:
 
 
 def hook_checks(config: Config) -> list[dict]:
-    return [
-        {"agent": agent, "event": event, "scope": scope, "present": agents.hook_state(path, event).present}
-        for agent in agents.AGENTS
-        for event in agents.HOOK_WORDS
-        if agent == agents.CLAUDE or event in {"Stop", "SessionStart", "UserPromptSubmit"}
-        for scope, path in (("project", config.root / agents.HOOK_FILES[agent]), ("user", agents.user_hook_file(agent)))
-    ]
+    rows = []
+    for agent in agents.AGENTS:
+        for scope, path in (("project", config.root / agents.HOOK_FILES[agent]), ("user", agents.user_hook_file(agent))):
+            for event in agents.HOOK_WORDS:
+                supported = agent == agents.CLAUDE or event in {"Stop", "SessionStart", "UserPromptSubmit"}
+                state = agents.hook_state(path, event) if supported else agents.HookState(False)
+                rows.append({"agent": agent, "scope": scope, "event": event, "supported": supported,
+                             "present": state.present, "bare": state.command == agents.BARE_COMMAND})
+    return rows
 
 
 def skill_checks(config: Config) -> list[dict]:
@@ -52,49 +58,161 @@ def _tasks(config: Config, *, has_baseline: bool, python_files: bool) -> list[on
     ]
 
 
-def health(config: Config, counts: dict[str, int], recorded: list[dict]) -> dict:
+def _item(level: str, title: str, detail: str = "", command: str = "") -> dict[str, str]:
+    return {"level": level, "title": title, "detail": detail, "command": command}
+
+
+_COMMIT_CHECK = re.compile(r"(?:exec[ \t]+)?(?:[^ \t]*/)?vibe-engine[ \t]+check[ \t]+--gate(?:[ \t]+|=)commit(?:[ \t]+#.*)?")
+
+
+def _direct_commit(text: str) -> bool:
+    return any(_COMMIT_CHECK.fullmatch(line.strip()) for line in text.splitlines())
+
+
+def _framework_commit(path: Path) -> bool:
+    try:
+        value = yaml.safe_load(path.read_text(encoding="utf-8"))
+        return any(_direct_commit(hook.get("entry", "")) for repo in value["repos"] for hook in repo.get("hooks", []))
+    except (OSError, UnicodeError, yaml.YAMLError, KeyError, AttributeError, TypeError):
+        return False
+
+
+def _hook_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def commit_gate(root: Path) -> dict:
+    from .scaffold import _active_hooks
+
+    def result(status: str, detail: str, *, configured: bool = False, command: str = "") -> dict:
+        return {"status": status, "detail": detail, "configured": configured, "active": status == "active", "command": command}
+
+    top = git(root, "rev-parse", "--show-toplevel")
+    if top.returncode:
+        return result("unknown", "无法定位 Git 工作树。")
+    git_root = Path(top.stdout.strip())
+    try:
+        located = _active_hooks(git_root)
+        if located is None:
+            return result("unknown", "无法定位 Git 生效的钩子目录。")
+        folder, names = located
+        target = folder / "pre-commit"
+        text = _hook_text(target)
+        shared = git_root / ".githooks" / "pre-commit"
+        framework = git_root / ".pre-commit-config.yaml"
+        framework_entry = _framework_commit(framework)
+        direct_entry = _direct_commit(text)
+        framework_hook = "pre_commit" in text and "hook-impl" in text and "--config=.pre-commit-config.yaml" in text
+        if "pre-commit" in names and (direct_entry or (framework_hook and framework_entry)):
+            return result("active", f"生效的 Git 钩子已接入 · {target}", configured=True)
+        shared_entry = _direct_commit(_hook_text(shared))
+        configured = direct_entry or shared_entry or framework_entry
+        if target.is_file():
+            return result("inactive", f"检查 {target} 的执行权限和提交检查命令。", configured=configured)
+        if framework.is_file():
+            return result("inactive", "检查 pre-commit 配置是否接入 vibe-engine，并确认已安装 Git 钩子。", configured=configured)
+        hooks_path = git(git_root, "config", "--get", "core.hooksPath")
+        if shared_entry and os.access(shared, os.X_OK) and not names and hooks_path.returncode == 1:
+            return result("inactive", "仓库提供了 .githooks/pre-commit，当前克隆尚未启用。", configured=True,
+                          command="git config core.hooksPath .githooks")
+        return result("inactive", f"在当前 Git 钩子目录 {folder} 接入 vibe-engine 提交检查。", configured=configured)
+    except OSError:
+        return result("unknown", "无法读取 Git 钩子或其配置。")
+
+
+def _agent_notes(hooks: list[dict]) -> list[dict[str, str]]:
+    found = []
+    for agent in agents.AGENTS:
+        present = [row for row in hooks if row["agent"] == agent and row["present"]]
+        stops = [row for row in present if row["event"] == "Stop"]
+        if not stops:
+            continue
+        configured = {row["event"] for row in present}
+        if "UserPromptSubmit" not in configured:
+            found.append(_item("warning", f"{agent} 缺 UserPromptSubmit 钩子", "收工检查会检查所有未提交的改动，可重新运行 init 或 install-hooks 补上。"))
+        if "SessionStart" not in configured:
+            found.append(_item("warning", f"{agent} 缺 SessionStart 钩子", "开工时无法看到规则摘要，可重新运行 init 或 install-hooks 补上。"))
+        if len(stops) > 1:
+            found.append(_item("warning", f"{agent} 的项目级和用户级钩子都在，收工时会各运行一次，留一个就够"))
+    if not any(row["event"] == "Stop" and row["present"] for row in hooks):
+        found.append(_item("warning", "没有任何钩子", "Agent 收工时不会自动检查，可用 init 接入本仓，或用 install-hooks 接入所有仓。"))
+    if any(row["bare"] for row in hooks) and not agents.bare_command_findable():
+        found.append(_item("warning", "钩子通过 PATH 查找 `vibe-engine`，桌面应用可能找不到它。若钩子实际运行正常，无需处理。",
+                           "若报找不到命令，可让应用的 PATH 包含安装目录，或改用用户级钩子。`vibe-engine install-hooks` 会安装使用绝对路径的用户级钩子，不会改写项目级钩子；同一 Agent 请只启用一套。"))
+    return found
+
+
+def _redact_home(value: str) -> str:
+    return value.replace(str(Path.home()) + "/", "~/")
+
+
+def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: list[dict] | None = None) -> dict:
+    if counts is None:
+        counts = {name: len(paths) for name, paths in discover(config).items()}
+    if recorded is None:
+        recorded = events.load(config.root)
     stored = baseline.load(config.root)
-    seen = {agent: max((str(row.get("at", "")) for row in recorded if row.get("agent") == agent and row.get("gate") in ("hook", "edit")), default="") for agent in agents.AGENTS}
+    hooks = hook_checks(config)
+    agent_notes = _agent_notes(hooks)
+    seen = {agent: max((str(row.get("at", "")) for row in recorded if row.get("agent") == agent and row.get("gate", "hook") == "hook"), default="") for agent in agents.AGENTS}
+    codex = codex_status.inspect(config.root)
+    codex_notes = []
+    if task := codex_status.todo(codex):
+        codex_notes.append(_item("warning", task))
+    if any(row["agent"] == agents.CODEX and row["event"] == "Stop" and row["present"] for row in hooks) and not seen[agents.CODEX]:
+        codex_notes.append(_item("warning", "本机保留的事件中没有 Codex 收工钩子的运行记录。"))
+    skills = skill_checks(config)
+    warnings = [*missing_references(config), *feature_map_problems(config), *shared_warnings(config), *expired_freezes(config), *_stale_skill_notes(skills)]
+    tasks = _tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")))
+    tools = tool_checks(config, counts)
+    missing = [item for item in tools if item["status"] == "missing"]
+    commit = commit_gate(config.root)
+    workflows, direct = onboarding.github_actions(config.root)
+    ci_status = "configured" if direct else "unknown" if workflows else "missing"
+    ci_detail = f"在 {direct} 发现检查步骤。" if direct else "未确认工作流接入。" if workflows else "未发现 GitHub Actions 工作流。"
+    has_stop = any(row["event"] == "Stop" and row["present"] for row in hooks)
+    items = [*(_item("serious", f"缺失必需工具 · {tool['name']}", tool["detail"]) for tool in missing)]
+    if commit["status"] != "active":
+        items.append(_item("serious" if commit["status"] == "inactive" else "warning", "本地提交关卡", commit["detail"], commit["command"]))
+    items.extend([*agent_notes, *codex_notes, *(_item("warning", warning) for warning in warnings)])
+    items.extend(_item("info" if "（可选）" in task.text else "warning", task.text, command=task.command) for task in tasks)
     return {
-        "codex": codex_status.inspect(config.root),
-        "tools": tool_checks(config, counts),
-        "hooks": hook_checks(config),
-        "skills": skill_checks(config),
-        "last_hook": seen,
+        "status": "broken" if missing else "attention" if any(item["level"] != "info" for item in items) else "ok",
+        "engine": {"version": __version__, "python": f"{sys.version_info.major}.{sys.version_info.minor}"},
+        "languages": {name: counts.get(name, 0) for name in config.languages},
+        "codex": codex, "codex_notes": codex_notes, "agent_notes": agent_notes,
+        "tools": tools, "hooks": hooks, "skills": skills, "last_hook": seen,
+        "gates": {
+            "hook": {"status": "configured" if has_stop else "missing", "detail": "按 Agent 显示配置及本机运行记录。"},
+            "commit": {key: _redact_home(value) if key == "detail" else value for key, value in commit.items()},
+            "ci": {"status": ci_status, "detail": ci_detail + " 仅检查本地配置。"},
+        },
         "baseline": {"present": stored is not None, "count": sum((stored or {}).values())},
-        "tasks": [task.render() for task in _tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")))],
-        "warnings": [*missing_references(config), *feature_map_problems(config), *shared_warnings(config), *expired_freezes(config)],
+        "tasks": [task.render() for task in tasks], "warnings": warnings,
+        "items": [{key: _redact_home(value) if key == "detail" else value for key, value in item.items()} for item in items],
     }
 
 
-def agent_lines(config: Config) -> list[str]:
-    lines = ["agent 钩子（agent 收工时自动检查）："]
-    bare = False
-    configured = False
+def health(config: Config, counts: dict[str, int], recorded: list[dict]) -> dict:
+    return diagnose(config, counts=counts, recorded=recorded)
+
+
+def _agent_lines(hooks: list[dict], notes: list[dict[str, str]]) -> list[str]:
+    lines = ["🪝 Agent 钩子 · 收工时自动检查"]
     for agent in agents.AGENTS:
-        project = agents.hook_state(config.root / agents.HOOK_FILES[agent])
-        user = agents.hook_state(agents.user_hook_file(agent))
-        configured = configured or project.present or user.present
-        bare = bare or any(state.present and state.command == agents.BARE_COMMAND for state in (project, user))
-        where = [name for name, state in (("项目", project), ("用户", user)) if state.present]
+        scopes = {row["scope"] for row in hooks if row["agent"] == agent and row["event"] == "Stop" and row["present"]}
+        where = [label for scope, label in (("project", "项目"), ("user", "用户")) if scope in scopes]
         lines.append(_line(bool(where), f"{agent}：" + ("、".join(where) + "级已接入" if where else "没有接入")))
-        prompt = agents.hook_state(config.root / agents.HOOK_FILES[agent], "UserPromptSubmit").present or agents.hook_state(
-            agents.user_hook_file(agent), "UserPromptSubmit"
-        ).present
-        if where and not prompt:
-            lines.append(f"        {agent} 缺 UserPromptSubmit 钩子：收工检查分不清哪些改动是 agent 这一轮做的，会检查所有未提交的改动；重新运行 `vibe-engine init` 或 `install-hooks` 补上")
-        opening = agents.hook_state(config.root / agents.HOOK_FILES[agent], "SessionStart").present or agents.hook_state(
-            agents.user_hook_file(agent), "SessionStart"
-        ).present
-        if where and not opening:
-            lines.append(f"        {agent} 缺 SessionStart 钩子：agent 开工时看不到本仓的规则摘要，收工被拦才知道；重新运行 `vibe-engine init` 或 `install-hooks` 补上")
-        if project.present and user.present:
-            lines.append(f"        {agent} 的项目级和用户级钩子都在，收工时会各运行一次，留一个就够")
-    if not configured:
-        lines.append("        没有任何钩子：agent 收工时不会自动检查，提交关卡和 CI 仍会拦。`vibe-engine init` 接入本仓，`vibe-engine install-hooks` 接入所有仓")
-    if bare and not agents.bare_command_findable():
-        lines.append("        钩子用的是裸命令 vibe-engine，图形界面启动的应用 PATH 里可能没有它；运行 `vibe-engine install-hooks` 改用绝对路径")
-    return lines
+    return [*lines, *("        " + _item_text(item) for item in notes)]
+
+
+def agent_lines(config: Config) -> list[str]:
+    hooks = hook_checks(config)
+    return _agent_lines(hooks, _agent_notes(hooks))
+
+
+def _item_text(item: dict[str, str]) -> str:
+    return " · ".join(value for value in (item["title"], item["detail"], item["command"]) if value)
 
 
 PATH_REFERENCE = re.compile(r"[\w.@-]+(?:/[\w.@-]+)+\.(?:py|ts|tsx|js|jsx|mjs|sh|md|toml|json|yml|yaml)\b")
@@ -139,11 +257,15 @@ def feature_map_problems(config: Config) -> list[str]:
     return found
 
 
-def stale_skills(config: Config) -> list[str]:
+def _stale_skill_notes(skills: list[dict]) -> list[str]:
     return [
         f"{item['path']} 和当前版本的模板不一致：重新运行 `vibe-engine init` 更新（手改的内容会被覆盖）"
-        for item in skill_checks(config) if item["status"] == "stale"
+        for item in skills if item["status"] == "stale"
     ]
+
+
+def stale_skills(config: Config) -> list[str]:
+    return _stale_skill_notes(skill_checks(config))
 
 
 def shared_warnings(config: Config) -> list[str]:
@@ -178,49 +300,67 @@ def tool_checks(config: Config, counts: dict[str, int]) -> list[dict[str, str]]:
         if not installed:
             detail = f"{name}：{'需要' if needs[name] else '没有文件需要'}，安装方式 `pip install {package}`"
         status = "ready" if installed else ("missing" if needs[name] else "unused")
-        found.append({"name": name, "status": status, "detail": detail, "version": version or ""})
+        found.append({"name": name, "status": status, "detail": _redact_home(detail), "version": version or "", "where": _redact_home(str(location)) if location else ""})
     if config.mypy.enabled:
         version = mypy.version(config)
         invocation = shlex.join(mypy.command(config))
         detail = f"Mypy {version}（{invocation}）" if version else f"Mypy 缺失或无法运行（{invocation}）。请在项目环境安装 Mypy，或设置 [mypy].command。"
-        found.append({"name": "mypy", "status": "ready" if version else "missing", "detail": detail, "version": version or ""})
+        found.append({"name": "mypy", "status": "ready" if version else "missing", "detail": _redact_home(detail), "version": version or "", "where": _redact_home(invocation)})
     return found
 
 
-def report(config: Config) -> tuple[list[str], bool]:
-    discovered = discover(config)
-    counts = {name: len(files) for name, files in discovered.items()}
-    lines = [
-        f"vibe-engine {__version__}，Python {sys.version_info.major}.{sys.version_info.minor}",
-        f"仓库：{config.root}",
-        "语言和文件数：" + "，".join(f"{name} {counts[name]}" for name in config.languages),
-    ]
-    tools = tool_checks(config, counts)
-    lines.append("工具：")
-    lines += [_line(item["status"] != "missing", item["detail"]) for item in tools]
-    ok = all(item["status"] != "missing" for item in tools)
-    lines += agent_lines(config)
-    codex = codex_status.inspect(config.root)
+def _tool_lines(tools: list[dict[str, str]]) -> list[str]:
+    status = {"ready": "正常", "missing": "缺失", "unused": "无需"}
+    lines = ["🛠 工具", "  工具        状态  版本 / 路径或说明"]
+    for item in tools:
+        name = "Mypy" if item["name"] == "mypy" else item["name"]
+        detail = item["detail"].removeprefix(name).lstrip(" ：")
+        lines.append(f"  {name:<12}{status[item['status']]}  {detail or '—'}")
+    return lines
+
+
+def _codex_lines(codex: dict, notes: list[dict[str, str]]) -> list[str]:
+    lines = []
     if codex["hooks"]:
         flag = {True: "启用", False: "停用", None: "无法确认"}.get(codex["enabled"], "无法确认")
         labels = {"trusted": "已信任", "untrusted": "未信任", "unknown": "无法确认", "unreviewed": "未审查", "disabled": "已停用", "mismatch": "定义不匹配或版本不兼容"}
-        lines.append(f"  Codex 钩子功能：{flag}；项目信任：{labels[codex['project']]}")
-        lines += [f"    {row['scope']} / {row['event']}：{labels[row['status']]}" for row in codex["hooks"]]
-        if task := codex_status.todo(codex):
-            lines.append("    " + task)
-    if agents.hook_state(config.root / agents.HOOK_FILES[agents.CODEX]).present and not any(
-        row.get("agent") == agents.CODEX and row.get("gate") == "hook" for row in events.load(config.root)
-    ):
-        lines.append("  本机保留的事件中没有 Codex 收工钩子的运行记录。")
-    for warning in [*missing_references(config), *feature_map_problems(config), *shared_warnings(config), *expired_freezes(config), *stale_skills(config)]:
-        lines.append(_line(False, warning))
-    stored = baseline.load(config.root)
-    if stored is None:
-        lines.append("基线：还没有，运行 `vibe-engine baseline` 记录存量")
-    else:
-        lines.append(f"基线：{sum(stored.values())} 处存量违规")
-    tasks = _tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")))
-    if tasks:
-        lines += ["还需要你做：", *(f"  - {task.render()}" for task in tasks)]
-    lines.append("环境完整。" if ok else "环境不完整：上面标“缺失”的工具会让检查直接失败。")
+        lines += [
+            f"  钩子功能：{flag}；项目信任：{labels[codex['project']]}",
+            "  范围      事件              审查状态",
+        ]
+        for row in codex["hooks"]:
+            scope = {"project": "项目", "user": "用户"}.get(row["scope"], "未知")
+            lines.append(f"  {scope}      {row['event']:<18}{labels[row['status']]}")
+    lines.extend(f"  - {_item_text(item)}" for item in notes)
+    return ["Codex 钩子审查", *lines] if lines else []
+
+
+def report(config: Config) -> tuple[list[str], bool]:
+    data = diagnose(config)
+    ok = data["status"] != "broken"
+    summary = "✅ 工具环境完整" if ok else "❌ 工具环境不完整：缺失的必需工具会导致检查失败"
+    stored = data["baseline"]
+    baseline_text = f"{stored['count']} 处存量违规" if stored["present"] else "还没有，运行 `vibe-engine baseline` 记录存量"
+    engine = data["engine"]
+    lines = [
+        f"vibe-engine {engine['version']} · Python {engine['python']}",
+        f"仓库：{config.root}",
+        "语言和文件数：" + "，".join(f"{name} {count}" for name, count in data["languages"].items()),
+        summary,
+        "", *_tool_lines(data["tools"]),
+        "", *_agent_lines(data["hooks"], data["agent_notes"]),
+    ]
+    if codex := _codex_lines(data["codex"], data["codex_notes"]):
+        lines += ["", *codex]
+    lines += ["", f"📦 基线：{baseline_text}", "", "三道关卡"]
+    statuses = {"active": "已接入", "inactive": "需要处理", "configured": "已配置", "missing": "未配置", "unknown": "无法确认"}
+    for key, label in (("hook", "Agent 收工"), ("commit", "本地提交"), ("ci", "CI")):
+        gate = data["gates"][key]
+        lines.append(f"  {label} · {statuses[gate['status']]} · {gate['detail']}")
+    if data["warnings"]:
+        lines += ["", "⚠️ 配置提醒", *(f"  - {warning}" for warning in data["warnings"])]
+    if data["tasks"] or data["gates"]["commit"]["command"]:
+        lines += ["", "下一步", *(f"  - {task}" for task in data["tasks"])]
+        if command := data["gates"]["commit"]["command"]:
+            lines.append(f"  - 启用本地提交关卡：{command}")
     return lines, ok

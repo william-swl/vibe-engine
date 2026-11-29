@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from vibe_engine import trend
+from vibe_engine import events, trend
 from vibe_engine.cli import main
 from vibe_engine.config import load_config
 from vibe_engine.export import build
@@ -154,6 +154,43 @@ def test_check_format_json_prints_only_json_and_keeps_the_exit_code(repo, capsys
     main(["check", "--format", "json", "--trend", "--context", "0", "--root", str(repo.root)])
     again = json.loads(capsys.readouterr().out)
     assert again["trend"]["available"] is False and again["violations"][0]["context"] is None
+
+
+def test_report_stats_include_all_attention_kinds_and_count_distinct_blocks(repo, capsys):
+    repo.configure(OFF + BAN + '[[banned]]\napi = "os.system"\nwhy = "shell"\ninstead = "use subprocess"\n')
+    rule = "banned:time.sleep"
+    history = [
+        {"at": "2026-01-01T12:00:00", "outcome": "pass"},
+        {"at": "2026-03-10T12:00:00", "agent": "claude", "session": "a", "outcome": "block-1", "rules": {rule: 2, "ruff:F401": 1}},
+        {"at": "2026-03-10T12:01:00", "agent": "claude", "session": "a", "outcome": "released", "rules": {rule: 2, "ruff:F401": 1}},
+        {"at": "2026-03-10T12:02:00", "agent": "claude", "session": "b", "outcome": "block-1", "rules": {rule: 1}},
+        {"at": "2026-03-10T12:03:00", "agent": "claude", "session": "c", "outcome": "block-1", "rules": {rule: 1}},
+        {"at": "2026-03-10T12:04:00", "agent": "claude", "session": "d", "outcome": "block-1"},
+        {"at": "2026-03-10T12:05:00", "agent": "claude", "gate": "edit", "outcome": "edit-block"},
+    ]
+    repo.write(events.EVENTS_NAME, "".join(json.dumps(row) + "\n" for row in history))
+    report = data_for(repo, with_health=True)
+    assert report["schema"] == 3 and report["trend"] is None
+    summary = report["stats"]
+    assert summary["daily"] == [["2026-01-01", 1, 0, 0, 0, 0], ["2026-03-10", 0, 4, 1, 0, 0]]
+    assert [(row["value"], row["status"]) for row in summary["trial"]] == [(None, "no-data"), (1, "good"), (0, "critical"), (None, "none")]
+    assert [(row["rule"], row["kind"], row["count"], row["advice"]) for row in summary["attention"]] == [
+        (rule, "released", 2, "use wait_until"),
+        ("ruff:F401", "released", 1, "delete the import"),
+        (rule, "repeated", 3, "use wait_until"),
+        (rule, "longest", 2, "use wait_until"),
+        ("ruff:F401", "longest", 2, "delete the import"),
+        ("banned:os.system", "quiet", None, "use subprocess"),
+        (rule, "unproven", None, "use wait_until"),
+        ("banned:os.system", "unproven", None, "use subprocess"),
+    ]
+    groups = {(group["gate"], group["agent"]): (group["runs"], group["blocks"]) for group in report["activity"]["groups"]}
+    assert groups == {("edit", "claude"): (1, 1), ("hook", "claude"): (5, 4), ("hook", "unknown"): (1, 0)}
+
+    assert main(["check", "--format", "json", "--trend", "--root", str(repo.root)]) == 0
+    plain = json.loads(capsys.readouterr().out)
+    assert plain["schema"] == 1 and {"activity", "health"}.isdisjoint(plain)
+    assert plain["stats"] == {key: value for key, value in summary.items() if key not in {"daily", "trial", "attention"}}
 
 
 def test_default_text_output_is_unchanged(repo, capsys):

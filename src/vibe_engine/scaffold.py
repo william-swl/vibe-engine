@@ -5,12 +5,11 @@ import re
 import shlex
 from pathlib import Path
 
-from . import __version__
+from . import __version__, baseline, codex_status, detect, engine_dir, install_state, onboarding
 from . import agents as agents_mod
-from . import baseline, codex_status, detect, engine_dir, onboarding
 from .checks import mypy
-from .config import CONFIG_NAME, ConfigError, load_config, parse_config
-from .files import discover, git
+from .config import BASELINE_NAME, CONFIG_NAME, ConfigError, load_config, parse_config
+from .files import discover, git, write_atomic
 
 TEMPLATES = Path(__file__).parent / "templates"
 HOOK_COMMAND = agents_mod.BARE_COMMAND
@@ -56,12 +55,11 @@ def _create(path: Path, content: str, root: Path, overwrite: bool = False) -> st
     if path.exists() and not overwrite:
         return f"保留已有 {rel}"
     existed = path.exists()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    write_atomic(path, content)
     return f"{'更新' if existed else '创建'} {rel}"
 
 
-def _commit_gate(root: Path) -> list[str]:
+def _commit_gate(root: Path, state: install_state.InstallState) -> list[str]:
     framework = root / ".pre-commit-config.yaml"
     if framework.exists():
         if "vibe-engine" in framework.read_text(encoding="utf-8"):
@@ -75,27 +73,29 @@ def _commit_gate(root: Path) -> list[str]:
     current = configured.stdout.strip()
     if current == ".githooks":
         return [*_shared_hook(root), "提交关卡：core.hooksPath 已指向 .githooks"]
-    if current:
+    if configured.returncode == 0:
         return [*_shared_hook(root), f"提交关卡：core.hooksPath 已指向 {current}，请把 .githooks/pre-commit 的内容并入那里"]
     active = _active_hooks(root)
     if active is None:
         return [*_shared_hook(root), "提交关卡：无法查找当前 Git 钩子，请手动接入 .githooks/pre-commit"]
     if not active[1]:
         lines = _shared_hook(root)
-        installed = git(root, "config", "core.hooksPath", ".githooks")
+        installed = git(root, "config", "--local", "core.hooksPath", ".githooks")
         if installed.returncode:
             return [*lines, "提交关卡：无法设置 Git 钩子配置：" + installed.stderr.strip()]
+        state.hooks_path = True
+        state.save()
         return [*lines, "提交关卡：已设置 git core.hooksPath = .githooks（每个新克隆需重新运行 `vibe-engine init`）"]
     folder, names = active
     kept = "、".join(names)
     target = folder / "pre-commit"
     existing = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
     if existing is None or existing == GIT_HOOK:
-        target.write_text(GIT_HOOK, encoding="utf-8")
-        target.chmod(0o755)
+        with state.track(install_state.LOCAL_HOOK):
+            write_atomic(target, GIT_HOOK, mode=0o755)
         return [
-            f"提交关卡：本仓已有 Git 钩子（{kept}），没有改 core.hooksPath，以免停用它们；"
-            f"提交检查装进了 {target}（不随仓库提交，每个克隆需重新运行 `vibe-engine init`）"
+            (f"提交关卡：本仓已有 Git 钩子（{kept}），没有改 core.hooksPath，以免停用它们；"
+             f"提交检查装进了 {target}（不随仓库提交，每个克隆需重新运行 `vibe-engine init`）")
         ]
     if "vibe-engine" in existing:
         return [f"提交关卡：{target} 已接入，含自定义内容，没有改"]
@@ -144,17 +144,15 @@ def _agent_gates(root: Path, agents: tuple[str, ...]) -> list[str]:
     return lines
 
 
-def _ci_gate(root: Path, install_spec: str | None, force: bool) -> str:
-    path = root / ".github" / "workflows" / "vibe-engine.yml"
-    if not install_spec:
-        if path.exists():
-            return "CI 关卡：保留已有 .github/workflows/vibe-engine.yml"
-        return (
-            "CI 关卡：未生成。CI 需要知道从哪里安装 vibe-engine，"
-            f"从 PyPI 安装时运行 `vibe-engine init --install-spec 'vibe-engine=={__version__}'`。"
-        )
-    content = _template("workflow.yml").replace(SPEC_MARKER, shlex.quote(install_spec))
-    return "CI 关卡：" + _create(path, content, root, overwrite=force)
+def _ci_gate(root: Path, install_spec: str | None, force: bool) -> list[str]:
+    path = root / install_state.WORKFLOW
+    workflow = _template("workflow.yml")
+    content = workflow.replace(SPEC_MARKER, shlex.quote(install_spec or f"vibe-engine=={__version__}"))
+    lines = ["CI 关卡：" + _create(path, content, root, overwrite=force)]
+    others = [item for item in onboarding.github_workflows(root) if item != path]
+    direct = onboarding.direct_ci_checks(root, others)
+    lines.extend(f"CI 关卡：在 {item.as_posix()} 中也找到 `vibe-engine check --gate ci`，请检查是否重复运行。" for item in direct)
+    return lines
 
 
 def init(
@@ -170,43 +168,59 @@ def init(
     dry_run: bool = False,
 ) -> list[str]:
     root = root.resolve()
-    if install_spec and any(token in install_spec for token in ("\n", "\r", "${{")):
+    if install_spec is not None and (not install_spec.strip() or any(token in install_spec for token in ("\n", "\r", "${{"))):
         raise ConfigError("--install-spec 必须是单行的 pip 安装来源。")
-    agents = agents or agents_mod.detect_agents(root)
-    existed = (root / CONFIG_NAME).exists()
     text = render_config(profile)
     if dry_run:
+        existed = (root / CONFIG_NAME).exists()
         config = load_config(root) if existed else parse_config(text, root)
         return onboarding.configure_mypy(config, explicit=True, package=package, preview=True)
-    if not existed:
-        fresh = parse_config(text, root)
-        python_files = bool(discover(fresh).get("python"))
-        typed = python_files and (with_mypy or (detect.has_mypy_config(root) and bool(mypy.version(fresh))))
-        pytest = python_files and any(item.name == "pytest" for item in detect.candidates(root))
-        text = onboarding.profile_rules(text, typed=typed, pytest=pytest, strict=profile == "strict" and python_files)
-    lines = ["已完成：", _create(root / CONFIG_NAME, text, root)]
-    if with_mypy or not existed:
-        try:
-            lines += onboarding.configure_mypy(load_config(root), explicit=with_mypy, package=package, preview=False)
-        except ConfigError:
-            if not existed:
-                (root / CONFIG_NAME).unlink(missing_ok=True)
-            raise
-    if existed:
-        lines.append(f"（已有 {CONFIG_NAME}，所以 --profile {profile} 没有用上）")
-    engine_dir.ensure_ignore(root)
-    lines += _agent_gates(root, agents)
-    lines += _commit_gate(root)
-    lines.append(_ci_gate(root, install_spec, force))
-    for agent in agents:
-        for name in agents_mod.SKILL_NAMES:
-            lines.append(_create(root / agents_mod.skill_path(agent, name), _template(template_skill(name)), root, overwrite=True))
-    lines.append(_create(root / "docs" / "feature-map.md", _template("feature-map.md"), root))
-    if record_baseline:
-        lines.append(_record_baseline(root))
-    config = load_config(root)
-    tasks = onboarding.tasks(config, has_baseline=baseline.load(root) is not None, python_files=bool(discover(config).get("python")))
-    pending = [task.render() for task in tasks]
+    root.mkdir(parents=True, exist_ok=True)
+    with install_state.locked(root):
+        agents = agents or agents_mod.detect_agents(root)
+        existed = (root / CONFIG_NAME).exists()
+        state = install_state.InstallState.load(root)
+        if state is None:
+            state = install_state.InstallState(root)
+        with state.track(install_state.IGNORE):
+            engine_dir.ensure_ignore(root, (*engine_dir.LOCAL_FILES, Path(install_state.STATE).name))
+        state.save()
+        if not existed:
+            fresh = parse_config(text, root)
+            python_files = bool(discover(fresh).get("python"))
+            typed = python_files and (with_mypy or (detect.has_mypy_config(root) and bool(mypy.version(fresh))))
+            pytest = python_files and any(item.name == "pytest" for item in detect.candidates(root))
+            text = onboarding.profile_rules(text, typed=typed, pytest=pytest, strict=profile == "strict" and python_files)
+        with state.track(CONFIG_NAME, BASELINE_NAME):
+            lines = ["已完成：", _create(root / CONFIG_NAME, text, root)]
+            if with_mypy or not existed:
+                try:
+                    lines += onboarding.configure_mypy(load_config(root), explicit=with_mypy, package=package, preview=False)
+                except ConfigError:
+                    if not existed:
+                        (root / CONFIG_NAME).unlink(missing_ok=True)
+                    raise
+        if existed:
+            lines.append(f"（已有 {CONFIG_NAME}，所以 --profile {profile} 没有用上）")
+        with state.track(*[agents_mod.HOOK_FILES[agent] for agent in agents]):
+            lines += _agent_gates(root, agents)
+        with state.track(install_state.SHARED_HOOK):
+            lines += _commit_gate(root, state)
+        with state.track(install_state.WORKFLOW):
+            lines += _ci_gate(root, install_spec, force)
+        for agent in agents:
+            for name in agents_mod.SKILL_NAMES:
+                skill = agents_mod.skill_path(agent, name)
+                with state.track(skill):
+                    lines.append(_create(root / skill, _template(template_skill(name)), root, overwrite=True))
+        with state.track(install_state.FEATURE_MAP):
+            lines.append(_create(root / install_state.FEATURE_MAP, _template("feature-map.md"), root))
+        if record_baseline:
+            with state.track(BASELINE_NAME):
+                lines.append(_record_baseline(root))
+        config = load_config(root)
+        tasks = onboarding.tasks(config, has_baseline=baseline.load(root) is not None, python_files=bool(discover(config).get("python")), include_ci=False)
+        pending = [task.render() for task in tasks]
     if agents_mod.CODEX in agents and (task := codex_status.todo(codex_status.inspect(root))):
         pending.append(task)
     if pending:

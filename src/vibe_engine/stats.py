@@ -1,18 +1,36 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
+
+DAILY_OUTCOMES = ("pass", "block", "released", "advisory", "idle")
 
 
-def summarize(events: list[dict]) -> dict | None:
+def _local_day(at: str) -> str:
+    try:
+        stamp = datetime.fromisoformat(at)
+        return (stamp.astimezone() if stamp.tzinfo is not None else stamp).date().isoformat()
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
+def summarize(events: list[dict], *, include_empty: bool = False) -> dict | None:
     runs = [event for event in events if event.get("outcome") and event.get("gate", "hook") == "hook"]
-    if not runs:
+    if not runs and not include_empty:
         return None
     sessions: dict[tuple[str, str], list[str]] = defaultdict(list)
     rules: dict[str, dict[str, int]] = defaultdict(lambda: {"blocked": 0, "violations": 0, "fixed": 0})
+    counts: Counter[str] = Counter()
+    daily: dict[str, Counter[str]] = defaultdict(Counter)
     for event in runs:
         outcome = event["outcome"]
+        blocked = outcome.startswith("block")
+        category = "block" if blocked else outcome
+        counts[category] += 1
+        if category in DAILY_OUTCOMES and (day := _local_day(event.get("at", ""))):
+            daily[day][category] += 1
         sessions[(str(event.get("agent", "")), str(event.get("session", "")))].append(outcome)
-        if outcome.startswith("block"):
+        if blocked:
             for rule, count in (event.get("rules") or {}).items():
                 rules[rule]["blocked"] += 1
                 rules[rule]["violations"] += int(count)
@@ -24,19 +42,19 @@ def summarize(events: list[dict]) -> dict | None:
         first = next(index for index, step in enumerate(steps) if step.startswith("block"))
         return "pass" in steps[first:]
 
-    counts = {name: sum(1 for event in runs if event["outcome"] == name) for name in ("pass", "released", "advisory", "idle")}
     return {
         "runs": len(runs),
         "sessions": len(sessions),
-        "blocks": sum(1 for event in runs if event["outcome"].startswith("block")),
+        "blocks": counts["block"],
         "passes": counts["pass"] + counts["idle"],
         "released": counts["released"],
         "advisory": counts["advisory"],
         "blocked_sessions": len(blocked),
         "recovered_sessions": sum(1 for steps in blocked if recovered(steps)),
         "rules": dict(sorted(rules.items(), key=lambda item: -item[1]["blocked"])),
-        "first": runs[0].get("at", ""),
-        "last": runs[-1].get("at", ""),
+        "first": runs[0].get("at", "") if runs else "",
+        "last": runs[-1].get("at", "") if runs else "",
+        "daily": [[day, *(day_counts[name] for name in DAILY_OUTCOMES)] for day, day_counts in sorted(daily.items())],
     }
 
 
@@ -63,8 +81,6 @@ SESSION_SPREAD = 3
 
 
 def _days_between(first: str, last: str) -> float:
-    from datetime import datetime, timezone
-
     try:
         start = datetime.fromisoformat(first)
         end = datetime.fromisoformat(last)
@@ -151,8 +167,6 @@ def trial(config, events: list[dict]) -> dict:
 
 
 def _week(at: str) -> str:
-    from datetime import datetime
-
     try:
         year, week, _ = datetime.fromisoformat(at).isocalendar()
     except ValueError:
@@ -160,17 +174,38 @@ def _week(at: str) -> str:
     return f"{year}-W{week:02d}"
 
 
-def render_trial(found: dict) -> str:
-    def verdict(ok: bool | None) -> str:
-        return "无数据" if ok is None else ("达标" if ok else "不达标")
+def trial_items(found: dict) -> list[dict]:
+    def status(ok: bool | None) -> str:
+        return "no-data" if ok is None else ("good" if ok else "critical")
 
     share = found["false_positive_share"]
+    releases = found["worst_week_releases"]
     recovered = found["recovered_share"]
+    return [
+        {"name": "误拦比例", "target": "低于 10%", "value": share, "unit": "%", "status": status(None if share is None else share < 10)},
+        {"name": "连拦 3 次后放行", "target": "每周不超过 2 次", "value": releases, "unit": "次", "status": status(releases <= 2)},
+        {"name": "同一会话内改好", "target": "高于 70%", "value": recovered, "unit": "%", "status": status(None if recovered is None else recovered > 70)},
+        {
+            "name": "新规则的拦截趋势与来源",
+            "target": "第二周拦截少于第一周，至少 3 条规则来自真实纠正且至少 2 条之后被拦过",
+            "value": None, "unit": "", "status": "none",
+            "note": "需要人工判断，参考 vibe-engine stats --attention 和 vibe-engine rules。",
+        },
+    ]
+
+
+def render_trial(found: dict) -> str:
+    verdict = {"no-data": "无数据", "good": "达标", "critical": "不达标"}
+    share, releases, recovered, _ = trial_items(found)
+
+    def percent(item: dict) -> str:
+        return "-" if item["value"] is None else f"{item['value']}%"
+
     lines = [
         "两周试用对照：",
-        f"  误拦比例低于 10%：{'-' if share is None else f'{share}%'}，{verdict(None if share is None else share < 10)}",
-        f"  连拦 3 次放行每周不超过 2 次：最多的一周 {found['worst_week_releases']} 次，{verdict(found['worst_week_releases'] <= 2)}",
-        f"  被拦的会话在同一会话内改好的比例高于 70%：{'-' if recovered is None else f'{recovered}%'}，{verdict(None if recovered is None else recovered > 70)}",
+        f"  误拦比例低于 10%：{percent(share)}，{verdict[share['status']]}",
+        f"  连拦 3 次放行每周不超过 2 次：最多的一周 {releases['value']} 次，{verdict[releases['status']]}",
+        f"  被拦的会话在同一会话内改好的比例高于 70%：{percent(recovered)}，{verdict[recovered['status']]}",
         "  新规则第二周拦截次数低于第一周、至少 3 条来自真实纠正的规则且至少 2 条之后被拦过：这两条需要人判断，看 `vibe-engine stats --attention` 和 `vibe-engine rules`。",
     ]
     if found["blocks"] and found["false_positive_share"] is None:
@@ -202,10 +237,11 @@ def activity(events: list[dict]) -> dict:
     for event in runs:
         gate = str(event.get("gate", "hook"))
         agent = str(event.get("agent") or "unknown")
-        entry = groups.setdefault((gate, agent), {"gate": gate, "agent": agent, "runs": 0, "rules": {}})
+        entry = groups.setdefault((gate, agent), {"gate": gate, "agent": agent, "runs": 0, "blocks": 0, "rules": {}})
         entry["runs"] += 1
         outcome = str(event["outcome"])
         blocked = outcome.startswith("block") or outcome == "edit-block"
+        entry["blocks"] += int(blocked)
         for rule, amount in (event.get("rules") or {}).items():
             row = entry["rules"].setdefault(rule, {"hits": 0, "violations": 0, "blocks": 0})
             row["hits"] += 1

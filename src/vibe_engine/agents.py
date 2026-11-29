@@ -123,6 +123,24 @@ def hook_state(path: Path, event: str = "Stop") -> HookState:
     return HookState(True, entries[0][3]["command"]) if entries else HookState(False)
 
 
+CODEX_DESCRIPTION = "vibe-engine：agent 结束前运行检查"
+
+
+def hook_group(agent: str, command: str, event: str, matcher: str | None) -> dict:
+    entry: dict = {"type": "command", "command": command, "timeout": TIMEOUT if event == "Stop" else PROMPT_TIMEOUT}
+    if agent == CODEX and event == "Stop":
+        entry["statusMessage"] = STATUS
+    return {"matcher": matcher, "hooks": [entry]} if matcher else {"hooks": [entry]}
+
+
+def project_groups(agent: str) -> dict[str, list[dict]]:
+    matchers = {"PostToolUse": EDIT_MATCHER, "PreToolUse": "Skill", "UserPromptExpansion": "|".join(SKILL_NAMES)}
+    return {
+        event: [hook_group(agent, f"vibe-engine {command}", event, matchers.get(event))]
+        for event, command in HOOK_WORDS.items() if event not in matchers or agent == CLAUDE
+    }
+
+
 def ensure_hook(path: Path, agent: str, command: str, event: str = "Stop", dry_run: bool = False, matcher: str | None = None) -> str:
     data = _load(path)
     label = str(path)
@@ -138,12 +156,9 @@ def ensure_hook(path: Path, agent: str, command: str, event: str = "Stop", dry_r
     groups = hooks.setdefault(event, []) if isinstance(hooks, dict) else None
     if not isinstance(groups, list):
         return manual
-    entry: dict = {"type": "command", "command": command, "timeout": TIMEOUT if event == "Stop" else PROMPT_TIMEOUT}
-    if agent == CODEX and event == "Stop":
-        entry["statusMessage"] = STATUS
-    groups.append({"matcher": matcher, "hooks": [entry]} if matcher else {"hooks": [entry]})
+    groups.append(hook_group(agent, command, event, matcher))
     if agent == CODEX and "description" not in data:
-        data = {"description": "vibe-engine：agent 结束前运行检查", **data}
+        data = {"description": CODEX_DESCRIPTION, **data}
     if dry_run:
         return f"{label}：将加入 {name} 钩子（试运行，没有写入）"
     path.parent.mkdir(parents=True, exist_ok=True)
