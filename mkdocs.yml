@@ -1,5 +1,6 @@
 site_name: vibe-engine
 site_description: 让 AI 写的代码在每个仓里都过同一套确定性检查
+site_url: https://william-swl.github.io/vibe-engine/
 docs_dir: docs-site
 site_dir: site
 strict: true

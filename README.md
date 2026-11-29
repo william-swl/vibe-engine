@@ -77,7 +77,9 @@ mkdocs build --strict
 
 ## 文档导航
 
-完整文档在 `docs-site/`，用 MkDocs Material 构建：
+在线阅读 [vibe-engine 文档](https://william-swl.github.io/vibe-engine/)。`main` 分支上的文档通过 MkDocs 严格构建后自动发布到 GitHub Pages。
+
+文档源文件位于 `docs-site/`。在本地预览：
 
 ```bash
 .venv/bin/pip install -e ".[docs]"
