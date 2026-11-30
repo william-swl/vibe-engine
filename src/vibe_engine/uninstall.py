@@ -94,8 +94,8 @@ def _undo(key: str, current: state.Snapshot | None, history: list[state.Change])
     return current, True
 
 
-def _generated_workflow(text: str) -> bool:
-    prefix, _, suffix = scaffold._template("workflow.yml").partition(scaffold.SPEC_MARKER)
+def _matches_workflow(text: str, template: str) -> bool:
+    prefix, _, suffix = template.partition(scaffold.SPEC_MARKER)
     if not text.startswith(prefix) or not text.endswith(suffix):
         return False
     quoted = text[len(prefix):-len(suffix)]
@@ -106,7 +106,11 @@ def _generated_workflow(text: str) -> bool:
     return len(words) == 1 and "\n" not in quoted and quoted == shlex.quote(words[0])
 
 
-def _legacy(key: str, current: state.Snapshot) -> state.Snapshot | None:
+def _generated_workflow(root: Path, text: str) -> bool:
+    return any(_matches_workflow(text, scaffold.workflow_template(root, enabled)) for enabled in (False, True))
+
+
+def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | None:
     if key == CONFIG_NAME and any(current.text == scaffold.render_config(profile) for profile in scaffold.PROFILES):
         return None
     if key == state.FEATURE_MAP and current.text == scaffold._template("feature-map.md"):
@@ -116,7 +120,7 @@ def _legacy(key: str, current: state.Snapshot) -> state.Snapshot | None:
         return _remove_hooks(current, {}, agents.project_groups(agent), description=False)
     if key in (state.SHARED_HOOK, state.LOCAL_HOOK) and current.text == scaffold.GIT_HOOK:
         return None
-    if key == state.WORKFLOW and _generated_workflow(current.text):
+    if key == state.WORKFLOW and _generated_workflow(root, current.text):
         return None
     if key in state.SKILLS and current.text == scaffold._template(scaffold.template_skill(state.SKILLS[key])):
         return None
@@ -181,7 +185,7 @@ def _uninstall(root: Path, *, apply: bool, purge: bool) -> list[str]:
             done.add(key)
             continue
         if recorded is None:
-            desired = _legacy(key, current)
+            desired = _legacy(root, key, current)
         else:
             desired, complete = _undo(key, current, recorded.changes[key])
             if not complete:

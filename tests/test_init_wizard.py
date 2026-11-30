@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 from contextlib import contextmanager
 
+import pytest
+import yaml
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
@@ -44,6 +46,41 @@ def test_init_uses_defaults_without_a_terminal_and_runs_the_full_setup(repo, cap
     assert stored is not None
     assert {key[0] for key in stored} >= {"ruff:T100", "shellcheck:SC2086", "banned:debugger", "banned:empty-catch"}
     assert rules_verify.verify(load_config(repo.root)) == []
+
+
+@pytest.mark.parametrize(
+    ("enabled", "files", "install"),
+    [
+        (False, {"uv.lock": ""}, None),
+        (True, {"setup.cfg": "[mypy]\n"}, "python -m pip install mypy"),
+        (True, {"setup.py": ""}, "python -m pip install mypy ."),
+        (True, {"requirements.txt": "", "requirements-dev.txt": ""}, "python -m pip install mypy -r requirements.txt -r requirements-dev.txt"),
+        (True, {"pyproject.toml": '[project]\nname = "sample"\n[project.optional-dependencies]\ndev = ["mypy"]\n'}, "python -m pip install mypy '.[dev]'"),
+        (True, {"uv.lock": ""}, "uv sync --locked --all-packages --dev"),
+    ],
+)
+def test_init_generates_dependency_setup_for_enabled_mypy(repo, enabled, files, install):
+    repo.configure(f'[mypy]\nenabled = {str(enabled).lower()}\n')
+    for name, content in files.items():
+        repo.write(name, content)
+
+    assert _init(repo, "--yes", "--no-commands") == 0
+
+    workflow = repo.root / ".github/workflows/vibe-engine.yml"
+    steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["check"]["steps"]
+    check = steps.index({"run": "vibe-engine check --gate ci"})
+    setup = [index for index, step in enumerate(steps) if step.get("name") == "Install project dependencies and Mypy"]
+    if install is None:
+        assert not setup
+        assert not any("setup-uv" in step.get("uses", "") for step in steps)
+        return
+    assert setup == [check - 1]
+    script = steps[setup[0]]["run"]
+    assert script.splitlines()[0] == install
+    if "uv.lock" in files:
+        assert steps[check - 2] == {"uses": "astral-sh/setup-uv@v7"}
+        assert "uv pip install --python .venv/bin/python mypy" in script
+        assert '>> "$GITHUB_PATH"' in script
 
 
 def test_existing_wizard_preserves_unchanged_file_and_only_baselines_new_rules(repo, monkeypatch, capsys):

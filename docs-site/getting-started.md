@@ -48,6 +48,8 @@ vibe-engine init
 
 `init` 自动生成工作流，固定安装 `vibe-engine==<本机版本>`。如果该版本尚未发布到 PyPI，或项目需要从其他来源安装，可用 `--install-spec` 覆盖。重新生成已经存在的工作流时需要 `--force`。
 
+生成工作流时，如果 `[mypy]` 已启用，CI 会在检查前安装 Mypy 和可识别的项目依赖。有 `uv.lock` 时按锁文件同步项目及工作区成员，环境里缺少 Mypy 时再补装。pip 项目会安装已有的 `requirements.txt`、`requirements-dev.txt` 和可安装的项目，有 `dev` extra 时一并安装。自定义依赖安装方式或 `[mypy].command` 所需的其他工具，可在检查前补充对应步骤。
+
 把 `.github/workflows/vibe-engine.yml`、`engine.toml` 和 `.engine/baseline.json` 一并提交。如果已有工作流直接运行 `vibe-engine check --gate ci`，`init` 会指出文件位置，便于你清理重复步骤。如果项目的测试或类型检查需要额外依赖，在检查步骤前安装。默认在 PR 和推送到 `main` 时运行检查，并在 PR 中运行 `guard`。如果默认分支名不同，请更新 `push.branches`。
 
 ### `vibe-engine commands --apply` 的工作方式

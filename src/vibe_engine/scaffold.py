@@ -10,7 +10,7 @@ from pathlib import Path
 from . import __version__, baseline, codex_status, detect, engine_dir, install_state, onboarding
 from . import agents as agents_mod
 from .checks import mypy
-from .config import BASELINE_NAME, CONFIG_NAME, ConfigError, load_config, parse_config
+from .config import BASELINE_NAME, CONFIG_NAME, Config, ConfigError, load_config, parse_config
 from .files import discover, git, write_atomic
 
 TEMPLATES = Path(__file__).parent / "templates"
@@ -146,9 +146,43 @@ def _agent_gates(root: Path, agents: tuple[str, ...]) -> list[str]:
     return lines
 
 
-def _ci_gate(root: Path, install_spec: str | None, force: bool) -> list[str]:
+def _ci_mypy_setup(root: Path) -> str:
+    if (root / "uv.lock").is_file():
+        return (
+            "      - uses: astral-sh/setup-uv@v7\n"
+            "      - name: Install project dependencies and Mypy\n"
+            "        run: |\n"
+            "          uv sync --locked --all-packages --dev\n"
+            "          if ! .venv/bin/python -m mypy --version; then\n"
+            "            uv pip install --python .venv/bin/python mypy\n"
+            "          fi\n"
+            '          printf "%s\\n" "$PWD/.venv/bin" >> "$GITHUB_PATH"\n'
+        )
+    project = detect.pyproject(root)
+    metadata = project.get("project")
+    extras = metadata.get("optional-dependencies") if isinstance(metadata, dict) else None
+    install = ["mypy"]
+    for name in ("requirements.txt", "requirements-dev.txt"):
+        if (root / name).is_file():
+            install.extend(["-r", name])
+    if "build-system" in project or isinstance(metadata, dict) and "name" in metadata or (root / "setup.py").is_file():
+        install.append(".[dev]" if isinstance(extras, dict) and "dev" in extras else ".")
+    return (
+        "      - name: Install project dependencies and Mypy\n"
+        "        run: |\n"
+        f"          python -m pip install {shlex.join(install)}\n"
+    )
+
+
+def workflow_template(root: Path, mypy_enabled: bool) -> str:
+    setup = _ci_mypy_setup(root) if mypy_enabled else ""
+    return _template("workflow.yml").replace("__MYPY_SETUP__", setup)
+
+
+def _ci_gate(config: Config, install_spec: str | None, force: bool) -> list[str]:
+    root = config.root
     path = root / install_state.WORKFLOW
-    workflow = _template("workflow.yml")
+    workflow = workflow_template(root, config.mypy.enabled)
     content = workflow.replace(SPEC_MARKER, shlex.quote(install_spec or f"vibe-engine=={__version__}"))
     lines = ["CI 关卡：" + _create(path, content, root, overwrite=force)]
     others = [item for item in onboarding.github_workflows(root) if item != path]
@@ -244,7 +278,7 @@ def apply_init(
     with state.track(install_state.SHARED_HOOK):
         lines += _commit_gate(root, state)
     with state.track(install_state.WORKFLOW):
-        lines += _ci_gate(root, install_spec, force)
+        lines += _ci_gate(load_config(root), install_spec, force)
     for agent in agents:
         for name in agents_mod.SKILL_NAMES:
             skill = agents_mod.skill_path(agent, name)

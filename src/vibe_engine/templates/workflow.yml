@@ -21,7 +21,7 @@ jobs:
       # engine.toml 里的 [[command]] 需要本仓依赖时，在这里先安装。
       - run: |
           pip install -- __INSTALL_SPEC__
-      - run: vibe-engine check --gate ci
+__MYPY_SETUP__      - run: vibe-engine check --gate ci
       - if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}

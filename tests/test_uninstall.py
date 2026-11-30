@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from vibe_engine import agents, install_state, scaffold
 from vibe_engine.cli import main
 from vibe_engine.files import git
@@ -97,8 +99,12 @@ def test_uninstall_removes_local_pre_commit_without_disabling_other_hooks(repo):
     assert git(repo.root, "config", "--get", "core.hooksPath").returncode == 1
 
 
-def test_uninstall_without_receipt_removes_only_recognizable_setup(repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize("mypy_enabled", [False, True])
+def test_uninstall_without_receipt_removes_only_recognizable_setup(repo, tmp_path, monkeypatch, mypy_enabled):
     repo.git("init", "-q")
+    if mypy_enabled:
+        repo.configure('[mypy]\nenabled = true\n')
+        repo.write("requirements-dev.txt", "mypy\n")
     assert cli(repo, "init", "--agents", "claude,codex") == 0
     (repo.root / install_state.STATE).unlink()
     settings = repo.root / ".claude/settings.json"
