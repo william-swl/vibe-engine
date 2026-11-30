@@ -166,6 +166,30 @@ def test_doctor_reports_a_skill_copy_that_no_longer_matches_the_template(repo: R
     assert [line.split(" ")[0] for line in doctor.stale_skills(config)] == [".agents/skills/verify-feature/SKILL.md"]
 
 
+def test_doctor_exit_tracks_effective_commit_hook(repo: Repo) -> None:
+    from vibe_engine.scaffold import GIT_HOOK
+
+    repo.configure(NO_RUFF)
+    repo.git("init", "-q")
+    repo.write(".githooks/pre-commit", GIT_HOOK).chmod(0o755)
+    assert main(["doctor", "--root", str(repo.root)]) == 1
+    repo.git("config", "core.hooksPath", ".githooks")
+    assert main(["doctor", "--root", str(repo.root)]) == 0
+
+
+@pytest.mark.parametrize(("event", "guard", "status"), [
+    ("workflow_dispatch", "run: vibe-engine guard --base origin/main", "unknown"),
+    ("[push, pull_request]", "run: echo guard", "unknown"),
+    ("pull_request", "if: false\n        run: vibe-engine guard --base origin/main", "unknown"),
+    ("[pull_request]", "run: vibe-engine guard --base origin/main", "configured"),
+])
+def test_doctor_checks_pr_trigger_check_and_guard(repo: Repo, event: str, guard: str, status: str) -> None:
+    repo.configure(NO_RUFF)
+    repo.write(".github/workflows/check.yml", f"on: {event}\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n"
+               f"      - run: vibe-engine check --gate ci\n      - {guard}\n")
+    assert doctor.diagnose(load_config(repo.root))["gates"]["ci"]["status"] == status
+
+
 def test_commit_gate_distinguishes_shared_hook_from_active_hook(repo: Repo) -> None:
     from vibe_engine.scaffold import GIT_HOOK
 

@@ -650,7 +650,7 @@ function viewDoctor() {
   const frag = document.createDocumentFragment();
   frag.append(pageHead("环境诊断", info), h("div", { class: "report-grid four" }, metric(ready + "/" + H.tools.length, "工具可用"),
     Object.entries(LEVELS).map(([level, [label]]) => metric(items.filter((item) => item.level === level).length, label))),
-    section("待办与提醒", H.status === "broken" ? "缺失的必需工具会导致检查失败。" : "工具状态和关卡状态分别列出。", items.length ? diagnosticRows(items) : empty("没有待处理的诊断项。")),
+    section("待办与提醒", "工具状态和关卡状态分别列出。", items.length ? diagnosticRows(items) : empty("没有待处理的诊断项。")),
     section("三道关卡与基线", "CI 只看本地工作流，不代表远端已经运行，或受分支保护约束。", table(["关卡", "状态", "说明"], setup)),
     section("检查工具", "", table(["工具", "状态", "版本", "位置或说明"], H.tools.map((tool) => [tool.name, badge(TOOL_STATES[tool.status], tool.status === "ready" ? "good" : tool.status === "missing" ? "serious" : ""), tool.version || "—", (tool.status === "ready" && tool.where) || tool.detail]))),
     hookMatrix(H),

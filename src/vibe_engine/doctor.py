@@ -211,23 +211,21 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     missing = [item for item in tools if item["status"] == "missing"]
     commit = commit_gate(config.root)
     workflow = _workflow_status(config)
-    workflows, direct = onboarding.github_actions(config.root)
-    ci_status = "configured" if direct else "unknown" if workflows else "missing"
-    ci_detail = f"在 {direct} 发现检查步骤。" if direct else "未确认工作流接入。" if workflows else "未发现 GitHub Actions 工作流。"
-    if not direct and not config.init_generate_ci:
-        ci_status, ci_detail = "skipped", "项目选择沿用已有 CI。"
+    ci = onboarding.ci_gate(config)
     has_stop = any(row["event"] == "Stop" and row["present"] for row in active_hooks)
     unknown_stop = any(row["event"] == "Stop" and row["present"] is None for row in active_hooks)
     hook_status = "skipped" if expected == () else "configured" if has_stop else "unknown" if unknown_stop else "missing"
     items = [*(_item("serious", f"缺失必需工具 · {tool['name']}", tool["detail"]) for tool in missing)]
     if commit["status"] != "active":
         items.append(_item("serious" if commit["status"] == "inactive" else "warning", "本地提交关卡", commit["detail"], commit["command"]))
+    if ci["status"] == "unknown":
+        items.append(_item("warning", "CI 接入待确认", ci["detail"]))
     if workflow["mode"] != "off" and not workflow["pre_push"]:
         items.append(_item("warning", "Git 推送关卡未确认", "运行 init 或将检查接入当前使用的 pre-push。"))
     items.extend([*agent_notes, *codex_notes, *(_item("warning", warning) for warning in warnings)])
     items.extend(_item("info" if "（可选）" in task.text else "warning", task.text, command=task.command) for task in tasks)
     return {
-        "status": "broken" if missing else "attention" if any(item["level"] != "info" for item in items) else "ok",
+        "status": "broken" if missing or commit["status"] == "inactive" else "attention" if any(item["level"] != "info" for item in items) else "ok",
         "engine": {"version": __version__, "python": f"{sys.version_info.major}.{sys.version_info.minor}"},
         "languages": {name: counts.get(name, 0) for name in config.languages},
         "codex": codex, "codex_notes": codex_notes, "agent_notes": agent_notes,
@@ -235,7 +233,7 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
         "gates": {
             "hook": {"status": hook_status, "detail": "按 Agent 显示配置及本机运行记录。"},
             "commit": {key: _redact_home(value) if key == "detail" else value for key, value in commit.items()},
-            "ci": {"status": ci_status, "detail": ci_detail + " 仅检查本地配置。"},
+            "ci": ci,
         },
         "git_workflow": workflow,
         "baseline": {"present": stored is not None, "count": sum((stored or {}).values())},
@@ -394,7 +392,8 @@ def report(config: Config, *, data: dict | None = None) -> tuple[list[str], bool
     if data is None:
         data = diagnose(config)
     ok = data["status"] != "broken"
-    summary = "✅ 工具环境完整" if ok else "❌ 工具环境不完整：缺失的必需工具会导致检查失败"
+    missing = any(tool["status"] == "missing" for tool in data["tools"])
+    summary = "❌ 工具环境不完整：缺失的必需工具会导致检查失败" if missing else "✅ 工具环境完整"
     stored = data["baseline"]
     baseline_text = f"{stored['count']} 处存量违规" if stored["present"] else "还没有，运行 `vibe-engine baseline` 记录存量"
     engine = data["engine"]

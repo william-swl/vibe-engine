@@ -53,33 +53,74 @@ def github_workflows(root: Path) -> list[Path]:
 _CI_CHECK = re.compile(r"vibe-engine[ \t]+check[ \t]+--gate(?:[ \t]+|=)ci(?:[ \t]+#[^\r\n]*)?")
 
 
-def _has_direct_ci_check(path: Path) -> bool:
+_CI_GUARD = re.compile(r"vibe-engine[ \t]+guard[ \t]+--base(?:[ \t]+|=)[\w./\"'$:{}-]+(?:[ \t]+#[^\r\n]*)?")
+
+
+def _workflow(path: Path) -> dict:
     try:
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError):
-        return False
-    jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
+        return {}
+    return workflow if isinstance(workflow, dict) else {}
+
+
+def _on_pull_request(workflow: dict) -> bool:
+    events = workflow.get("on", workflow.get(True))
+    if isinstance(events, dict):
+        return "pull_request" in events and events["pull_request"] in (None, {})
+    if isinstance(events, list):
+        return "pull_request" in events
+    return events == "pull_request"
+
+
+def _pr_required(entry: dict) -> bool:
+    condition = str(entry.get("if", "")).strip()
+    if condition.startswith("${{") and condition.endswith("}}"):
+        condition = condition[3:-2].strip()
+    return condition in ("", "github.event_name == 'pull_request'") and entry.get("continue-on-error", False) is False
+
+
+def _commands(workflow: dict, *, pr: bool) -> list[str]:
+    jobs = workflow.get("jobs")
     if not isinstance(jobs, dict):
-        return False
+        return []
+    commands: list[str] = []
     for job in jobs.values():
-        steps = job.get("steps") if isinstance(job, dict) else None
-        if not isinstance(steps, list):
+        if not isinstance(job, dict) or (pr and (not _pr_required(job) or "needs" in job)):
             continue
-        for step in steps:
-            command = step.get("run") if isinstance(step, dict) else None
-            if isinstance(command, str) and _CI_CHECK.fullmatch(command.strip()):
-                return True
-    return False
+        steps = job.get("steps")
+        if isinstance(steps, list):
+            commands.extend(step["run"].strip() for step in steps if isinstance(step, dict)
+                            and isinstance(step.get("run"), str) and (not pr or _pr_required(step)))
+    return commands
 
 
 def direct_ci_checks(root: Path, workflows: list[Path]) -> list[Path]:
-    return [path.relative_to(root) for path in workflows if _has_direct_ci_check(path)]
+    return [path.relative_to(root) for path in workflows if any(_CI_CHECK.fullmatch(cmd) for cmd in _commands(_workflow(path), pr=False))]
 
 
-def github_actions(root: Path) -> tuple[list[Path], Path | None]:
-    workflows = github_workflows(root)
-    direct = direct_ci_checks(root, workflows)
-    return workflows, direct[0] if direct else None
+def ci_gate(config: Config) -> dict[str, str]:
+    workflows = github_workflows(config.root)
+    checks, guards = [], []
+    for path in workflows:
+        workflow = _workflow(path)
+        if not _on_pull_request(workflow):
+            continue
+        commands = _commands(workflow, pr=True)
+        if any(_CI_CHECK.fullmatch(cmd) for cmd in commands):
+            checks.append(str(path.relative_to(config.root)))
+        if any(_CI_GUARD.fullmatch(cmd) for cmd in commands):
+            guards.append(str(path.relative_to(config.root)))
+    if checks and guards:
+        status, detail = "configured", f"发现 pull_request 检查（{checks[0]}）和 guard（{guards[0]}）。"
+    elif not config.init_generate_ci:
+        status, detail = "skipped", "项目选择沿用已有 CI。"
+    elif workflows:
+        missing = [name for name, found in (("check --gate ci", checks), ("guard --base", guards)) if not found]
+        status, detail = "unknown", f"未确认 pull_request 自动运行 {'、'.join(missing)}。请核对触发条件和执行步骤。"
+    else:
+        status, detail = "missing", "未发现 GitHub Actions 工作流。"
+    return {"status": status, "detail": detail + " 仅检查本地配置，远端执行和分支保护需在 GitHub 确认。"}
 
 
 def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci: bool = True) -> list[Task]:
