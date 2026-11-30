@@ -32,6 +32,8 @@ pipx install vibe-engine
 
 如果已激活项目的虚拟环境，也可以运行 `python -m pip install vibe-engine`。要为 pipx 指定 Python 版本，见 [快速开始](https://william-swl.github.io/vibe-engine/getting-started/)。
 
+已经在使用 0.2？见 [0.3 升级说明](https://william-swl.github.io/vibe-engine/releases/0.3/)，了解如何同步本地与 CI 版本，以及哪些配置变更现在需要留痕。
+
 ## 在一个仓里接入
 
 ```bash

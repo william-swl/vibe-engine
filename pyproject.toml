@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vibe-engine"
-version = "0.2.0"
+version = "0.3.0"
 description = "可复用的检查引擎：让 AI 写的代码在每个仓里都过同一套确定性检查"
 readme = "README.md"
 license = "MIT"

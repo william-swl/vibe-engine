@@ -104,6 +104,7 @@ nav:
       - 底层实现原理: overview/architecture.md
   - 上手与接入:
       - 快速开始: getting-started.md
+      - 从 0.2 升级到 0.3: releases/0.3.md
       - 旧仓落地与 AGENTS.md 瘦身: onboarding-workflow.md
   - 核心机制:
       - 三道关卡: concepts/gates.md
