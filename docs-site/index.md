@@ -1,8 +1,35 @@
+---
+hide:
+  - navigation
+  - toc
+---
+
+<div class="ve-hero" markdown>
+
+![vibe-engine](assets/logo.svg){ .ve-hero__logo }
+
+<span class="ve-hero__badge">AI 代码的确定性门禁</span>
+
 # vibe-engine
 
-**让 AI 写的代码，在每个仓库里都通过同一套确定性检查。**
+<p class="ve-hero__tagline">让 AI 写的代码，在每个仓库里都通过同一套确定性检查。</p>
 
-每个仓库只维护一份 `engine.toml`。无论是 **AI Agent 收工**、**本地 Git 提交**，还是 **远端 CI 流水线**，运行的都是同一套规则、同一条命令。核心目标很直接：**把你对 AI 的每一次口头纠正，固化成不可绕过的确定性门禁，而不是往 `AGENTS.md` 里继续堆自然语言提醒。**
+<p class="ve-hero__desc">每个仓库只维护一份 <code>engine.toml</code>。无论是 <strong>AI Agent 收工</strong>、<strong>本地 Git 提交</strong>，还是 <strong>远端 CI 流水线</strong>，运行的都是同一套规则、同一条命令。核心目标很直接：<strong>把你对 AI 的每一次口头纠正，固化成不可绕过的确定性门禁，而不是往 <code>AGENTS.md</code> 里继续堆自然语言提醒。</strong></p>
+
+<div class="ve-hero__actions" markdown>
+
+[:material-rocket-launch-outline: 快速开始](getting-started.md){ .md-button .md-button--primary }
+[:material-lightbulb-on-outline: 了解定位](overview/why-and-position.md){ .md-button }
+
+</div>
+
+<div class="ve-langs" markdown>
+
+`Python` `Shell` `JS / TS` `Claude Code` `Codex`
+
+</div>
+
+</div>
 
 ```mermaid
 flowchart LR
@@ -26,7 +53,38 @@ flowchart LR
 
 ## 按你的目标选阅读入口
 
-1. **第一次听说，想先搞懂定位与边界**：读 [价值点与上下游关系](overview/why-and-position.md) → [底层实现原理](overview/architecture.md)。
-2. **想花 5 分钟在项目里跑起来**：读 [快速开始](getting-started.md) → [旧仓落地与 AGENTS.md 瘦身](onboarding-workflow.md)。
-3. **想搞清 Python / Shell / JS 的具体细节**：直接看 [核心机制](concepts/gates.md) 各页的三语言标签，或查 [三语言实现总矩阵](reference/language-matrix.md)。
-4. **已经接上了，想确认它真的在工作 / 遇到工具和自己意愿冲突 / 排查异常**：直接跳到 [生效验证、意愿冲突与故障排查](troubleshooting/verify-it-works.md)。
+<div class="grid cards" markdown>
+
+-   :material-compass-outline:{ .lg .middle } **第一次听说，想先搞懂定位与边界**
+
+    ---
+
+    先弄清 vibe-engine 解决什么、不解决什么，以及它和 linter、CI 的上下游关系。
+
+    [价值点与上下游关系](overview/why-and-position.md) → [底层实现原理](overview/architecture.md)
+
+-   :material-timer-outline:{ .lg .middle } **想花 5 分钟在项目里跑起来**
+
+    ---
+
+    安装、初始化 `engine.toml`，再把旧仓库平滑接入并给 `AGENTS.md` 瘦身。
+
+    [快速开始](getting-started.md) → [旧仓落地与 AGENTS.md 瘦身](onboarding-workflow.md)
+
+-   :material-code-braces:{ .lg .middle } **想搞清 Python / Shell / JS 的具体细节**
+
+    ---
+
+    核心机制各页都按三语言分标签说明，也可以直接查总矩阵。
+
+    [核心机制](concepts/gates.md) · [三语言实现总矩阵](reference/language-matrix.md)
+
+-   :material-stethoscope:{ .lg .middle } **已经接上了，想确认它真的在工作**
+
+    ---
+
+    验证是否生效、处理工具与自己意愿冲突的场景、排查异常。
+
+    [生效验证、意愿冲突与故障排查](troubleshooting/verify-it-works.md)
+
+</div>
