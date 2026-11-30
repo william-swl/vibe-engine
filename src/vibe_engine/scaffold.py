@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import __version__, baseline, codex_status, detect, engine_dir, install_state, onboarding
+from . import __version__, baseline, codex_status, detect, development_plans, engine_dir, install_state, onboarding
 from . import agents as agents_mod
 from .checks import mypy
 from .config import BASELINE_NAME, CONFIG_NAME, Config, ConfigError, load_config, parse_config
@@ -359,6 +359,7 @@ def apply_init(
     with state.track(install_state.SHARED_HOOK):
         lines += _commit_gate(root, state)
     config = load_config(root)
+    development_plans.sync_ignore(config)
     if config.init_commit_msg is True:
         lines += _commit_message_gate(state)
     elif config.init_commit_msg is False:

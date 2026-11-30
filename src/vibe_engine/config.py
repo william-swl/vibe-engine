@@ -223,6 +223,12 @@ class GitWorkflow:
 
 
 @dataclass(frozen=True)
+class DevelopmentPlans:
+    directory: str = "internal"
+    git_tracked: bool = False
+
+
+@dataclass(frozen=True)
 class Config:
     root: Path
     paths: tuple[str, ...]
@@ -258,6 +264,7 @@ class Config:
     shared_digests: tuple[tuple[str, str], ...] = ()
     staged_paths: tuple[str, ...] | None = None
     git_workflow: GitWorkflow = GitWorkflow()
+    development_plans: DevelopmentPlans | None = None
 
     @property
     def shared_rule_names(self) -> dict[str, list[str]]:
@@ -631,6 +638,17 @@ def _git_workflow(table: dict) -> GitWorkflow:
     return GitWorkflow(mode, remote, base)
 
 
+def _development_plans(table: dict) -> DevelopmentPlans:
+    where = "[development_plans]"
+    _known(table, {"directory", "git_tracked"}, where)
+    directory = _string(table, "directory", where) if "directory" in table else DevelopmentPlans().directory
+    parts = directory.split("/")
+    if any(part in (".", "..") or part.lower() == ".git" or part != part.strip()
+           or not re.fullmatch(r"[\w .-]+", part) for part in parts):
+        raise ConfigError(f"{where} directory 必须是仓库内的相对目录：{directory}")
+    return DevelopmentPlans(directory, _flag(table, "git_tracked", False, where))
+
+
 def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> Config:
     try:
         data = tomllib.loads(text)
@@ -650,6 +668,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
             "shellcheck",
             "hook",
             "git_workflow",
+            "development_plans",
             "banned",
             "boundary",
             "frozen",
@@ -736,6 +755,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
         mypy=_mypy(_table(data, "mypy"), paths, languages),
         docs=_docs(_table(data, "docs")),
         git_workflow=_git_workflow(_table(data, "git_workflow")),
+        development_plans=_development_plans(_table(data, "development_plans")) if "development_plans" in data else None,
         exclude=_strings(data, "exclude", (), CONFIG_NAME),
         source_roots=tuple(root.strip("/").removeprefix("./") or "." for root in _strings(data, "source_roots", ("src", "."), CONFIG_NAME)),
         languages=languages,

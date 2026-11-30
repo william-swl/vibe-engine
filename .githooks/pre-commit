@@ -1,2 +1,2 @@
 #!/bin/sh
-exec vibe-engine check --gate commit
+exec sh scripts/vibe-engine.sh check --gate commit

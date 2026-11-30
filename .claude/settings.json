@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "vibe-engine hook stop",
+            "command": "repo_root=$(git rev-parse --show-toplevel) && exec sh \"$repo_root/scripts/vibe-engine.sh\" hook stop",
             "timeout": 120
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "vibe-engine hook prompt",
+            "command": "repo_root=$(git rev-parse --show-toplevel) && exec sh \"$repo_root/scripts/vibe-engine.sh\" hook prompt",
             "timeout": 30
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "vibe-engine hook session",
+            "command": "repo_root=$(git rev-parse --show-toplevel) && exec sh \"$repo_root/scripts/vibe-engine.sh\" hook session",
             "timeout": 30
           }
         ]
@@ -39,7 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "vibe-engine hook edit",
+            "command": "repo_root=$(git rev-parse --show-toplevel) && exec sh \"$repo_root/scripts/vibe-engine.sh\" hook edit",
             "timeout": 30
           }
         ]
@@ -51,7 +51,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "vibe-engine hook skill",
+            "command": "repo_root=$(git rev-parse --show-toplevel) && exec sh \"$repo_root/scripts/vibe-engine.sh\" hook skill",
             "timeout": 30
           }
         ]
@@ -63,7 +63,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "vibe-engine hook skill",
+            "command": "repo_root=$(git rev-parse --show-toplevel) && exec sh \"$repo_root/scripts/vibe-engine.sh\" hook skill",
             "timeout": 30
           }
         ]

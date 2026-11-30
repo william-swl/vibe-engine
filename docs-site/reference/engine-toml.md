@@ -126,6 +126,25 @@ base = "main"
 
 首次启用时运行 `vibe-engine init` 接入当前克隆。已安装的钩子会读取最新模式。更改基准分支后，还需核对已有 GitHub Actions 的 push 触发分支。`init` 保留已有工作流。见 [Git 工作流命令](commands.md#git-工作流)。
 
+## `[development_plans]`
+
+加入此表即可启用开发计划约定。两个字段都可省略。
+
+```toml
+[development_plans]
+directory = "internal"
+git_tracked = false
+```
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `directory` | `"internal"` | 相对仓库根目录的路径，允许使用子目录。 |
+| `git_tracked` | `false` | `false` 自动将目录加入根目录 `.gitignore`。`true` 允许开发计划进入版本管理。 |
+
+Agent 在会话开始时收到约定，并根据内容判断要写的文件是否属于开发计划。保存计划时，第一行使用 `<!-- vibe-engine: development-plan -->`。Claude Code 的受支持写入工具会在落盘前拦截放错位置的带标记文件。收工钩子也会检查本轮 Git 可见的带标记文件。文件名可自由选择。识别依赖 Agent 加上标记，且钩子只检查它能观察到的文件。
+
+运行 `vibe-engine init` 安装钩子并同步 Git 忽略设置。更改目录或切换到 `git_tracked = true` 后，再运行一次 `init` 同步忽略规则。更换目录时保留旧目录的忽略规则，以保护留在原处的计划。切换到 `true` 时只移除 Vibe Engine 为当前目录添加的规则。已有的用户规则会保留，冲突时会报告。将目录改为不跟踪时，需要先处理已经跟踪的文件及其历史。
+
 ## `[[banned]]`
 
 禁用某种微观写法。必须恰好写五种形式之一（`api`、`command`、`import`、`call`、`pattern`），并与 `lang` 匹配，详见 [规则体系](../concepts/rules.md)。

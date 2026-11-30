@@ -11,6 +11,7 @@ from pathlib import Path
 from . import (
     agents,
     baseline,
+    development_plans,
     events,
     evidence,
     fixing,
@@ -306,6 +307,8 @@ def session_summary(config: Config) -> str:
         lines.append("本仓启用了 Mypy。使用可能为空的值前，先把它缩窄为非空类型。")
     if config.ruff_enabled and any(code.startswith("ANN") for code in (*(config.ruff_select or ()), *config.ruff_extend_select)):
         lines.append("为函数参数和公开函数返回值标注具体类型。")
+    if config.development_plans is not None:
+        lines.append(development_plans.instructions(config.development_plans))
     return "\n".join(lines)
 
 
@@ -338,16 +341,20 @@ def prepare(raw: str) -> int:
     tool_input = payload.get("tool_input")
     fields = tool_input if isinstance(tool_input, dict) else {}
     target = fields.get("file_path") or fields.get("notebook_path")
-    root = find_root((cwd / target).resolve().parent) if isinstance(target, str) and target else find_root(cwd)
-    if root is None:
-        return 0
+    path = cwd / target if isinstance(target, str) and target else None
     try:
-        config = load_config(root)
-        if config.git_workflow.mode != "off":
+        target_root = find_root(path.resolve().parent if path is not None else cwd)
+        target_config = load_config(target_root) if target_root is not None else None
+        if target_config is not None and target_config.git_workflow.mode != "off":
             session_id = payload.get("session_id")
-            git_workflow.prepare(config, session_id if isinstance(session_id, str) else "")
+            git_workflow.prepare(target_config, session_id if isinstance(session_id, str) else "")
+        if path is not None:
+            plan_root = find_root(path.parent) or target_root or find_root(cwd)
+            if plan_root is not None:
+                config = target_config if target_config is not None and plan_root == target_root else load_config(plan_root)
+                development_plans.prepare(config, path, fields)
     except (ConfigError, OSError) as error:
-        print(f"vibe-engine 开工检查：{error}", file=sys.stderr)
+        print(f"vibe-engine 写入前检查：{error}", file=sys.stderr)
         return BLOCK
     return 0
 
@@ -499,6 +506,7 @@ def stop(raw: str) -> int:
         if linter_paths else ""
     )
     frozen = freeze.violations(frozen_paths, *((before, config) if before is not None else (config,)))
+    misplaced_plans = development_plans.violations(config, frozen_paths)
     editable = (changed or set()) - {item.path for item in frozen}
     try:
         if config.hook_autofix and editable:
@@ -506,8 +514,8 @@ def stop(raw: str) -> int:
         result = run_check(config, "hook", only=changed)
     except ConfigError as error:
         return _check_error(raw, agent, state_file, state, error, BASELINE_NAME)
-    result.violations += frozen
-    result.new += frozen
+    result.violations += frozen + misplaced_plans
+    result.new += frozen + misplaced_plans
     unverified = evidence.stale(config, changed, {command.name for command in result.commands if command.ok})
     current = dict(Counter(violation.rule for violation in result.new))
     if tamper.blocking:
@@ -516,7 +524,7 @@ def stop(raw: str) -> int:
         current["engine:unverified"] = len(unverified)
     failed = [command for command in result.commands if not command.ok and not command.timed_out]
     has_baseline = result.has_baseline
-    blocking = bool((result.new and has_baseline) or frozen or failed or tamper.blocking or unverified)
+    blocking = bool((result.new and has_baseline) or frozen or misplaced_plans or failed or tamper.blocking or unverified)
     if not blocking:
         fixed = _fixed_since(state.get("rules", {}), current)
         advice = _advice(result, has_baseline, nothing_blocks=True)

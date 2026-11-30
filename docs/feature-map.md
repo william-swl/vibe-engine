@@ -119,3 +119,9 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 入口：`vibe-engine git sync`、`vibe-engine git start`、`vibe-engine git finish`、编辑前钩子和 Git `pre-push`。
 - 验证命令：`git-workflow-flow`
 - 证据：临时裸远程和两个克隆覆盖过期基准、工作树隔离、候选校验、拒绝后重试、模式切换和钩子安装卸载。
+
+## 开发计划目录
+
+- 入口：`[development_plans]`、`vibe-engine init` 及 Agent 的会话、写入前和收工钩子。
+- 验证命令：`development-plans-flow`
+- 什么结果算通过：标记计划写到错误目录时被拦截，普通文档可继续编辑；自动同步忽略规则，并保留用户已有的规则。
