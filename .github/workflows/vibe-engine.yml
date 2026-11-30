@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: vibe-engine-${{ github.ref }}
+  group: vibe-engine-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -33,3 +33,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: vibe-engine guard --base "origin/$BASE_REF"
+      - if: github.event_name == 'push' && !github.event.created && !github.event.deleted
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: vibe-engine guard --base "$BEFORE_SHA"

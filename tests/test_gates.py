@@ -257,6 +257,9 @@ def test_init_quotes_explicit_ci_install_source(repo):
     assert "permissions:\n  contents: read\n" in workflow
     assert "BASE_REF: ${{ github.base_ref }}" in workflow
     assert 'vibe-engine guard --base "origin/$BASE_REF"' in workflow
+    assert "if: github.event_name == 'push' && !github.event.created && !github.event.deleted" in workflow
+    assert "BEFORE_SHA: ${{ github.event.before }}" in workflow
+    assert 'vibe-engine guard --base "$BEFORE_SHA"' in workflow
 
 
 def test_init_leaves_pre_commit_framework_config_alone(repo):
