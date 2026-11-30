@@ -20,12 +20,14 @@ SHARED_HOOK = ".githooks/pre-commit"
 LOCAL_HOOK = "git:pre-commit"
 SHARED_COMMIT_MSG = ".githooks/commit-msg"
 LOCAL_COMMIT_MSG = "git:commit-msg"
-LOCAL_HOOKS = (LOCAL_HOOK, LOCAL_COMMIT_MSG)
+SHARED_PRE_PUSH = ".githooks/pre-push"
+LOCAL_PRE_PUSH = "git:pre-push"
+LOCAL_HOOKS = (LOCAL_HOOK, LOCAL_COMMIT_MSG, LOCAL_PRE_PUSH)
 FEATURE_MAP = "docs/feature-map.md"
 DATA = (CONFIG_NAME, BASELINE_NAME, FEATURE_MAP)
 HOOKS = tuple(agents.HOOK_FILES.values())
 SKILLS = {agents.skill_path(agent, name): name for agent in agents.AGENTS for name in agents.SKILL_NAMES}
-MANAGED = (*DATA, *HOOKS, *SKILLS, WORKFLOW, SHARED_HOOK, SHARED_COMMIT_MSG, *LOCAL_HOOKS, IGNORE)
+MANAGED = (*DATA, *HOOKS, *SKILLS, WORKFLOW, SHARED_HOOK, SHARED_COMMIT_MSG, SHARED_PRE_PUSH, *LOCAL_HOOKS, IGNORE)
 
 
 @dataclass(frozen=True)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -21,6 +22,7 @@ def template_skill(name: str) -> str:
 
 
 GIT_HOOK = "#!/bin/sh\nexec vibe-engine check --gate commit\n"
+PRE_PUSH_HOOK = '#!/bin/sh\nexec vibe-engine git pre-push -- "$@"\n'
 PRE_COMMIT_SNIPPET = """  - repo: local
     hooks:
       - id: vibe-engine
@@ -148,6 +150,27 @@ def _commit_message_gate(state: install_state.InstallState) -> list[str]:
     return [f"提交消息检查：{'已生成' if note else '已启用'} {label}。", *([note] if note else [])]
 
 
+def _pre_push_gate(state: install_state.InstallState) -> list[str]:
+    root = state.root
+    active = _active_hooks(root)
+    key = install_state.SHARED_PRE_PUSH
+    if active is not None and git(root, "config", "--get", "core.hooksPath").returncode == 1:
+        key = install_state.LOCAL_PRE_PUSH
+    target = install_state.target(root, key)
+    if target is None:
+        return ["推送关卡：无法找到 Git 钩子目录。"]
+    existing = install_state.snapshot(target)
+    manual = "请在实际的 pre-push 钩子中接入 `vibe-engine git pre-push -- \"$@\"`，并传递 Git 提供的标准输入。"
+    if existing is not None and existing.text != PRE_PUSH_HOOK:
+        return [f"推送关卡：保留已有 {target}。{manual}"]
+    if existing is None or not existing.mode & 0o111:
+        with state.track(key):
+            write_atomic(target, PRE_PUSH_HOOK, mode=0o755)
+    if active is None or active[0] != target.parent:
+        return [f"推送关卡：已生成 {target}。{manual}"]
+    return [f"推送关卡：已启用 {target}。"]
+
+
 def _remove_commit_message_gate(state: install_state.InstallState) -> list[str]:
     lines = []
     for key in (install_state.SHARED_COMMIT_MSG, install_state.LOCAL_COMMIT_MSG):
@@ -231,15 +254,16 @@ def _ci_mypy_setup(root: Path) -> str:
     )
 
 
-def workflow_template(root: Path, mypy_enabled: bool) -> str:
+def workflow_template(root: Path, mypy_enabled: bool, base: str = "main") -> str:
     setup = _ci_mypy_setup(root) if mypy_enabled else ""
-    return _template("workflow.yml").replace("__MYPY_SETUP__", setup)
+    branch = "main" if base == "main" else json.dumps(base)
+    return _template("workflow.yml").replace("__MYPY_SETUP__", setup).replace("branches: [main]", f"branches: [{branch}]")
 
 
 def _ci_gate(config: Config, install_spec: str | None, force: bool) -> list[str]:
     root = config.root
     path = root / install_state.WORKFLOW
-    workflow = workflow_template(root, config.mypy.enabled)
+    workflow = workflow_template(root, config.mypy.enabled, config.git_workflow.base)
     content = workflow.replace(SPEC_MARKER, shlex.quote(install_spec or f"vibe-engine=={__version__}"))
     lines = ["CI 关卡：" + _create(path, content, root, overwrite=force)]
     others = [item for item in onboarding.github_workflows(root) if item != path]
@@ -339,6 +363,8 @@ def apply_init(
         lines += _commit_message_gate(state)
     elif config.init_commit_msg is False:
         lines += _remove_commit_message_gate(state)
+    if config.git_workflow.mode != "off":
+        lines += _pre_push_gate(state)
     with state.track(install_state.WORKFLOW):
         lines += _ci_gate(config, install_spec, force)
     for agent in agents:

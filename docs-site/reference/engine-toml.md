@@ -109,6 +109,23 @@ run = "npm run typecheck"
 | `on_edit` | 改完单文件立即检查（仅 Claude Code） | `true` |
 | `receipt` | 通过时的回执输出：`"changes"`、`"always"`、`"never"` | `"changes"` |
 
+## `[git_workflow]`
+
+```toml
+[git_workflow]
+mode = "local"
+remote = "origin"
+base = "main"
+```
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `mode` | `off` | `local` 先验证并合入本地基准。`pr` 交付功能分支并通过 GitHub PR 合并。`off` 关闭工作流限制。 |
+| `remote` | `origin` | 已配置的 Git 远程名。 |
+| `base` | `main` | 基准分支名，如 `release/next`。 |
+
+首次启用时运行 `vibe-engine init` 接入当前克隆。已安装的钩子会读取最新模式。更改基准分支后，还需核对已有 GitHub Actions 的 push 触发分支。`init` 保留已有工作流。见 [Git 工作流命令](commands.md#git-工作流)。
+
 ## `[[banned]]`
 
 禁用某种微观写法。必须恰好写五种形式之一（`api`、`command`、`import`、`call`、`pattern`），并与 `lang` 匹配，详见 [规则体系](../concepts/rules.md)。

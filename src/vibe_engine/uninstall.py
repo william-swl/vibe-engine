@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import agents, engine_dir, scaffold
 from . import install_state as state
-from .config import CONFIG_NAME, ConfigError
+from .config import CONFIG_NAME, ConfigError, load_config
 from .files import git
 
 
@@ -107,7 +107,11 @@ def _matches_workflow(text: str, template: str) -> bool:
 
 
 def _generated_workflow(root: Path, text: str) -> bool:
-    return any(_matches_workflow(text, scaffold.workflow_template(root, enabled)) for enabled in (False, True))
+    bases = {"main"}
+    with suppress(ConfigError, OSError):
+        bases.add(load_config(root).git_workflow.base)
+    return any(_matches_workflow(text, scaffold.workflow_template(root, enabled, base))
+               for base in bases for enabled in (False, True))
 
 
 def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | None:
@@ -119,6 +123,8 @@ def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | N
         agent = next(name for name, path in agents.HOOK_FILES.items() if path == key)
         return _remove_hooks(current, {}, agents.project_groups(agent), description=False)
     if key in (state.SHARED_HOOK, state.LOCAL_HOOK) and current.text == scaffold.GIT_HOOK:
+        return None
+    if key in (state.SHARED_PRE_PUSH, state.LOCAL_PRE_PUSH) and current.text == scaffold.PRE_PUSH_HOOK:
         return None
     if key == state.WORKFLOW and _generated_workflow(root, current.text):
         return None
@@ -146,7 +152,7 @@ def _restore_hooks_path(root: Path, updates: dict[str, tuple[Path, state.Snapsho
     remaining = (path for path in folder.iterdir() if path.name != "pre-commit" and not path.name.endswith(".sample")) if folder.is_dir() else ()
     removed = {path for path, desired in updates.values() if desired is None or not desired.mode & 0o111}
     restored = {path for key, (path, desired) in updates.items()
-                if key == state.SHARED_COMMIT_MSG and desired is not None and desired.mode & 0o111}
+                if key in (state.SHARED_COMMIT_MSG, state.SHARED_PRE_PUSH) and desired is not None and desired.mode & 0o111}
     if custom or restored or any(path not in removed and path.is_file() and os.access(path, os.X_OK) for path in remaining):
         return False, "保留 core.hooksPath：.githooks 中还有其他可执行钩子。"
     return True, "撤销本地 Git 配置 core.hooksPath = .githooks"

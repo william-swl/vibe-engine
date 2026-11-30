@@ -208,6 +208,21 @@ class Docs:
 
 
 @dataclass(frozen=True)
+class GitWorkflow:
+    mode: str = "off"
+    remote: str = "origin"
+    base: str = "main"
+
+    @property
+    def base_ref(self) -> str:
+        return f"refs/heads/{self.base}"
+
+    @property
+    def remote_ref(self) -> str:
+        return f"refs/remotes/{self.remote}/{self.base}"
+
+
+@dataclass(frozen=True)
 class Config:
     root: Path
     paths: tuple[str, ...]
@@ -242,6 +257,7 @@ class Config:
     extends: tuple[str, ...] = ()
     shared_digests: tuple[tuple[str, str], ...] = ()
     staged_paths: tuple[str, ...] | None = None
+    git_workflow: GitWorkflow = GitWorkflow()
 
     @property
     def shared_rule_names(self) -> dict[str, list[str]]:
@@ -600,6 +616,21 @@ def _docs(table: dict) -> Docs:
     return Docs(enabled, tuple(Path(path).as_posix() for path in paths), tuple(Path(path).as_posix() for path in exclude), absolute)
 
 
+def _git_workflow(table: dict) -> GitWorkflow:
+    where = "[git_workflow]"
+    _known(table, {"mode", "remote", "base"}, where)
+    mode = table.get("mode", "off")
+    if mode not in ("off", "local", "pr"):
+        raise ConfigError(f"{where} mode 只能取 off、local 或 pr。")
+    remote = _string(table, "remote", where) if "remote" in table else "origin"
+    base = _string(table, "base", where) if "base" in table else "main"
+    for key, value in (("remote", remote), ("base", base)):
+        if (not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", value) or ".." in value or value.endswith(".")
+                or any(not part or part.startswith(".") or part.endswith(".lock") for part in value.split("/"))):
+            raise ConfigError(f"{where} {key} 不是支持的 Git 名称：{value}")
+    return GitWorkflow(mode, remote, base)
+
+
 def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> Config:
     try:
         data = tomllib.loads(text)
@@ -618,6 +649,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
             "docs",
             "shellcheck",
             "hook",
+            "git_workflow",
             "banned",
             "boundary",
             "frozen",
@@ -703,6 +735,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
         frozen=tuple(_frozen(item) for item in _tables(data, "frozen")),
         mypy=_mypy(_table(data, "mypy"), paths, languages),
         docs=_docs(_table(data, "docs")),
+        git_workflow=_git_workflow(_table(data, "git_workflow")),
         exclude=_strings(data, "exclude", (), CONFIG_NAME),
         source_roots=tuple(root.strip("/").removeprefix("./") or "." for root in _strings(data, "source_roots", ("src", "."), CONFIG_NAME)),
         languages=languages,

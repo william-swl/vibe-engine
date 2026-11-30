@@ -133,3 +133,12 @@ gates = ["hook", "commit", "ci"]
 timeout = 60
 files = ["scripts/verify-engine.sh", "src/vibe_engine/uninstall.py", "src/vibe_engine/install_state.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/agents.py", "src/vibe_engine/cli.py", "src/vibe_engine/files.py", "src/vibe_engine/engine_dir.py", "src/vibe_engine/templates/workflow.yml", "docs-site/reference/commands.md"]
 verify = true
+
+[[command]]
+name = "git-workflow-flow"
+feature = "Git 工作流"
+run = "python -m pytest -q tests/test_git_workflow.py"
+gates = ["hook", "commit", "ci"]
+timeout = 66
+files = ["src/vibe_engine/git_workflow.py", "src/vibe_engine/agents.py", "src/vibe_engine/cli.py", "src/vibe_engine/config.py", "src/vibe_engine/doctor.py", "src/vibe_engine/hook.py", "src/vibe_engine/install_state.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/uninstall.py", "src/vibe_engine/templates/workflow.yml", "tests/test_git_workflow.py"]
+verify = true

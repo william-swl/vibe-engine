@@ -17,6 +17,7 @@ from . import (
     events,
     export,
     fixing,
+    git_workflow,
     hook,
     init_toml,
     init_wizard,
@@ -412,6 +413,27 @@ def _hook_skill(args: argparse.Namespace) -> int:
     return hook.skill("" if sys.stdin.isatty() else sys.stdin.read())
 
 
+def _hook_prepare(args: argparse.Namespace) -> int:
+    return hook.prepare(sys.stdin.read())
+
+
+def _git_sync(args: argparse.Namespace) -> int:
+    return git_workflow.sync(load_config(_root(args)))
+
+
+def _git_start(args: argparse.Namespace) -> int:
+    return git_workflow.start(load_config(_root(args)), args.branch)
+
+
+def _git_finish(args: argparse.Namespace) -> int:
+    return git_workflow.finish(load_config(_root(args)), args.push)
+
+
+def _git_pre_push(args: argparse.Namespace) -> int:
+    root = find_root(Path.cwd())
+    return git_workflow.pre_push(load_config(root), args.remote, sys.stdin.read()) if root else 0
+
+
 def _stats(args: argparse.Namespace) -> int:
     root = _root(args)
     recorded = events.load(root)
@@ -471,6 +493,21 @@ def build_parser() -> argparse.ArgumentParser:
     guard = commands.add_parser("guard", parents=[shared], help="对比基准分支，拦截基线增长")
     guard.add_argument("--base", required=True, help="基准 git ref，例如 origin/main")
     guard.set_defaults(handler=_guard)
+
+    workflow = commands.add_parser("git", help="同步基准、创建功能分支和交付")
+    operations = workflow.add_subparsers(dest="operation", required=True)
+    sync = operations.add_parser("sync", parents=[shared], help="获取远程基准并安全快进本地基准")
+    sync.set_defaults(handler=_git_sync)
+    start = operations.add_parser("start", parents=[shared], help="从最新远程基准创建功能分支")
+    start.add_argument("branch", help="功能分支名")
+    start.set_defaults(handler=_git_start)
+    finish = operations.add_parser("finish", parents=[shared], help="验证并交付当前分支")
+    finish.add_argument("--push", action="store_true", help="推送已验证的提交；PR 模式同时创建或复用 PR")
+    finish.set_defaults(handler=_git_finish)
+    pre_push = operations.add_parser("pre-push", help="供 Git pre-push 钩子使用")
+    pre_push.add_argument("remote")
+    pre_push.add_argument("url")
+    pre_push.set_defaults(handler=_git_pre_push)
 
     rule = commands.add_parser("rule", help="把一次纠正写成规则")
     kinds = rule.add_subparsers(dest="kind", required=True)
@@ -580,6 +617,9 @@ def build_parser() -> argparse.ArgumentParser:
     opening.set_defaults(handler=_hook_session)
     submit = hook_events.add_parser("prompt", help="agent 收到用户消息时记下当时的改动，收工时只检查这一轮新改的文件")
     submit.set_defaults(handler=_hook_prompt)
+
+    preparation = hook_events.add_parser("prepare", help="首次编辑前验证当前 Git 分支")
+    preparation.set_defaults(handler=_hook_prepare)
 
     skill = hook_events.add_parser("skill", help="记录本仓 skill 的一次触发")
     skill.set_defaults(handler=_hook_skill)

@@ -113,3 +113,9 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 怎么运行：`sh scripts/verify-engine.sh docs`
 - 验证命令：`docs-flow`
 - 什么结果算通过：根路径修复保留查询和锚点。删除链接目标而不改 README，收工和提交均报断链。恢复目标后 CI 通过。
+
+## Git 工作流
+
+- 入口：`vibe-engine git sync`、`vibe-engine git start`、`vibe-engine git finish`、编辑前钩子和 Git `pre-push`。
+- 验证命令：`git-workflow-flow`
+- 证据：临时裸远程和两个克隆覆盖过期基准、工作树隔离、候选校验、拒绝后重试、模式切换和钩子安装卸载。

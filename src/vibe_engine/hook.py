@@ -8,7 +8,19 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agents, baseline, events, evidence, fixing, freeze, loosening, rules_table, statefiles, touch
+from . import (
+    agents,
+    baseline,
+    events,
+    evidence,
+    fixing,
+    freeze,
+    git_workflow,
+    loosening,
+    rules_table,
+    statefiles,
+    touch,
+)
 from .config import BASELINE_NAME, CONFIG_NAME, Config, ConfigError, find_root, load_config
 from .guard import LINTER_CONFIGS, _may_grow, _totals
 from .model import Violation
@@ -312,6 +324,31 @@ def session(raw: str) -> int:
     except ConfigError:
         return 0
     print(session_summary(config))
+    return 0
+
+
+def prepare(raw: str) -> int:
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return 0
+    if not isinstance(payload, dict) or payload.get("hook_event_name") != "PreToolUse":
+        return 0
+    cwd = Path(payload.get("cwd") or os.getcwd())
+    tool_input = payload.get("tool_input")
+    fields = tool_input if isinstance(tool_input, dict) else {}
+    target = fields.get("file_path") or fields.get("notebook_path")
+    root = find_root((cwd / target).resolve().parent) if isinstance(target, str) and target else find_root(cwd)
+    if root is None:
+        return 0
+    try:
+        config = load_config(root)
+        if config.git_workflow.mode != "off":
+            session_id = payload.get("session_id")
+            git_workflow.prepare(config, session_id if isinstance(session_id, str) else "")
+    except (ConfigError, OSError) as error:
+        print(f"vibe-engine 开工检查：{error}", file=sys.stderr)
+        return BLOCK
     return 0
 
 

@@ -146,6 +146,19 @@ def _redact_home(value: str) -> str:
     return value.replace(str(Path.home()) + "/", "~/")
 
 
+def _workflow_status(config: Config) -> dict:
+    from .scaffold import _active_hooks
+
+    policy = config.git_workflow
+    prepare = any(agents.hook_entries(path, "PreToolUse", "hook prepare", agents.PREPARE_MATCHER) for path in (
+        config.root / agents.HOOK_FILES[agents.CLAUDE], agents.user_hook_file(agents.CLAUDE),
+    ))
+    active = _active_hooks(config.root) if policy.mode != "off" else None
+    push = active is not None and "pre-push" in active[1] and "vibe-engine git pre-push" in _hook_text(active[0] / "pre-push")
+    return {"mode": policy.mode, "remote": policy.remote, "base": policy.base,
+            "claude_edit": prepare, "codex_edit": False, "pre_push": push}
+
+
 def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: list[dict] | None = None) -> dict:
     if counts is None:
         counts = {name: len(paths) for name, paths in discover(config).items()}
@@ -178,6 +191,7 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
             )
     missing = [item for item in tools if item["status"] == "missing"]
     commit = commit_gate(config.root)
+    workflow = _workflow_status(config)
     workflows, direct = onboarding.github_actions(config.root)
     ci_status = "configured" if direct else "unknown" if workflows else "missing"
     ci_detail = f"在 {direct} 发现检查步骤。" if direct else "未确认工作流接入。" if workflows else "未发现 GitHub Actions 工作流。"
@@ -185,6 +199,8 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     items = [*(_item("serious", f"缺失必需工具 · {tool['name']}", tool["detail"]) for tool in missing)]
     if commit["status"] != "active":
         items.append(_item("serious" if commit["status"] == "inactive" else "warning", "本地提交关卡", commit["detail"], commit["command"]))
+    if workflow["mode"] != "off" and not workflow["pre_push"]:
+        items.append(_item("warning", "Git 推送关卡未确认", "运行 init 或将检查接入当前使用的 pre-push。"))
     items.extend([*agent_notes, *codex_notes, *(_item("warning", warning) for warning in warnings)])
     items.extend(_item("info" if "（可选）" in task.text else "warning", task.text, command=task.command) for task in tasks)
     return {
@@ -198,6 +214,7 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
             "commit": {key: _redact_home(value) if key == "detail" else value for key, value in commit.items()},
             "ci": {"status": ci_status, "detail": ci_detail + " 仅检查本地配置。"},
         },
+        "git_workflow": workflow,
         "baseline": {"present": stored is not None, "count": sum((stored or {}).values())},
         "tasks": [task.render() for task in tasks], "warnings": warnings,
         "items": [{key: _redact_home(value) if key == "detail" else value for key, value in item.items()} for item in items],
@@ -369,6 +386,12 @@ def report(config: Config, *, data: dict | None = None) -> tuple[list[str], bool
     for key, label in (("hook", "Agent 收工"), ("commit", "本地提交"), ("ci", "CI")):
         gate = data["gates"][key]
         lines.append(f"  {label} · {statuses[gate['status']]} · {gate['detail']}")
+    workflow = data["git_workflow"]
+    if workflow["mode"] != "off":
+        edit = "已配置" if workflow["claude_edit"] else "未配置"
+        push = "已接入" if workflow["pre_push"] else "未确认"
+        lines.append(f"Git 工作流 · {workflow['mode']} · {workflow['remote']}/{workflow['base']} · Claude 写入前 {edit} · pre-push {push}")
+        lines.append("  编辑前检查覆盖 Claude 文件编辑工具。Codex、外部终端与其他写入工具以推送关卡兜底。")
     if data["warnings"]:
         lines += ["", "⚠️ 配置提醒", *(f"  - {warning}" for warning in data["warnings"])]
     if data["tasks"] or data["gates"]["commit"]["command"]:

@@ -100,6 +100,26 @@ vibe-engine commands [--apply]
 
 检测 pytest、`package.json` 的 `test`、`typecheck` / `type-check` / `tsc`、`lint:check` / `lint`（ESLint）脚本，以及仓内已有的 ESLint 配置与依赖。`commands` 即使不带 `--apply` 也会以当前用户权限实际运行尚未接入的候选命令，请只在信任的仓库中使用。`--apply` 会把验证通过的命令写进 `engine.toml`。已接入的候选项只显示现有配置，由 `check` 按关卡运行。发现 Mypy 配置时，提示启用原生 `[mypy]` 并用 `vibe-engine baseline --rule mypy:` 记录存量。
 
+## Git 工作流
+
+在仓库根目录的 [`engine.toml`](engine-toml.md#git_workflow) 选 `local` 或 `pr`，再运行 `vibe-engine init` 安装当前克隆的钩子。默认 `off`。
+
+```bash
+vibe-engine git start feat/example
+```
+
+`git start` 先取回远程基准，再从该提交创建分支。基准分支落后且可安全更新时会快进。独立 worktree 开工时可以先更新远程跟踪引用，随后用 `git sync` 同步另一个干净 worktree 里的本地基准。未提交改动和分叉会保留并报告。
+
+| 命令 | 行为 |
+|---|---|
+| `vibe-engine git sync` | 刷新远程基准并安全快进本地基准。 |
+| `vibe-engine git finish` | `local` 在临时 worktree 验证合并候选，验证通过才推进本地基准。`pr` 检查功能分支。 |
+| `vibe-engine git finish --push` | `local` 推送已验证的提交。`pr` 使用已登录的 `gh` 推送功能分支并创建或复用同仓库 PR。 |
+
+推送被拒后，本地提交保留。处理远程拒绝原因后可重试。如果远程与本地已经分叉，先保留两边的提交并集成远程变更，再继续交付。
+
+Claude Code 的 `Edit`、`Write`、`MultiEdit` 和 `NotebookEdit` 在启用钩子后会在写入前检查当前功能分支。现有的 Skill 处理器可以共存。Codex、外部终端和其他未接入的写入入口依靠推送检查。`doctor` 可查看本机的接入情况。GitHub 的分支保护仍由仓库远程设置决定。
+
 ## 检查
 
 ### check

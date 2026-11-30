@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import GIT_IDENTITY, Repo
+
+ENGINE = (sys.executable, "-m", "vibe_engine.cli")
+
+
+def run(repo, *args, input=None):
+    return subprocess.run(args, cwd=repo.root, input=input, capture_output=True, text=True, check=False,
+                          env={**os.environ, **GIT_IDENTITY, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"})
+
+
+def engine(repo, *args, input=None, code=0):
+    result = run(repo, *ENGINE, *args, input=input)
+    assert result.returncode == code, (result.stdout, result.stderr)
+    return result.stdout + result.stderr
+
+
+@pytest.fixture
+def clones(tmp_path):
+    remote = tmp_path / "remote.git"
+    seed = Repo(tmp_path / "seed")
+    seed.configure('[ruff]\nenabled = false\n[git_workflow]\nmode = "local"\n')
+    seed.write("example.txt", "base\n")
+    seed.commit_all()
+    seed.git("init", "--bare", "-b", "main", str(remote))
+    seed.git("remote", "add", "origin", str(remote))
+    seed.git("push", "origin", "main")
+    clone = tmp_path / "clone"
+    seed.git("clone", str(remote), str(clone))
+    return seed, Repo(clone), Repo(remote)
+
+
+def advance(seed):
+    seed.write("upstream.txt", "remote change\n")
+    seed.commit_all("upstream")
+    seed.git("push", "origin", "main")
+    return seed.git("rev-parse", "HEAD")
+
+
+def prepare(repo, target, *, code=0, session="test-session"):
+    return engine(repo, "hook", "prepare", code=code, input=json.dumps({
+        "session_id": session, "cwd": str(repo.root), "hook_event_name": "PreToolUse", "tool_name": "Edit",
+        "tool_input": {"file_path": str(target)},
+    }))
+
+
+def test_start_refreshes_remote_and_fast_forwards_main(clones):
+    seed, repo, _ = clones
+    remote = advance(seed)
+    assert repo.git("rev-parse", "main") != remote
+    engine(repo, "git", "start", "feat/new")
+    assert repo.git("branch", "--show-current") == "feat/new"
+    assert repo.git("rev-parse", "HEAD", "main", "origin/main").splitlines() == [remote] * 3
+    assert (repo.root / "upstream.txt").read_text() == "remote change\n"
+
+
+def test_sync_preserves_dirty_and_divergent_main(clones):
+    seed, repo, _ = clones
+    orig = repo.git("rev-parse", "HEAD")
+    path = repo.write("example.txt", "local\n")
+    remote = advance(seed)
+    assert "未提交" in engine(repo, "git", "sync", code=2)
+    assert repo.git("rev-parse", "HEAD") == orig
+    assert path.read_text() == "local\n"
+    repo.commit_all("local")
+    local = repo.git("rev-parse", "HEAD")
+    message = engine(repo, "git", "start", "feat/new", code=2)
+    assert "已分叉" in message and remote in message and local in message
+    assert repo.git("branch", "--show-current") == "main"
+
+
+def test_prepare_checks_actual_worktree_before_editing(clones, tmp_path):
+    seed, repo, _ = clones
+    worktree = tmp_path / "desktop"
+    repo.git("worktree", "add", "-b", "feat/desktop", str(worktree))
+    target = worktree / "example.txt"
+    remote = advance(seed)
+    assert remote in prepare(repo, target, code=2)
+    assert target.read_text() == "base\n"
+    repo.git("switch", "-c", "feat/native", "origin/main")
+    prepare(repo, repo.root / "example.txt")
+    assert "未包含" in prepare(repo, target, code=2)
+    engine(repo, "git", "sync")
+    assert repo.git("rev-parse", "main") == remote
+
+
+def test_finish_checks_candidate_before_updating_main(clones):
+    _, repo, remote = clones
+    base = repo.git("rev-parse", "main")
+    engine(repo, "git", "start", "feat/broken")
+    config = repo.root / "engine.toml"
+    config.write_text(config.read_text() + '\n[[command]]\nname = "fail"\nrun = "false"\n')
+    repo.commit_all("check must fail")
+    assert "待交付提交未通过" in engine(repo, "git", "finish", code=2)
+    assert repo.git("rev-parse", "main") == remote.git("rev-parse", "main") == base
+    assert repo.git("branch", "--show-current") == "feat/broken"
+    assert repo.git("worktree", "list").count("\n") == 0
+
+
+def test_finish_merges_and_retries_after_rejected_push(clones):
+    seed, repo, remote = clones
+    engine(repo, "git", "start", "feat/new")
+    repo.write("feature.txt", "feature\n")
+    repo.commit_all("feature")
+    upstream = advance(seed)
+    engine(repo, "git", "finish")
+    local = repo.git("rev-parse", "main")
+    assert local != repo.git("rev-parse", "HEAD")
+    assert remote.git("rev-parse", "main") == upstream
+    reject = remote.write("hooks/pre-receive", "#!/bin/sh\nexit 1\n")
+    reject.chmod(0o755)
+    assert local in engine(repo, "git", "finish", "--push", code=2)
+    assert repo.git("rev-parse", "main") == local
+    reject.unlink()
+    engine(repo, "git", "finish", "--push")
+    assert remote.git("rev-parse", "main") == local
+
+
+def test_pre_push_uses_actual_refs_and_reads_mode_each_time(clones):
+    _, repo, remote = clones
+    base = repo.git("rev-parse", "main")
+    engine(repo, "init", "--yes", "--agents", "claude", "--no-baseline", "--no-commands")
+    engine(repo, "init", "--yes", "--agents", "claude", "--no-baseline", "--no-commands")
+    settings = json.loads((repo.root / ".claude/settings.json").read_text())
+    groups = settings["hooks"]["PreToolUse"]
+    assert [entry["command"] for group in groups for entry in group["hooks"]] == ["vibe-engine hook skill", "vibe-engine hook prepare"]
+    assert "pre-push 已接入" in engine(repo, "doctor")
+    repo.git("switch", "-c", "feat/test")
+    repo.write("feature.txt", "feature\n")
+    repo.git("add", "--", "feature.txt")
+    repo.git("-c", "core.hooksPath=/dev/null", "commit", "-m", "feature")
+    config = repo.root / "engine.toml"
+    local = config.read_text()
+    config.write_text(local.replace('mode = "local"', 'mode = "pr"'))
+    attempt = run(repo, "git", "push", "origin", "HEAD:refs/heads/side", "HEAD:refs/heads/main")
+    assert attempt.returncode != 0 and "PR 模式禁止" in attempt.stderr
+    assert remote.git("rev-parse", "main") == base
+    config.write_text(local)
+    accepted = run(repo, "git", "push", "origin", "HEAD:refs/heads/main")
+    assert accepted.returncode == 0, accepted.stderr
+    assert remote.git("rev-parse", "main") == repo.git("rev-parse", "HEAD")
+    engine(repo, "uninstall", "--yes")
+    assert not (repo.root / ".githooks/pre-push").exists()
+
+
+def test_pre_push_preserves_custom_hook(clones):
+    _, repo, _ = clones
+    repo.git("config", "core.hooksPath", ".githooks")
+    ours = repo.write(".githooks/pre-push", "#!/bin/sh\nexit 0\n")
+    ours.chmod(0o755)
+    for _ in range(2):
+        assert "保留已有" in engine(repo, "init", "--yes", "--agents", "claude", "--no-baseline", "--no-commands")
+    engine(repo, "uninstall", "--yes")
+    assert ours.read_text() == "#!/bin/sh\nexit 0\n"
+
+
+def test_inactive_configuration_does_not_fetch(repo):
+    repo.configure()
+    repo.commit_all()
+    prepare(repo, repo.root / "example.txt")
+    assert "未启用" in engine(repo, "git", "start", "feat/new", code=2)
+
+
+def test_custom_base_drives_generated_workflow(repo):
+    repo.configure('[git_workflow]\nmode = "pr"\nbase = "release/next"\n')
+    repo.commit_all()
+    engine(repo, "init", "--yes", "--agents", "codex", "--no-baseline", "--no-commands")
+    workflow = (repo.root / ".github/workflows/vibe-engine.yml").read_text()
+    assert 'branches: ["release/next"]' in workflow
+    assert "BEFORE_SHA: ${{ github.event.before }}" in workflow
+
+
+def test_finish_updates_checked_out_base_worktree(clones, tmp_path):
+    _, repo, remote = clones
+    branch = tmp_path / "feature-worktree"
+    repo.git("worktree", "add", "-b", "feat/linked", str(branch))
+    feature = Repo(branch)
+    feature.write("feature.txt", "linked feature\n")
+    feature.commit_all("feature")
+    original = repo.git("rev-parse", "HEAD")
+    dirty = repo.write("example.txt", "unsaved\n")
+    assert "未提交" in engine(feature, "git", "finish", code=2)
+    assert dirty.read_text() == "unsaved\n"
+    assert repo.git("rev-parse", "HEAD") == original
+    dirty.write_text("base\n")
+    engine(feature, "git", "finish")
+    assert repo.git("branch", "--show-current") == "main"
+    assert repo.git("rev-parse", "HEAD") == feature.git("rev-parse", "HEAD")
+    assert (repo.root / "feature.txt").read_text() == "linked feature\n"
+    assert remote.git("rev-parse", "main") == original
+
+
+def test_pr_uses_explicit_target_and_reuses_open_pr(clones, tmp_path, monkeypatch):
+    _, repo, remote = clones
+    config = repo.root / "engine.toml"
+    config.write_text(config.read_text().replace('mode = "local"', 'mode = "pr"'))
+    repo.commit_all("select pr mode")
+    engine(repo, "git", "start", "should-not-start", code=2)
+    repo.git("switch", "-c", "feat/pr")
+    repo.write("feature.txt", "feature\n")
+    repo.commit_all("feature")
+    tools = Repo(tmp_path / "tools")
+    real_git = shutil.which("git")
+    assert real_git is not None
+    git_wrapper = tools.write("git", f'''#!/bin/sh
+if [ "$1" = remote ] && [ "$2" = get-url ]; then
+    printf '%s\\n' 'git@github.example:demo/repo.git'
+else
+    exec {shlex.quote(real_git)} "$@"
+fi
+''')
+    gh = tools.write("gh", '''#!/bin/sh
+printf '%s\\n' "$*" >> "$TEST_GH_LOG"
+case "$1 $2" in
+    'auth status') exit 0 ;;
+    'pr list') if [ -f "$TEST_GH_LOG.open" ]; then printf '%s\\n' 'https://github.example/demo/repo/pull/1'; fi ;;
+    'pr create') touch "$TEST_GH_LOG.open"; printf '%s\\n' 'https://github.example/demo/repo/pull/1' ;;
+    *) exit 2 ;;
+esac
+''')
+    git_wrapper.chmod(0o755)
+    gh.chmod(0o755)
+    log = tmp_path / "gh.log"
+    monkeypatch.setenv("TEST_GH_LOG", str(log))
+    monkeypatch.setenv("PATH", f"{tools.root}{os.pathsep}{os.environ['PATH']}")
+    engine(repo, "git", "finish")
+    assert not log.exists()
+    for _ in range(2):
+        assert "https://github.example/demo/repo/pull/1" in engine(repo, "git", "finish", "--push")
+    assert remote.git("rev-parse", "feat/pr") == repo.git("rev-parse", "HEAD")
+    assert log.read_text().count("pr list --repo github.example/demo/repo --head feat/pr --base main") == 2
+    assert log.read_text().count("pr create --repo github.example/demo/repo --head feat/pr --base main") == 1
