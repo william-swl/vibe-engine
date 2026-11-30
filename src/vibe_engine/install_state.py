@@ -18,11 +18,14 @@ IGNORE = ".engine/.gitignore"
 WORKFLOW = ".github/workflows/vibe-engine.yml"
 SHARED_HOOK = ".githooks/pre-commit"
 LOCAL_HOOK = "git:pre-commit"
+SHARED_COMMIT_MSG = ".githooks/commit-msg"
+LOCAL_COMMIT_MSG = "git:commit-msg"
+LOCAL_HOOKS = (LOCAL_HOOK, LOCAL_COMMIT_MSG)
 FEATURE_MAP = "docs/feature-map.md"
 DATA = (CONFIG_NAME, BASELINE_NAME, FEATURE_MAP)
 HOOKS = tuple(agents.HOOK_FILES.values())
 SKILLS = {agents.skill_path(agent, name): name for agent in agents.AGENTS for name in agents.SKILL_NAMES}
-MANAGED = (*DATA, *HOOKS, *SKILLS, WORKFLOW, SHARED_HOOK, LOCAL_HOOK, IGNORE)
+MANAGED = (*DATA, *HOOKS, *SKILLS, WORKFLOW, SHARED_HOOK, SHARED_COMMIT_MSG, *LOCAL_HOOKS, IGNORE)
 
 
 @dataclass(frozen=True)
@@ -65,12 +68,12 @@ def _checked_path(base: Path, key: str) -> Path:
 
 
 def target(root: Path, key: str) -> Path | None:
-    if key == LOCAL_HOOK:
+    if key in LOCAL_HOOKS:
         result = git(root, "rev-parse", "--git-common-dir") if (root / ".git").exists() else None
         if result is None or result.returncode or not result.stdout.strip():
             return None
         base = (root / result.stdout.strip()).resolve()
-        return _checked_path(base, "hooks/pre-commit")
+        return _checked_path(base, "hooks/" + key.removeprefix("git:"))
     return _checked_path(root, key)
 
 
@@ -137,7 +140,7 @@ class InstallState:
     def track(self, *keys: str) -> Iterator[None]:
         paths = {key: target(self.root, key) for key in keys}
         before = {key: snapshot(path) for key, path in paths.items()}
-        missing = {part.as_posix() for key in keys if key != LOCAL_HOOK for part in Path(key).parents
+        missing = {part.as_posix() for key in keys if key not in LOCAL_HOOKS for part in Path(key).parents
                    if not (self.root / part).exists()}
         try:
             yield

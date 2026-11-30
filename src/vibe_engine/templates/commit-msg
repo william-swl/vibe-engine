@@ -1,0 +1,16 @@
+#!/bin/sh
+
+IFS= read -r title < "$1" || :
+
+if printf '%s\n' "$title" | LC_ALL=C grep -Eq '^(feat|fix|docs|refactor|test|chore|revert)(\([a-zA-Z0-9_./-]+\))?: [^[:space:]]'; then
+    exit 0
+fi
+
+printf '%s\n' \
+    '提交标题不符合 Conventional Commits 简化格式。' \
+    '期望格式：<type>[(scope)]: <摘要>（scope 可选，冒号后加一个空格）' \
+    '允许类型：feat、fix、docs、refactor、test、chore、revert' \
+    '修复示例：fix(cli): 处理空配置导致的启动失败' \
+    '回滚示例：revert: 撤销默认启用自动修复的改动' \
+    '请按本次改动的意图选择类型，修改提交标题后重试。' >&2
+exit 1

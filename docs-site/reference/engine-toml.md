@@ -98,7 +98,8 @@ run = "npm run typecheck"
 
 ## `[init]`
 
-`skip_commands` 保存交互中取消勾选的命令候选，例如 `skip_commands = ["eslint"]`。它只影响 `init` 的自动接入。
+- `skip_commands` 保存交互中取消勾选的命令候选，例如 `skip_commands = ["eslint"]`。
+- `commit_msg` 保存「通用约束」页的提交标题检查选项。设为 `true` 时，`init` 会接入 Git `commit-msg` 钩子，新克隆也可用 `init --yes` 沿用该设置。设为 `false` 时，`init` 会撤销自己安装且仍保持原样的钩子。未设置时，新项目默认不勾选。
 
 ## `[hook]`
 

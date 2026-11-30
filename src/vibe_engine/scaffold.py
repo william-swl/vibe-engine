@@ -116,6 +116,63 @@ def _shared_hook(root: Path) -> list[str]:
     return [line]
 
 
+def _commit_message_gate(state: install_state.InstallState) -> list[str]:
+    root = state.root
+    key = install_state.SHARED_COMMIT_MSG
+    note = ""
+    if not (root / ".git").exists():
+        note = "`git init` 后重新运行 `vibe-engine init` 启用检查。"
+    else:
+        configured = git(root, "config", "--get", "core.hooksPath")
+        if configured.returncode == 1 and not (root / ".pre-commit-config.yaml").exists():
+            key = install_state.LOCAL_COMMIT_MSG
+        elif configured.returncode != 0 or configured.stdout.strip() != ".githooks":
+            if (root / ".pre-commit-config.yaml").exists():
+                note = "请将 `.githooks/commit-msg` 配为 pre-commit 的本地条目，设置 `stages: [commit-msg]`，并运行 `pre-commit install --hook-type commit-msg`。"
+            else:
+                note = "请将 `.githooks/commit-msg` 接入当前使用的 Git 钩子目录。"
+    try:
+        hook = install_state.target(root, key)
+        existing = install_state.snapshot(hook)
+    except ConfigError as error:
+        return [f"提交消息检查：{error}"]
+    if hook is None:
+        return ["提交消息检查：找不到 Git 钩子目录。"]
+    content = _template("commit-msg")
+    if existing is not None and existing.text != content:
+        return [f"提交消息检查：保留已有 {hook}，请核对它是否已实现所需校验。"]
+    if existing is None or not existing.mode & 0o111:
+        with state.track(key):
+            write_atomic(hook, content, mode=0o755)
+    label = key if key == install_state.SHARED_COMMIT_MSG else str(hook)
+    return [f"提交消息检查：{'已生成' if note else '已启用'} {label}。", *([note] if note else [])]
+
+
+def _remove_commit_message_gate(state: install_state.InstallState) -> list[str]:
+    lines = []
+    for key in (install_state.SHARED_COMMIT_MSG, install_state.LOCAL_COMMIT_MSG):
+        history = state.changes.get(key)
+        if not history:
+            continue
+        try:
+            hook = install_state.target(state.root, key)
+            current = install_state.snapshot(hook)
+        except ConfigError as error:
+            lines.append(f"提交消息检查：{error}")
+            continue
+        if hook is None:
+            continue
+        if current == history[-1].after:
+            install_state.replace(hook, history[0].before)
+            lines.append(f"提交消息检查：已撤销对 {hook} 的安装。")
+        elif current is not None and current != history[0].before:
+            lines.append(f"提交消息检查：保留安装后修改过的 {hook}，请手动核对。")
+            continue
+        del state.changes[key]
+        state.save()
+    return lines
+
+
 def _active_hooks(root: Path) -> tuple[Path, list[str]] | None:
     located = git(root, "rev-parse", "--git-path", "hooks")
     if located.returncode != 0 or not located.stdout.strip():
@@ -277,8 +334,13 @@ def apply_init(
         lines += _agent_gates(root, agents)
     with state.track(install_state.SHARED_HOOK):
         lines += _commit_gate(root, state)
+    config = load_config(root)
+    if config.init_commit_msg is True:
+        lines += _commit_message_gate(state)
+    elif config.init_commit_msg is False:
+        lines += _remove_commit_message_gate(state)
     with state.track(install_state.WORKFLOW):
-        lines += _ci_gate(load_config(root), install_spec, force)
+        lines += _ci_gate(config, install_spec, force)
     for agent in agents:
         for name in agents_mod.SKILL_NAMES:
             skill = agents_mod.skill_path(agent, name)

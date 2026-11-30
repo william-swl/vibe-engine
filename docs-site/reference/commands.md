@@ -32,7 +32,7 @@ flowchart TD
 | `--package 名称` | 指定安装 Mypy 的 uv 工作区成员 |
 | `--with-mypy --dry-run` | 预览配置和依赖安装命令 |
 
-终端依次显示 Python、Shell 和 JS/TS 中适用于仓库的规则页。已有配置会显示当前勾选项。↑/↓ 移动，空格勾选，Enter 下一页或确认，Esc 返回，Ctrl+C 取消。启用 ESLint 和 TypeScript 检查会复用仓库已有脚本，按命令的退出码判断结果。交互模式下，如果存在需要执行的仓库命令且未传 `--no-commands`，会在运行前列出命令清单并请求确认。
+终端先显示「通用约束」，可选择 Git 提交标题检查、禁止普通注释、禁止就地屏蔽检查、Docstring 模式和循环导入检查。随后显示适用于仓库的 Python、Shell 和 JS/TS 规则页。已有配置会显示当前勾选项。↑/↓ 移动，空格选择，Enter 下一页或确认，Esc 返回，Ctrl+C 取消。启用 ESLint 和 TypeScript 检查会复用仓库已有脚本，按命令的退出码判断结果。交互模式下，如果存在需要执行的仓库命令且未传 `--no-commands`，会在运行前列出命令清单并请求确认。
 
 `init` 会创建或更新：
 
@@ -56,6 +56,10 @@ flowchart TD
     - `.githooks/pre-commit` 只有在不存在、或内容和引擎生成的完全一致时才会被写入；里面有你自己加的命令就原样保留。
     - 仓库在 `.git/hooks` 里已有可执行的钩子时，不改 `core.hooksPath`（改了会停用它们），而是把提交检查装进 `.git/hooks/pre-commit`；那里已有 pre-commit 就不动，只提示手动加一行。
     - `core.hooksPath` 写在 `.git/config` 里，不随仓库同步，**每个新克隆需重新运行 `vibe-engine init`**。
+
+运行 `vibe-engine init`，在「通用约束」页勾选「校验 Git 提交标题」即可启用检查。选项默认不勾选，确认后保存到 `engine.toml`。格式为 `type(scope): 摘要`，`(scope)` 可省略。类型可以是 `feat`、`fix`、`docs`、`refactor`、`test`、`chore`、`revert`。例如 `fix(cli): 修复空配置导致的启动失败`。Git 自动生成的标题也要符合此格式，例如回滚时可以用 `git revert -e` 将标题改为 `revert: 撤销某项改动`。
+
+检查失败时，Git 会拒绝提交，并在错误输出中显示格式和示例。已有 `commit-msg` 会保留。使用自定义钩子目录或 pre-commit 框架时，按 `init` 输出的提示接入生成的脚本。
 
 ### uninstall
 

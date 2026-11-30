@@ -127,7 +127,7 @@ def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | N
     return current
 
 
-def _restore_hooks_path(root: Path, shared: state.Snapshot | None, *, unknown: bool) -> tuple[bool, str]:
+def _restore_hooks_path(root: Path, updates: dict[str, tuple[Path, state.Snapshot | None]]) -> tuple[bool, str]:
     if not (root / ".git").exists():
         return False, "保留 core.hooksPath：找不到接入时的 Git 仓库。"
     current = git(root, "config", "--local", "--get-all", "core.hooksPath")
@@ -136,13 +136,18 @@ def _restore_hooks_path(root: Path, shared: state.Snapshot | None, *, unknown: b
     if current.returncode != 0 or current.stdout != ".githooks\n":
         return False, "保留 core.hooksPath：它已变更或无法读取。"
     folder = root / ".githooks"
-    custom = shared is not None and shared.text != scaffold.GIT_HOOK and bool(shared.mode & 0o111)
-    if unknown or folder.is_symlink():
+    if folder.is_symlink():
         return False, "保留 core.hooksPath：无法确认 .githooks 中的钩子可以停用。"
-    if custom or (folder.is_dir() and any(
-        path.name != "pre-commit" and not path.name.endswith(".sample") and path.is_file() and os.access(path, os.X_OK)
-        for path in folder.iterdir()
-    )):
+    try:
+        shared = updates[state.SHARED_HOOK][1] if state.SHARED_HOOK in updates else state.snapshot(state.target(root, state.SHARED_HOOK))
+    except ConfigError:
+        return False, "保留 core.hooksPath：无法确认 .githooks 中的钩子可以停用。"
+    custom = shared is not None and shared.text != scaffold.GIT_HOOK and bool(shared.mode & 0o111)
+    remaining = (path for path in folder.iterdir() if path.name != "pre-commit" and not path.name.endswith(".sample")) if folder.is_dir() else ()
+    removed = {path for path, desired in updates.values() if desired is None or not desired.mode & 0o111}
+    restored = {path for key, (path, desired) in updates.items()
+                if key == state.SHARED_COMMIT_MSG and desired is not None and desired.mode & 0o111}
+    if custom or restored or any(path not in removed and path.is_file() and os.access(path, os.X_OK) for path in remaining):
         return False, "保留 core.hooksPath：.githooks 中还有其他可执行钩子。"
     return True, "撤销本地 Git 配置 core.hooksPath = .githooks"
 
@@ -198,14 +203,7 @@ def _uninstall(root: Path, *, apply: bool, purge: bool) -> list[str]:
             lines.append(f"保留 {key}：无法确认是生成文件。")
     restore = False
     if recorded and recorded.hooks_path:
-        shared = updates[state.SHARED_HOOK][1] if state.SHARED_HOOK in updates else None
-        unknown = False
-        if state.SHARED_HOOK not in updates:
-            try:
-                shared = state.snapshot(state.target(root, state.SHARED_HOOK))
-            except ConfigError:
-                unknown = True
-        restore, message = _restore_hooks_path(root, shared, unknown=unknown)
+        restore, message = _restore_hooks_path(root, updates)
         if message:
             lines.append(message)
         if restore or not message:
@@ -229,7 +227,7 @@ def _uninstall(root: Path, *, apply: bool, purge: bool) -> list[str]:
             if desired != current:
                 updates[state.IGNORE] = (path, desired)
     for key, (path, desired) in updates.items():
-        label = str(path) if key == state.LOCAL_HOOK else key
+        label = str(path) if key in state.LOCAL_HOOKS else key
         lines.append(f"{'删除' if desired is None else '还原或清理'} {label}")
     if not updates and not restore:
         lines.append("没有可自动移除的接入内容。")

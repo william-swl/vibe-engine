@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import baseline, detect, init_toml, loosening, onboarding
 from .checks import mypy
-from .config import DEFAULT_RUFF_SELECT, SHELLCHECK_SEVERITIES, Config, ConfigError, parse_config, tomllib
+from .config import DEFAULT_RUFF_SELECT, DOCSTRING_MODES, SHELLCHECK_SEVERITIES, Config, ConfigError, parse_config, tomllib
 from .files import discover, python_stubs, write_atomic
 from .runner import collect_full
 
@@ -43,6 +43,7 @@ class Option:
     active: bool
     recommended: bool = False
     locked: bool = False
+    group: str = ""
 
 
 def _covered(code: str, selectors: tuple[str, ...]) -> bool:
@@ -72,7 +73,15 @@ def _has_async(root: Path, files: list[str]) -> bool:
 
 def pages(config: Config, candidates: dict[str, detect.Candidate], fresh: bool, explicit_mypy: bool) -> list[tuple[str, list[Option]]]:
     found = discover(config)
-    result = []
+    docstring_labels = ("允许", "仅允许公开接口", "全部禁止")
+    result = [("通用约束", [
+        Option("commit_msg", "校验 Git 提交标题（Conventional Commits）", config.init_commit_msg is True),
+        Option("comment_ban", "禁止普通注释（comment_ban）", config.comment_ban),
+        Option("no_suppression", "禁止就地屏蔽检查（no_suppression）", config.no_suppression),
+        *(Option(f"docstrings-{mode}", f"Docstring · {label}", config.docstrings == mode, group="docstrings")
+          for mode, label in zip(DOCSTRING_MODES, docstring_labels, strict=True)),
+        Option("cycles", "检查循环导入（Python 和 JS / TS）", config.import_cycles),
+    ])]
     pytest = "pytest" in candidates
     typed = explicit_mypy or config.mypy.enabled or (detect.has_mypy_config(config.root) and bool(mypy.version(config)))
     python = found.get("python", [])
@@ -88,7 +97,6 @@ def pages(config: Config, candidates: dict[str, detect.Candidate], fresh: bool, 
         options += [
             Option("mypy", "Mypy 类型检查", config.mypy.enabled, typed, explicit_mypy or (not typed and not config.mypy.command)),
             Option("python-tests", "测试完整性（pytest 的 skip 和 xfail）", _preset_active(config, PYTHON_TEST), pytest),
-            Option("cycles", "循环导入（同时检查 Python 和 JS）", config.import_cycles),
         ]
         result.append(("Python", options))
     if found.get("shell"):
@@ -145,7 +153,8 @@ def _choose(choices: list[tuple[str, list[Option]]], selected: set[str]) -> None
         lines = []
         for index, option in enumerate(choices[current][1]):
             focused = index == cursors[current]
-            marker = "[x]" if option.key in selected else "[ ]"
+            checked = option.key in selected
+            marker = ("(●)" if checked else "( )") if option.group else ("[x]" if checked else "[ ]")
             lock = " · 由项目配置管理或当前不可用" if option.locked else ""
             style = ("reverse " if focused else "") + ("fg:ansibrightblack" if option.locked else "")
             lines.append((style, f"{'›' if focused else ' '} {marker} {option.label}{lock}"))
@@ -166,7 +175,12 @@ def _choose(choices: list[tuple[str, list[Option]]], selected: set[str]) -> None
     @keys.add(" ")
     def toggle(event: KeyPressEvent) -> None:
         option = choices[current][1][cursors[current]]
-        if not option.locked:
+        if option.locked:
+            return
+        if option.group:
+            selected.difference_update(item.key for item in choices[current][1] if item.group == option.group)
+            selected.add(option.key)
+        else:
             selected.symmetric_difference_update((option.key,))
 
     @keys.add("enter")
@@ -214,7 +228,9 @@ def select(
         for option in options:
             if fresh and option.key in ("eslint", "typecheck") and option.recommended and option.key not in selected:
                 changes[option.key] = False
-    notes = [f"{'启用' if changes[option.key] else '关闭'} {title} · {option.label}" for title, options in choices for option in options if option.key in changes]
+    notes = [f"{'启用' if changes[option.key] else '关闭'} {title} · {option.label}"
+             for title, options in choices for option in options
+             if option.key in changes and (not option.group or changes[option.key])]
     skip = tuple(option.key for _, options in choices for option in options if option.key in ("eslint", "typecheck") and option.key not in selected)
     updated = _apply(text, config, candidates, changes)
     return updated, "mypy" in selected or explicit_mypy, skip, notes
@@ -285,8 +301,16 @@ def _apply(text: str, config: Config, candidates: dict[str, detect.Candidate], c
             refs = [item for item in refs if item != ref]
     if refs != list(config.extends):
         text = init_toml.set_key(text, "", "extends", refs)
+    for key in ("comment_ban", "no_suppression"):
+        if key in changes:
+            text = init_toml.set_key(text, "rules", key, changes[key])
+    for mode in DOCSTRING_MODES:
+        if changes.get(f"docstrings-{mode}"):
+            text = init_toml.set_key(text, "rules", "docstrings", mode)
     if "cycles" in changes:
         text = init_toml.set_key(text, "rules", "import_cycles", "on" if changes["cycles"] else "off")
+    if "commit_msg" in changes:
+        text = init_toml.set_key(text, "init", "commit_msg", changes["commit_msg"])
     if "mypy" in changes and ("mypy" in tomllib.loads(text) or not changes["mypy"]):
         text = init_toml.set_key(text, "mypy", "enabled", changes["mypy"])
     skipped = list(config.init_skip_commands)
@@ -321,7 +345,8 @@ def record_loosening(text: str, before: Config) -> str:
 def save_changes(path: Path, original: str, text: str, before: Config, after: Config, record_baseline: bool) -> list[str]:
     stored = baseline.load(before.root) if record_baseline else None
     additions = None
-    active = replace(after, commands=before.commands, init_skip_commands=before.init_skip_commands, loosened=before.loosened)
+    active = replace(after, commands=before.commands, init_skip_commands=before.init_skip_commands,
+                     init_commit_msg=before.init_commit_msg, loosened=before.loosened)
     if stored is not None and active != before:
         previous = collect_full(before, with_mypy=False)
         current = collect_full(after, with_mypy=after.mypy.enabled and not before.mypy.enabled)

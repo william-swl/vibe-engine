@@ -233,6 +233,7 @@ class Config:
     commands: tuple[Command, ...]
     shellcheck_enable: tuple[str, ...] = ()
     init_skip_commands: tuple[str, ...] = ()
+    init_commit_msg: bool | None = None
     import_cycles: bool = False
     frozen: tuple[Frozen, ...] = ()
     mypy: Mypy = Mypy()
@@ -639,7 +640,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
     _known(ruff, {"enabled", "select", "extend_select"}, "[ruff]")
     _known(shellcheck, {"enabled", "severity", "enable"}, "[shellcheck]")
     init = _table(data, "init")
-    _known(init, {"skip_commands"}, "[init]")
+    _known(init, {"skip_commands", "commit_msg"}, "[init]")
     _known(hook, {"autofix", "receipt", "on_edit"}, "[hook]")
     receipt = hook.get("receipt", "changes")
     if receipt not in RECEIPT_MODES:
@@ -716,6 +717,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
         shellcheck_severity=severity,
         shellcheck_enable=_strings(shellcheck, "enable", (), "[shellcheck]"),
         init_skip_commands=_strings(init, "skip_commands", (), "[init]"),
+        init_commit_msg=_flag(init, "commit_msg", False, "[init]") if "commit_msg" in init else None,
         comment_exclude=_strings(rules, "comment_exclude", (), "[rules]"),
         hook_autofix=_flag(hook, "autofix", False, "[hook]"),
         hook_receipt=receipt,

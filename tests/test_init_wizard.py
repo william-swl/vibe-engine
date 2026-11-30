@@ -96,14 +96,14 @@ def test_existing_wizard_preserves_unchanged_file_and_only_baselines_new_rules(r
     output = capsys.readouterr().out
     assert "首次检查" in output
 
-    with _keys(monkeypatch, ENTER * 3):
+    with _keys(monkeypatch, ENTER * 4):
         assert _init(repo, "--no-commands") == 0
     assert path.read_bytes() == original
     capsys.readouterr()
 
     repo.write("sample.py", "import os\nbreakpoint()\n")
     repo.write("sample.ts", "const value = input as any;\n")
-    with _keys(monkeypatch, ESC + DOWN * 2 + " " + ENTER + ESC + ENTER * 2 + UP + " " + ENTER):
+    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER + ESC + ENTER * 2 + UP + " " + ENTER):
         assert _init(repo, "--no-commands") == 1
     config = load_config(repo.root)
     assert config.ruff_select == (*DEFAULT_RUFF_SELECT, "I001")
@@ -116,7 +116,7 @@ def test_existing_wizard_preserves_unchanged_file_and_only_baselines_new_rules(r
     assert "ruff:F401" in output
     assert rules_verify.verify(config) == []
 
-    with _keys(monkeypatch, DOWN * 2 + " " + ENTER * 3, "仓库已由调试器管理断点"):
+    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER * 3, "仓库已由调试器管理断点"):
         assert _init(repo, "--no-commands") == 1
     config = load_config(repo.root)
     assert config.ruff_extend_select == ()
@@ -160,6 +160,32 @@ def test_init_explains_how_to_exempt_tests_from_signature_checks(repo, capsys):
     assert "接入完整。" not in output
 
 
+def test_general_constraints_save_choices_and_toggle_the_commit_hook(repo, monkeypatch, capsys):
+    repo.git("init", "-q")
+    with _keys(monkeypatch, " " + DOWN + " " + DOWN + " " + DOWN * 2 + " " + DOWN + " " + ENTER):
+        assert _init(repo, "--no-commands") == 0
+
+    config = load_config(repo.root)
+    assert config.init_commit_msg is True
+    assert config.comment_ban
+    assert not config.no_suppression
+    assert config.docstrings == "ban"
+    hook = repo.root / ".githooks/commit-msg"
+    assert hook.is_file()
+    assert "通用约束" in capsys.readouterr().out
+
+    assert _init(repo, "--yes", "--no-commands") == 0
+    assert hook.is_file()
+    with _keys(monkeypatch, " " + DOWN * 4 + " " + ENTER, "项目允许公开接口文档"):
+        assert _init(repo, "--no-commands") == 0
+    config = load_config(repo.root)
+    assert config.init_commit_msg is False
+    assert config.docstrings == "public"
+    assert config.loosened[0].what == "rules.docstrings 放宽为 public"
+    assert not hook.exists()
+    assert (repo.root / ".githooks/pre-commit").is_file()
+
+
 def test_roundtrip_edits_only_the_selected_key():
     source = 'paths = ["src"]\n[ruff]\nextend_select = [\n  "T100",\n] # editor note\n[hook]\nautofix = false'
     changed = init_toml.set_key(source, "ruff", "extend_select", ["T100", "S110"])
@@ -177,7 +203,7 @@ def test_eslint_can_be_enrolled_removed_and_reenabled(repo, monkeypatch, capsys)
     assert [item.name for item in load_config(repo.root).commands] == ["eslint"]
     assert "命令 1/1 通过" in capsys.readouterr().out
 
-    with _keys(monkeypatch, " " + ENTER, "项目暂时停用此命令"):
+    with _keys(monkeypatch, ENTER + " " + ENTER, "项目暂时停用此命令"):
         assert _init(repo, "--no-commands") == 0
     config = load_config(repo.root)
     assert not config.commands
@@ -185,7 +211,7 @@ def test_eslint_can_be_enrolled_removed_and_reenabled(repo, monkeypatch, capsys)
     assert _init(repo, "--yes") == 0
     assert not load_config(repo.root).commands
 
-    with _keys(monkeypatch, " " + ENTER, "y"):
+    with _keys(monkeypatch, ENTER + " " + ENTER, "y"):
         assert _init(repo) == 0
     config = load_config(repo.root)
     assert [item.name for item in config.commands] == ["eslint"]

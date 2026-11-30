@@ -193,6 +193,20 @@ init_flow() {
 	cp engine.toml "$WORK/engine-before"
 	"$CE" init --agents claude --with-mypy >/dev/null
 	cmp engine.toml "$WORK/engine-before"
+	test ! -e .githooks/commit-msg
+	printf '\n[init]\ncommit_msg = true\n' >>engine.toml
+	"$CE" init --agents claude --no-commands >"$WORK/out"
+	expect_text '已启用 .githooks/commit-msg' "$WORK/out"
+	test -x .githooks/commit-msg
+	git config user.name Test
+	git config user.email test@example.invalid
+	git config commit.gpgsign false
+	git add a.py tests mypy.ini pytest.ini engine.toml .engine/baseline.json
+	expect_fail git commit --allow-empty -m '修复启动' -m 'fix: 正文不能代替标题'
+	expect_text 'fix(cli): 处理空配置导致的启动失败' "$WORK/out"
+	expect_fail git rev-parse --verify HEAD
+	git commit --allow-empty -m 'fix(cli): 修复启动' >"$WORK/out"
+	test "$(git log -1 --format=%s)" = 'fix(cli): 修复启动'
 	mkdir "$WORK/explicit"
 	cd "$WORK/explicit"
 	git init -q
@@ -217,7 +231,9 @@ uninstall_flow() {
 	cp .claude/settings.json "$WORK/settings-before"
 	printf 'x = 1\n' >a.py
 	"$CE" init --agents claude --baseline >"$WORK/out"
+	printf '\n[init]\ncommit_msg = true\n' >>engine.toml
 	"$CE" init --agents claude >"$WORK/out"
+	test -x .githooks/commit-msg
 	workflow=.github/workflows/vibe-engine.yml
 	printf 'name: custom\n' >.github/workflows/ci.yml
 	cp .claude/settings.json "$WORK/settings-installed"
@@ -232,6 +248,7 @@ uninstall_flow() {
 	cmp .claude/settings.json "$WORK/settings-before"
 	test ! -e "$workflow"
 	test ! -e .githooks/pre-commit
+	test ! -e .githooks/commit-msg
 	test ! -e .claude/skills/verify-feature/SKILL.md
 	expect_fail git config --get core.hooksPath
 	test -s engine.toml
