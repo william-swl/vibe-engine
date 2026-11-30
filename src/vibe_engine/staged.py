@@ -138,6 +138,25 @@ def _index_relative(path: Path, git_root: Path) -> Path | None:
     return None
 
 
+def _snapshot_config(
+    root: Path, git_root: Path, folder: Path, inner: Path, config: Config | None, paths: tuple[str, ...]
+) -> Config:
+    def read_shared(ref: str, _: Path) -> str | None:
+        if ref.startswith(PRESET_PREFIX):
+            return _read_shared(ref, root)
+        relative = _index_relative(Path(os.path.abspath(shared_path(ref, root))), git_root)
+        if relative is None:
+            return _read_shared(ref, root)
+        exported_path = folder / relative
+        return exported_path.read_text(encoding="utf-8") if exported_path.is_file() else None
+
+    if (inner / CONFIG_NAME).is_file():
+        return replace(load_config(inner, reader=read_shared), staged_paths=paths)
+    if config is not None:
+        return replace(load_config(root, reader=read_shared), root=inner.resolve(), staged_paths=paths)
+    raise ConfigError("暂存区里没有 engine.toml，工作区里的也无法解析")
+
+
 @contextmanager
 def snapshot(root: Path, config: Config | None) -> Iterator[Exported]:
     found = Exported()
@@ -173,21 +192,7 @@ def snapshot(root: Path, config: Config | None) -> Iterator[Exported]:
             ledger.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / BASELINE_NAME, ledger)
 
-        def read_shared(ref: str, _: Path) -> str | None:
-            if ref.startswith(PRESET_PREFIX):
-                return _read_shared(ref, root)
-            relative = _index_relative(Path(os.path.abspath(shared_path(ref, root))), git_root)
-            if relative is None:
-                return _read_shared(ref, root)
-            exported_path = folder / relative
-            return exported_path.read_text(encoding="utf-8") if exported_path.is_file() else None
-
-        if (inner / CONFIG_NAME).is_file():
-            found.config = replace(load_config(inner, reader=read_shared), staged_paths=paths)
-        elif config is not None:
-            found.config = replace(load_config(root, reader=read_shared), root=inner.resolve(), staged_paths=paths)
-        else:
-            raise ConfigError("暂存区里没有 engine.toml，工作区里的也无法解析")
+        found.config = _snapshot_config(root, git_root, folder, inner, config, paths)
         _link_ignored(root, inner)
         found.warnings = workspace_warnings(root)
         found.seconds = time.monotonic() - started

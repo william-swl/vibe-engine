@@ -5,20 +5,24 @@ import shlex
 import shutil
 import subprocess
 import textwrap
+from pathlib import Path
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import events, fixing, rules_table, staged, stats, webreport
 from vibe_engine.cli import main
 from vibe_engine.config import load_config
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
-def test_the_rules_table_default_text_lists_builtin_and_declared_rules(repo, capsys):
+def test_the_rules_table_default_text_lists_builtin_and_declared_rules(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(
         'languages = ["python", "shell"]\n[rules]\ncomment_ban = true\ndocstrings = "public"\n[ruff]\nselect = "repo"\n'
         + '[[banned]]\napi = "time.sleep"\nwhy = "slow"\ninstead = "wait"\n'
@@ -32,7 +36,10 @@ def test_the_rules_table_default_text_lists_builtin_and_declared_rules(repo, cap
     assert rows["ruff:*"].blocked == 1 and rows["banned:time.sleep"].last_blocked
 
 
-def test_the_event_log_is_trimmed_when_it_grows_and_skips_damaged_lines(repo, monkeypatch):
+def test_the_event_log_is_trimmed_when_it_grows_and_skips_damaged_lines(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(events, "MAX_BYTES", 2000)
     monkeypatch.setattr(events, "KEEP_LINES", 5)
     for index in range(100):
@@ -43,18 +50,22 @@ def test_the_event_log_is_trimmed_when_it_grows_and_skips_damaged_lines(repo, mo
     assert [event["outcome"] for event in events.load(repo.root)] == ["pass", "block-1"]
 
 
-def test_a_directory_that_is_not_a_git_repository_never_needs_a_snapshot(tmp_path):
+def test_a_directory_that_is_not_a_git_repository_never_needs_a_snapshot(tmp_path: Path) -> None:
     assert not staged.needs_snapshot(tmp_path)
 
 
-def test_a_failed_export_stops_the_commit_check(repo, monkeypatch, capsys):
+def test_a_failed_export_stops_the_commit_check(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(NO_RUFF)
     repo.write("a.py", "x = 1\n")
     repo.commit_all()
     repo.write("a.py", "x = 2\n")
     real = staged.git
 
-    def failing(root, *args):
+    def failing(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         if args and args[0] == "checkout-index":
             return subprocess.CompletedProcess(args, 1, "", "boom")
         return real(root, *args)
@@ -64,7 +75,7 @@ def test_a_failed_export_stops_the_commit_check(repo, monkeypatch, capsys):
     assert "无法导出暂存区：boom" in capsys.readouterr().err
 
 
-def test_the_snapshot_carries_a_baseline_that_is_not_staged_yet(repo):
+def test_the_snapshot_carries_a_baseline_that_is_not_staged_yet(repo: Repo) -> None:
     repo.configure(NO_RUFF)
     repo.write("a.py", "x = 1\n")
     repo.commit_all()
@@ -76,7 +87,7 @@ def test_the_snapshot_carries_a_baseline_that_is_not_staged_yet(repo):
     assert not exported.config.root.exists()
 
 
-def test_the_trial_report_counts_released_runs_per_week(repo):
+def test_the_trial_report_counts_released_runs_per_week(repo: Repo) -> None:
     repo.configure(NO_RUFF)
     history = [
         {"at": f"2026-11-{day:02d}T10:00:00+00:00", "outcome": "released", "session": f"s{day}", "rules": {}, "fixed": {}}
@@ -88,7 +99,7 @@ def test_the_trial_report_counts_released_runs_per_week(repo):
     assert stats._week("not a date") == "not a date"
 
 
-def test_a_project_in_a_subdirectory_of_a_larger_repo_uses_the_staged_snapshot(repo):
+def test_a_project_in_a_subdirectory_of_a_larger_repo_uses_the_staged_snapshot(repo: Repo) -> None:
     project = repo.root / "services" / "api"
     project.mkdir(parents=True)
     (project / "engine.toml").write_text("[rules]\ncomment_ban = true\n" + NO_RUFF, encoding="utf-8")
@@ -111,7 +122,7 @@ NODE = shutil.which("node")
 
 
 @pytest.mark.skipif(NODE is None, reason="没有 node，跳过页面脚本的测试")
-def test_the_page_script_assembles_fix_commands_from_the_python_template(tmp_path):
+def test_the_page_script_assembles_fix_commands_from_the_python_template(tmp_path: Path) -> None:
     page = webreport.TEMPLATE.read_text(encoding="utf-8")
     start = page.index("function quote(")
     quote = page[start : page.index("\n", start)]
@@ -138,7 +149,7 @@ def test_the_page_script_assembles_fix_commands_from_the_python_template(tmp_pat
 
 
 @pytest.mark.skipif(NODE is None, reason="没有 node，跳过页面脚本的测试")
-def test_the_report_builds_a_scoped_docs_fix_command(repo):
+def test_the_report_builds_a_scoped_docs_fix_command(repo: Repo) -> None:
     names = ["-option.md", "a b.md", "it's.md"]
     paths = json.dumps([*names, "unselected.md"])
     repo.configure(NO_RUFF + f'[docs]\nenabled = true\nabsolute = "ban"\npaths = {paths}\n')
@@ -169,7 +180,7 @@ process.stdout.write(JSON.stringify(autoFixCommand("docs:absolute-link", [...ite
 
 
 @pytest.mark.skipif(NODE is None, reason="没有 node，跳过页面脚本的测试")
-def test_the_report_filter_offers_other_only_when_observed(repo):
+def test_the_report_filter_offers_other_only_when_observed(repo: Repo) -> None:
     repo.configure(NO_RUFF + '[docs]\nenabled = true\nabsolute = "ban"\n')
     repo.write("a.py", "x = 1  # comment\n")
     doc = repo.write("README.md", "[target](/target.md)\n")
@@ -205,7 +216,7 @@ process.stdout.write(JSON.stringify(options.map((option) => option.attrs.value))
 
 @pytest.mark.skipif(NODE is None, reason="没有 node，跳过页面脚本的测试")
 @pytest.mark.parametrize("recorded", [False, True])
-def test_report_routes_render_with_and_without_local_history(repo, tmp_path, recorded):
+def test_report_routes_render_with_and_without_local_history(repo: Repo, tmp_path: Path, recorded: bool) -> None:
     repo.configure(
         NO_RUFF + '[[command]]\nname = "flow"\nrun = "true"\nfiles = ["a.py"]\nverify = true\n'
         '[[banned]]\napi = "time.sleep"\nwhy = "slow"\ninstead = "use wait_until"\n'

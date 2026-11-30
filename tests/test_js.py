@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import jsresolve, rules_edit
 from vibe_engine.checks import jscomments
@@ -11,12 +11,13 @@ from vibe_engine.checks.shared import DEAD_CODE_MESSAGE, EXPLANATION_MESSAGE, MA
 from vibe_engine.cli import main
 from vibe_engine.config import BASELINE_NAME, ConfigError, load_config
 from vibe_engine.guard import run_guard
+from vibe_engine.model import Violation
 from vibe_engine.runner import collect, run_check
 
 JS = 'languages = ["js"]\n'
 
 
-def test_root_package_entries_and_relative_imports_use_repository_paths(repo):
+def test_root_package_entries_and_relative_imports_use_repository_paths(repo: Repo) -> None:
     repo.configure(JS)
     repo.write("package.json", json.dumps({"name": "workspace", "module": "../other/index.js", "main": "./index.js"}))
     resolver = jsresolve.Resolver(load_config(repo.root))
@@ -27,17 +28,17 @@ def test_root_package_entries_and_relative_imports_use_repository_paths(repo):
     assert not jsresolve.crosses(resolver, "./../other", "app.ts", ".")
 
 
-def violations_in(repo):
+def violations_in(repo: Repo) -> list[Violation]:
     violations, errors, _ = collect(load_config(repo.root))
     assert errors == []
     return violations
 
 
-def found(repo):
+def found(repo: Repo) -> list[tuple[str, str, int]]:
     return [(violation.rule, violation.path, violation.line) for violation in violations_in(repo)]
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
@@ -46,13 +47,13 @@ def banned(block: str) -> str:
 
 
 @pytest.mark.parametrize("name", ["a.ts", "a.tsx", "a.js", "a.jsx", "a.mjs", "a.cjs", "a.mts", "a.cts"])
-def test_every_extension_gets_comment_checks(repo, name):
+def test_every_extension_gets_comment_checks(repo: Repo, name: str) -> None:
     repo.configure(JS)
     repo.write(name, "const a = 1; // stray\n")
     assert found(repo) == [("engine:comment-ban", name, 1)]
 
 
-def test_directives_pass_and_suppressions_are_their_own_rule(repo):
+def test_directives_pass_and_suppressions_are_their_own_rule(repo: Repo) -> None:
     repo.configure(JS)
     repo.write(
         "a.ts",
@@ -85,14 +86,14 @@ def test_directives_pass_and_suppressions_are_their_own_rule(repo):
     ]
 
 
-def test_hashbang_is_not_a_comment_and_jsx_comments_are(repo):
+def test_hashbang_is_not_a_comment_and_jsx_comments_are(repo: Repo) -> None:
     repo.configure(JS)
     repo.write("a.ts", "#!/usr/bin/env node\nconst a = 1;\n")
     repo.write("b.tsx", "export const C = () => (\n  <div>\n    {/* jsx comment */}\n  </div>\n);\n")
     assert found(repo) == [("engine:comment-ban", "b.tsx", 3)]
 
 
-def test_messages_say_what_to_do(repo):
+def test_messages_say_what_to_do(repo: Repo) -> None:
     repo.configure(JS)
     repo.write("a.ts", "const a = 1;\n// TODO: retry\n// const old = compute(1);\n// explains the obvious\n")
     assert [violation.message for violation in violations_in(repo)] == [MARKER_MESSAGE, DEAD_CODE_MESSAGE, EXPLANATION_MESSAGE]
@@ -108,7 +109,7 @@ def test_messages_say_what_to_do(repo):
         ("explains the obvious", False),
     ],
 )
-def test_dead_code_heuristic(body, expected):
+def test_dead_code_heuristic(body: str, expected: bool) -> None:
     assert jscomments.is_dead_code(body) is expected
 
 
@@ -137,13 +138,13 @@ JSDOC = """\
         ("ban", [("engine:docstring-ban", 1), ("engine:docstring-ban", 6), ("engine:comment-ban", 11), ("engine:comment-ban", 13)]),
     ],
 )
-def test_docstring_modes_for_jsdoc(repo, mode, expected):
+def test_docstring_modes_for_jsdoc(repo: Repo, mode: str, expected: list[tuple[str, int]]) -> None:
     repo.configure(JS + f'[rules]\ndocstrings = "{mode}"\n')
     repo.write("a.ts", JSDOC)
     assert found(repo) == [(rule, "a.ts", row) for rule, row in expected]
 
 
-def test_toggles_and_allowed_patterns(repo):
+def test_toggles_and_allowed_patterns(repo: Repo) -> None:
     repo.write("a.ts", "// Copyright Example\nconst a = 1; // stray\nconst b = 2; // @ts-ignore\n")
     repo.configure(JS + '[rules]\nallow_comment_patterns = ["Copyright"]\n')
     assert found(repo) == [("engine:comment-ban", "a.ts", 2), ("engine:no-suppression", "a.ts", 3)]
@@ -151,7 +152,7 @@ def test_toggles_and_allowed_patterns(repo):
     assert found(repo) == []
 
 
-def test_banned_import_covers_every_import_form_and_subpaths(repo):
+def test_banned_import_covers_every_import_form_and_subpaths(repo: Repo) -> None:
     repo.configure(banned('import = "lodash"\n'))
     repo.write(
         "a.ts",
@@ -171,7 +172,7 @@ def test_banned_import_covers_every_import_form_and_subpaths(repo):
     assert found(repo) == [("banned:lodash", "a.ts", row) for row in range(1, 9)]
 
 
-def test_banned_import_names_only_hit_the_listed_specifiers(repo):
+def test_banned_import_names_only_hit_the_listed_specifiers(repo: Repo) -> None:
     repo.configure(banned('import = "react"\nnames = ["useEffect", "useLayoutEffect"]\n'))
     repo.write(
         "a.tsx",
@@ -185,7 +186,7 @@ def test_banned_import_names_only_hit_the_listed_specifiers(repo):
     assert found(repo) == [("banned:react.useEffect", "a.tsx", 1), ("banned:react.useLayoutEffect", "a.tsx", 2)]
 
 
-def test_banned_call_and_pattern_in_every_language_variant(repo):
+def test_banned_call_and_pattern_in_every_language_variant(repo: Repo) -> None:
     repo.configure(
         banned('call = "setTimeout"\n')
         + '[[banned]]\nlang = "js"\npattern = "new Date()"\nname = "bare-date"\nwhy = "untestable"\ninstead = "inject a clock"\n'
@@ -211,7 +212,7 @@ def boundary(source: str, forbidden: list[str]) -> str:
     return JS + f'[[boundary]]\nlang = "js"\nsource = "{source}"\nforbidden = [{quoted}]\nwhy = "layering"\ninstead = "go through packages/api-client"\n'
 
 
-def workspace(repo):
+def workspace(repo: Repo) -> None:
     repo.write("apps/web/package.json", '{"name": "@acme/web"}')
     repo.write("apps/api/package.json", '{"name": "@acme/api"}')
     repo.write("packages/db/package.json", '{"name": "@acme/db"}')
@@ -220,7 +221,7 @@ def workspace(repo):
     repo.write("apps/web/src/shared.ts", "export const shared = 1;\n")
 
 
-def test_boundary_resolves_relative_imports_workspace_names_and_forbidden_packages(repo):
+def test_boundary_resolves_relative_imports_workspace_names_and_forbidden_packages(repo: Repo) -> None:
     workspace(repo)
     repo.configure(boundary("apps/web", ["apps/api", "packages/db", "lodash"]))
     repo.write(
@@ -239,7 +240,7 @@ def test_boundary_resolves_relative_imports_workspace_names_and_forbidden_packag
     assert found(repo) == [("boundary:apps/web", "apps/web/src/page.ts", row) for row in (1, 2, 3, 4, 6)]
 
 
-def test_boundary_accepts_a_workspace_package_name_as_the_source(repo):
+def test_boundary_accepts_a_workspace_package_name_as_the_source(repo: Repo) -> None:
     workspace(repo)
     repo.configure(boundary("@acme/web", ["@acme/db"]))
     repo.write("apps/web/src/page.ts", 'import { db } from "../../../packages/db";\n')
@@ -247,7 +248,7 @@ def test_boundary_accepts_a_workspace_package_name_as_the_source(repo):
     assert found(repo) == [("boundary:@acme/web", "apps/web/src/page.ts", 1)]
 
 
-def test_boundary_follows_tsconfig_path_aliases_with_comments_and_extends(repo):
+def test_boundary_follows_tsconfig_path_aliases_with_comments_and_extends(repo: Repo) -> None:
     workspace(repo)
     repo.write("tsconfig.base.json", '{\n  // shared\n  "compilerOptions": {"baseUrl": ".", "paths": {"@db/*": ["packages/db/*"],},},\n}\n')
     repo.write("apps/web/tsconfig.json", '{"extends": "../../tsconfig.base.json"}')
@@ -262,7 +263,7 @@ def test_boundary_follows_tsconfig_path_aliases_with_comments_and_extends(repo):
     assert found(repo) == [("boundary:apps/api/src", "apps/api/src/own.ts", 1)]
 
 
-def test_boundary_covers_require_dynamic_and_export_from(repo):
+def test_boundary_covers_require_dynamic_and_export_from(repo: Repo) -> None:
     workspace(repo)
     repo.configure(boundary("apps/web", ["packages/db"]))
     repo.write(
@@ -272,12 +273,12 @@ def test_boundary_covers_require_dynamic_and_export_from(repo):
     assert found(repo) == [("boundary:apps/web", "apps/web/src/page.ts", row) for row in (1, 2, 3, 4)]
 
 
-def test_jsonc_loader_handles_comments_trailing_commas_and_strings():
+def test_jsonc_loader_handles_comments_trailing_commas_and_strings() -> None:
     text = '{\n  "a": "// not a comment", /* gone */ "b": [1, 2,], // tail\n}\n'
     assert jsresolve.loads_jsonc(text) == {"a": "// not a comment", "b": [1, 2]}
 
 
-def test_generated_and_vendored_files_are_skipped(repo):
+def test_generated_and_vendored_files_are_skipped(repo: Repo) -> None:
     repo.configure(JS)
     for name in ("dist/a.js", "node_modules/x/a.js", ".next/a.js", "coverage/a.js", "src/a.min.js"):
         repo.write(name, "const a = 1; // stray\n")
@@ -285,7 +286,7 @@ def test_generated_and_vendored_files_are_skipped(repo):
     assert found(repo) == [("engine:comment-ban", "src/kept.js", 1)]
 
 
-def test_syntax_errors_still_report_comments(repo):
+def test_syntax_errors_still_report_comments(repo: Repo) -> None:
     repo.configure(JS)
     repo.write("a.ts", "// before\nconst = ;;; function (((\n// after\n")
     assert [row for _, _, row in found(repo)] == [1, 3]
@@ -301,13 +302,13 @@ def test_syntax_errors_still_report_comments(repo):
         '[[banned]]\napi = "time.sleep"\nlang = "js"\nwhy = "w"\ninstead = "i"\n',
     ],
 )
-def test_invalid_js_rule_forms_are_rejected(repo, block):
+def test_invalid_js_rule_forms_are_rejected(repo: Repo, block: str) -> None:
     repo.configure(block)
     with pytest.raises(ConfigError):
         load_config(repo.root)
 
 
-def test_rule_ban_cli_writes_the_js_forms(repo):
+def test_rule_ban_cli_writes_the_js_forms(repo: Repo) -> None:
     repo.configure(JS)
     ban = ["rule", "ban", "--lang", "js", "--why", "bad", "--instead", "good"]
     assert cli(repo, *ban, "--import", "react", "--names", "useEffect", "--names", "useLayoutEffect") == 0
@@ -322,7 +323,7 @@ def test_rule_ban_cli_writes_the_js_forms(repo):
         rules_edit.add_banned(repo.root, None, "bad", "good", [], [], "js", call="x", names=["y"])
 
 
-def test_js_violations_go_through_the_baseline_and_record_ast_grep(repo):
+def test_js_violations_go_through_the_baseline_and_record_ast_grep(repo: Repo) -> None:
     repo.configure(JS)
     repo.write("a.ts", "const a = 1; // old\n")
     assert cli(repo, "baseline") == 0
@@ -334,7 +335,7 @@ def test_js_violations_go_through_the_baseline_and_record_ast_grep(repo):
     assert not result.ok and [violation.line for violation in result.new] == [2]
 
 
-def test_guard_allows_the_backlog_of_a_new_named_import_rule(repo):
+def test_guard_allows_the_backlog_of_a_new_named_import_rule(repo: Repo) -> None:
     repo.configure(JS)
     repo.write("a.tsx", 'import { useEffect } from "react";\n')
     cli(repo, "baseline")
@@ -348,7 +349,7 @@ def test_guard_allows_the_backlog_of_a_new_named_import_rule(repo):
     assert not run_guard(repo.root, "main")[0]
 
 
-def test_all_three_languages_run_together(repo):
+def test_all_three_languages_run_together(repo: Repo) -> None:
     repo.configure(NO_RUFF + "[shellcheck]\nenabled = false\n")
     repo.write("a.py", "x = 1  # stray\n")
     repo.write("run.sh", "echo a  # stray\n")
@@ -356,7 +357,7 @@ def test_all_three_languages_run_together(repo):
     assert [path for _, path, _ in found(repo)] == ["a.py", "a.ts", "run.sh"]
 
 
-def test_functional_js_comments_are_not_explanations(repo):
+def test_functional_js_comments_are_not_explanations(repo: Repo) -> None:
     repo.configure(JS)
     repo.write(
         "a.ts",
@@ -374,13 +375,13 @@ def test_functional_js_comments_are_not_explanations(repo):
     assert found(repo) == [("engine:comment-ban", "a.ts", 4)]
 
 
-def test_require_matches_static_literals_containing_trivia(repo):
+def test_require_matches_static_literals_containing_trivia(repo: Repo) -> None:
     repo.configure(banned('import = "lodash"\n'))
     repo.write("a.js", 'require ("lodash");\nrequire(/* note */ "lodash",);\nrequire("lodash" + "/fp");\n')
     assert [hit for hit in found(repo) if hit[0] == "banned:lodash"] == [("banned:lodash", "a.js", 1), ("banned:lodash", "a.js", 2)]
 
 
-def test_jsonc_trailing_commas_leave_quoted_content_unchanged():
+def test_jsonc_trailing_commas_leave_quoted_content_unchanged() -> None:
     from vibe_engine.jsresolve import loads_jsonc
 
     assert loads_jsonc('{"array": ["a,]", "b,}", /* comment */], "key,}": true,}') == {
@@ -388,7 +389,7 @@ def test_jsonc_trailing_commas_leave_quoted_content_unchanged():
     }
 
 
-def test_exact_tsconfig_alias_has_precedence_over_a_wildcard(repo):
+def test_exact_tsconfig_alias_has_precedence_over_a_wildcard(repo: Repo) -> None:
     from vibe_engine.jsresolve import Resolver
 
     repo.configure(NO_RUFF)

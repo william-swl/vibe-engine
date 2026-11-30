@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from os import stat_result
 from pathlib import Path
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import agents, codex_status, doctor, hook, scaffold
 from vibe_engine.cli import main
@@ -15,7 +16,7 @@ OFF = NO_RUFF + "[shellcheck]\nenabled = false\n"
 
 
 @pytest.fixture
-def homes(tmp_path, monkeypatch):
+def homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "home"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "claude"))
     monkeypatch.setenv("CODEX_HOME", str(home / "codex"))
@@ -29,14 +30,14 @@ def hooks_of(path: Path) -> list[dict]:
     return [entry for group in data["hooks"]["Stop"] for entry in group["hooks"]]
 
 
-def test_parse_agents():
+def test_parse_agents() -> None:
     assert agents.parse_agents(None) is None
     assert agents.parse_agents("codex, claude,codex") == ("codex", "claude")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"--agents 只能取 .*，收到：claude,gemini"):
         agents.parse_agents("claude,gemini")
 
 
-def test_detect_agents_follows_what_the_repo_already_has(repo):
+def test_detect_agents_follows_what_the_repo_already_has(repo: Repo) -> None:
     assert agents.detect_agents(repo.root) == ("claude", "codex")
     (repo.root / "CLAUDE.md").write_text("x", encoding="utf-8")
     assert agents.detect_agents(repo.root) == ("claude",)
@@ -44,7 +45,7 @@ def test_detect_agents_follows_what_the_repo_already_has(repo):
     assert agents.detect_agents(repo.root) == ("claude", "codex")
 
 
-def test_init_for_codex_only_writes_codex_files(repo):
+def test_init_for_codex_only_writes_codex_files(repo: Repo) -> None:
     lines = scaffold.init(repo.root, agents=("codex",))
     assert not (repo.root / ".claude").exists()
     [entry] = hooks_of(repo.root / ".codex" / "hooks.json")
@@ -53,7 +54,7 @@ def test_init_for_codex_only_writes_codex_files(repo):
     assert any("/hooks" in line and "设置 > 钩子" in line for line in lines)
 
 
-def test_init_for_claude_only_and_default_both(repo):
+def test_init_for_claude_only_and_default_both(repo: Repo) -> None:
     scaffold.init(repo.root, agents=("claude",))
     assert (repo.root / ".claude/skills/correction-to-rule/SKILL.md").is_file()
     assert hooks_of(repo.root / ".claude" / "settings.json")[0]["timeout"] == 120
@@ -64,7 +65,7 @@ def test_init_for_claude_only_and_default_both(repo):
     assert (fresh / ".claude/settings.json").is_file() and (fresh / ".codex/hooks.json").is_file()
 
 
-def test_init_keeps_other_hooks_is_repeatable_and_leaves_broken_files_alone(repo):
+def test_init_keeps_other_hooks_is_repeatable_and_leaves_broken_files_alone(repo: Repo) -> None:
     repo.write(".codex/hooks.json", json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}], "PreToolUse": []}}))
     scaffold.init(repo.root, agents=("codex",))
     scaffold.init(repo.root, agents=("codex",))
@@ -75,7 +76,11 @@ def test_init_keeps_other_hooks_is_repeatable_and_leaves_broken_files_alone(repo
     assert any("无法解析" in line for line in lines)
 
 
-def test_inaccessible_user_hooks_remain_unknown_and_unchanged(repo, homes, monkeypatch):
+def test_inaccessible_user_hooks_remain_unknown_and_unchanged(
+    repo: Repo,
+    homes: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path = agents.user_hook_file(agents.CODEX)
     path.parent.mkdir(parents=True)
     path.write_bytes(b"private")
@@ -83,12 +88,12 @@ def test_inaccessible_user_hooks_remain_unknown_and_unchanged(repo, homes, monke
     read_text = Path.read_text
     stat = Path.stat
 
-    def guarded_read(self, *args, **kwargs):
+    def guarded_read(self: Path, *args: str | None, **kwargs: str | None) -> str:
         if self == path:
             raise PermissionError("protected hooks")
         return read_text(self, *args, **kwargs)
 
-    def guarded_stat(self, *args, **kwargs):
+    def guarded_stat(self: Path, *args: bool, **kwargs: bool) -> stat_result:
         if self in (path, homes / ".local/bin/vibe-engine"):
             raise PermissionError("protected path")
         return stat(self, *args, **kwargs)
@@ -109,7 +114,7 @@ def test_inaccessible_user_hooks_remain_unknown_and_unchanged(repo, homes, monke
     assert agents.hook_state(repo.root / agents.HOOK_FILES[agents.CODEX]).present
 
 
-def test_install_hooks_writes_user_level_files_with_an_absolute_command(repo, homes):
+def test_install_hooks_writes_user_level_files_with_an_absolute_command(repo: Repo, homes: Path) -> None:
     stable = homes / ".local" / "bin" / "vibe-engine"
     stable.parent.mkdir(parents=True)
     stable.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -124,7 +129,11 @@ def test_install_hooks_writes_user_level_files_with_an_absolute_command(repo, ho
     assert all("已接入" in line for line in again if line.endswith("已接入"))
 
 
-def test_install_hooks_quotes_paths_with_spaces_and_supports_dry_run(repo, homes, monkeypatch):
+def test_install_hooks_quotes_paths_with_spaces_and_supports_dry_run(
+    repo: Repo,
+    homes: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     spaced = homes / "My Tools"
     stable = spaced / ".local" / "bin" / "vibe-engine"
     stable.parent.mkdir(parents=True)
@@ -135,7 +144,7 @@ def test_install_hooks_quotes_paths_with_spaces_and_supports_dry_run(repo, homes
     assert not (homes / "claude").exists() and any("试运行" in line for line in lines)
 
 
-def test_install_hooks_does_not_rewrite_an_existing_hook_with_another_command(homes):
+def test_install_hooks_does_not_rewrite_an_existing_hook_with_another_command(homes: Path) -> None:
     path = homes / "codex" / "hooks.json"
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "vibe-engine hook stop"}]}]}}), encoding="utf-8")
@@ -145,17 +154,21 @@ def test_install_hooks_does_not_rewrite_an_existing_hook_with_another_command(ho
     assert agents.hook_state(path, "UserPromptSubmit").present
 
 
-def test_install_hooks_command(homes, capsys):
+def test_install_hooks_command(homes: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["install-hooks", "--agents", "claude", "--dry-run"]) == 0
     assert "试运行" in capsys.readouterr().out and not (homes / "claude").exists()
     assert main(["install-hooks", "--agents", "gemini"]) == 2
 
 
-def payload(repo, **extra):
+def payload(repo: Repo, **extra: str | bool) -> str:
     return json.dumps({"cwd": str(repo.root), "session_id": "s1", **extra})
 
 
-def test_hook_prints_an_empty_json_object_when_nothing_blocks(repo, capsys, tmp_path):
+def test_hook_prints_an_empty_json_object_when_nothing_blocks(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
     repo.configure(OFF)
     repo.write("a.py", "x = 1\n")
     assert hook.stop(payload(repo)) == 0
@@ -164,7 +177,11 @@ def test_hook_prints_an_empty_json_object_when_nothing_blocks(repo, capsys, tmp_
     assert capsys.readouterr().out.strip() == "{}"
 
 
-def test_hook_output_is_brief_and_tells_the_agent_not_to_bypass(repo, capsys, monkeypatch):
+def test_hook_output_is_brief_and_tells_the_agent_not_to_bypass(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr("tempfile.tempdir", str(repo.root / "state"))
     (repo.root / "state").mkdir()
     repo.configure(OFF)
@@ -179,7 +196,11 @@ def test_hook_output_is_brief_and_tells_the_agent_not_to_bypass(repo, capsys, mo
     assert len(err) < 2500
 
 
-def test_hook_recognizes_the_agent_and_can_log_real_payloads(repo, monkeypatch, tmp_path):
+def test_hook_recognizes_the_agent_and_can_log_real_payloads(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     log = tmp_path / "hook.log"
     monkeypatch.setenv(hook.LOG_ENV, str(log))
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
@@ -192,7 +213,11 @@ def test_hook_recognizes_the_agent_and_can_log_real_payloads(repo, monkeypatch, 
     assert records[0]["outcome"] == "pass" and json.loads(records[0]["payload"])["turn_id"] == "t1"
 
 
-def test_doctor_reports_hooks_duplicates_and_unfindable_commands(repo, homes, monkeypatch):
+def test_doctor_reports_hooks_duplicates_and_unfindable_commands(
+    repo: Repo,
+    homes: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     repo.configure(OFF)
     repo.write("a.py", "x = 1\n")
     text = "\n".join(doctor.agent_lines(load_config(repo.root)))
@@ -231,7 +256,12 @@ CODEX_SESSION = {
 }
 
 
-def test_codex_background_suggestion_sessions_are_never_blocked(repo, monkeypatch, tmp_path, capsys):
+def test_codex_background_suggestion_sessions_are_never_blocked(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     log = tmp_path / "hook.log"
     monkeypatch.setenv(hook.LOG_ENV, str(log))
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
@@ -245,7 +275,12 @@ def test_codex_background_suggestion_sessions_are_never_blocked(repo, monkeypatc
     assert [json.loads(line)["outcome"] for line in log.read_text(encoding="utf-8").splitlines()] == ["background", "background"]
 
 
-def test_real_codex_sessions_still_block_and_then_pass(repo, monkeypatch, tmp_path, capsys):
+def test_real_codex_sessions_still_block_and_then_pass(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     repo.configure(OFF)
     repo.write("a.py", "x = 1\n")
@@ -260,7 +295,11 @@ def test_real_codex_sessions_still_block_and_then_pass(repo, monkeypatch, tmp_pa
     assert capsys.readouterr().out.strip() == "{}"
 
 
-def test_a_codex_session_without_a_transcript_but_with_a_normal_reply_is_still_checked(repo, monkeypatch, tmp_path):
+def test_a_codex_session_without_a_transcript_but_with_a_normal_reply_is_still_checked(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     repo.configure(OFF)
     repo.write("a.py", "x = 1\n")
@@ -271,29 +310,29 @@ def test_a_codex_session_without_a_transcript_but_with_a_normal_reply_is_still_c
     assert hook.stop(json.dumps(payload)) == hook.BLOCK
 
 
-def git_repo(repo, **files):
+def git_repo(repo: Repo, **files: str) -> None:
     repo.configure(OFF)
     for name, text in files.items():
         repo.write(name, text)
     repo.commit_all()
 
 
-def prompt_payload(repo, session="s9"):
+def prompt_payload(repo: Repo, session: str = "s9") -> str:
     return json.dumps({"cwd": str(repo.root), "session_id": session, "hook_event_name": "UserPromptSubmit"})
 
 
-def stop_payload(repo, session="s9", **extra):
+def stop_payload(repo: Repo, session: str = "s9", **extra: str | bool) -> str:
     return json.dumps({"cwd": str(repo.root), "session_id": session, "hook_event_name": "Stop", **extra})
 
 
 @pytest.fixture
-def state_dir(monkeypatch, tmp_path_factory):
+def state_dir(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> Path:
     folder = tmp_path_factory.mktemp("hook-state")
     monkeypatch.setattr("tempfile.tempdir", str(folder))
     return folder
 
 
-def baselined_repo(repo, **files):
+def baselined_repo(repo: Repo, **files: str) -> None:
     repo.configure(OFF)
     for name, text in files.items():
         repo.write(name, text)
@@ -301,7 +340,11 @@ def baselined_repo(repo, **files):
     repo.commit_all()
 
 
-def test_only_files_changed_during_the_turn_can_block(repo, state_dir, capsys):
+def test_only_files_changed_during_the_turn_can_block(
+    repo: Repo,
+    state_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     baselined_repo(repo, **{"user.py": "x = 1\n", "agent.py": "y = 1\n"})
     repo.write("user.py", "x = 1  # my own note\n")
     assert hook.prompt(prompt_payload(repo)) == 0
@@ -315,7 +358,11 @@ def test_only_files_changed_during_the_turn_can_block(repo, state_dir, capsys):
     assert "agent.py:2" in err and "user.py" not in err
 
 
-def test_a_turn_that_changes_nothing_never_blocks(repo, state_dir, capsys):
+def test_a_turn_that_changes_nothing_never_blocks(
+    repo: Repo,
+    state_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     baselined_repo(repo, **{"a.py": "x = 1\n"})
     repo.write("a.py", "x = 1  # written by the user before the turn\n")
     hook.prompt(prompt_payload(repo))
@@ -327,13 +374,13 @@ def test_a_turn_that_changes_nothing_never_blocks(repo, state_dir, capsys):
     assert events.load(repo.root)[-1]["outcome"] == "idle"
 
 
-def test_without_a_prompt_hook_every_uncommitted_file_counts(repo, state_dir):
+def test_without_a_prompt_hook_every_uncommitted_file_counts(repo: Repo, state_dir: Path) -> None:
     baselined_repo(repo, **{"a.py": "x = 1\n"})
     repo.write("a.py", "x = 1  # before the turn\n")
     assert hook.stop(stop_payload(repo, session="fresh")) == hook.BLOCK
 
 
-def test_files_committed_during_the_turn_are_still_checked(repo, state_dir):
+def test_files_committed_during_the_turn_are_still_checked(repo: Repo, state_dir: Path) -> None:
     baselined_repo(repo, **{"a.py": "x = 1\n"})
     hook.prompt(prompt_payload(repo))
     repo.write("a.py", "x = 1  # added and committed in the same turn\n")
@@ -341,7 +388,11 @@ def test_files_committed_during_the_turn_are_still_checked(repo, state_dir):
     assert hook.stop(stop_payload(repo)) == hook.BLOCK
 
 
-def test_without_a_baseline_the_hook_only_advises(repo, state_dir, capsys):
+def test_without_a_baseline_the_hook_only_advises(
+    repo: Repo,
+    state_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     git_repo(repo, **{"a.py": "x = 1\n"})
     hook.prompt(prompt_payload(repo))
     repo.write("a.py", "x = 1  # new\n")
@@ -350,7 +401,11 @@ def test_without_a_baseline_the_hook_only_advises(repo, state_dir, capsys):
     assert "还没有基线" in out["systemMessage"] and "vibe-engine baseline" in out["systemMessage"]
 
 
-def test_hook_does_not_trap_the_agent_when_a_checker_breaks_or_a_command_times_out(repo, state_dir, capsys):
+def test_hook_does_not_trap_the_agent_when_a_checker_breaks_or_a_command_times_out(
+    repo: Repo,
+    state_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(OFF + '[[command]]\nname = "slow"\nrun = "sleep 5"\ntimeout = 1\ngates = ["hook"]\n')
     repo.write("a.py", "x = 1\n")
     main(["baseline", "--root", str(repo.root)])
@@ -362,7 +417,11 @@ def test_hook_does_not_trap_the_agent_when_a_checker_breaks_or_a_command_times_o
     assert "超时" in json.loads(capsys.readouterr().out)["systemMessage"]
 
 
-def test_failing_command_output_reaches_the_agent_and_files_filter_skips_unrelated_turns(repo, state_dir, capsys):
+def test_failing_command_output_reaches_the_agent_and_files_filter_skips_unrelated_turns(
+    repo: Repo,
+    state_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(OFF + '[[command]]\nname = "tests"\nrun = "echo boom-detail; exit 1"\ngates = ["hook"]\nfiles = ["**/*.py"]\n')
     repo.write("a.py", "x = 1\n")
     repo.write("notes.md", "hello\n")
@@ -378,7 +437,11 @@ def test_failing_command_output_reaches_the_agent_and_files_filter_skips_unrelat
     assert "命令 tests 失败" in err and "boom-detail" in err
 
 
-def test_autofix_option_repairs_safe_violations_in_touched_files_before_checking(repo, state_dir, capsys):
+def test_autofix_option_repairs_safe_violations_in_touched_files_before_checking(
+    repo: Repo,
+    state_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure("[hook]\nautofix = true\n")
     repo.write("a.py", "x = 1\n")
     main(["baseline", "--root", str(repo.root)])
@@ -389,7 +452,11 @@ def test_autofix_option_repairs_safe_violations_in_touched_files_before_checking
     assert (repo.root / "a.py").read_text(encoding="utf-8") == "x = 1\n"
 
 
-def test_report_lists_the_fix_command_and_groups_by_rule(repo, state_dir, capsys):
+def test_report_lists_the_fix_command_and_groups_by_rule(
+    repo: Repo,
+    state_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure("")
     repo.write("a.py", "x = 1\n")
     main(["baseline", "--root", str(repo.root)])
@@ -402,7 +469,11 @@ def test_report_lists_the_fix_command_and_groups_by_rule(repo, state_dir, capsys
     assert "运行 `vibe-engine fix --rule ruff:F401`" in err
 
 
-def test_events_and_stats_track_blocks_and_fixes(repo, state_dir, capsys):
+def test_events_and_stats_track_blocks_and_fixes(
+    repo: Repo,
+    state_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from vibe_engine import events, stats
 
     baselined_repo(repo, **{"a.py": "x = 1\n"})
@@ -423,7 +494,7 @@ def test_events_and_stats_track_blocks_and_fixes(repo, state_dir, capsys):
     assert "还没有" in stats.render(None)
 
 
-def test_init_registers_both_hooks_for_both_agents(repo):
+def test_init_registers_both_hooks_for_both_agents(repo: Repo) -> None:
     scaffold.init(repo.root, agents=("claude", "codex"))
     for agent in agents.AGENTS:
         path = repo.root / agents.HOOK_FILES[agent]
@@ -438,7 +509,15 @@ def test_init_registers_both_hooks_for_both_agents(repo):
         ("strict", True, True, "public", ("SIM", "UP"), "style"),
     ],
 )
-def test_init_profiles_set_how_strict_the_rules_are(tmp_path, profile, comment_ban, suppress, docstrings, extra, severity):
+def test_init_profiles_set_how_strict_the_rules_are(
+    tmp_path: Path,
+    profile: str,
+    comment_ban: bool,
+    suppress: bool,
+    docstrings: str,
+    extra: tuple[str, ...],
+    severity: str,
+) -> None:
     scaffold.init(tmp_path, agents=("claude",), profile=profile)
     config = load_config(tmp_path)
     assert (config.comment_ban, config.no_suppression, config.docstrings) == (comment_ban, suppress, docstrings)
@@ -446,7 +525,7 @@ def test_init_profiles_set_how_strict_the_rules_are(tmp_path, profile, comment_b
     assert config.ruff_select == ("F", "E9", "B", "PLE") and config.hook_autofix is False
 
 
-def test_init_with_baseline_records_existing_violations_and_keeps_an_existing_config(repo):
+def test_init_with_baseline_records_existing_violations_and_keeps_an_existing_config(repo: Repo) -> None:
     repo.write("old.py", "x = 1  # legacy\nimport os\n")
     lines = scaffold.init(repo.root, agents=("claude",), profile="strict", record_baseline=True)
     assert any("基线已写入：" in line for line in lines)
@@ -457,7 +536,7 @@ def test_init_with_baseline_records_existing_violations_and_keeps_an_existing_co
     assert "events.jsonl" in (repo.root / ".engine" / ".gitignore").read_text(encoding="utf-8")
 
 
-def test_shellcheck_severity_and_ruff_select_are_validated_and_used(repo):
+def test_shellcheck_severity_and_ruff_select_are_validated_and_used(repo: Repo) -> None:
     from vibe_engine.config import ConfigError
     from vibe_engine.runner import collect_full
 
@@ -474,7 +553,7 @@ def test_shellcheck_severity_and_ruff_select_are_validated_and_used(repo):
     assert "ruff:UP045" in {violation.rule for violation in collect_full(load_config(repo.root)).violations}
 
 
-def test_comment_exclude_only_silences_the_comment_ban(repo):
+def test_comment_exclude_only_silences_the_comment_ban(repo: Repo) -> None:
     from vibe_engine.runner import collect_full
 
     repo.configure(OFF + '[rules]\ncomment_ban = true\ncomment_exclude = ["tests"]\n')
@@ -484,7 +563,7 @@ def test_comment_exclude_only_silences_the_comment_ban(repo):
     assert sorted(found) == [("engine:comment-ban", "src/a.py"), ("engine:no-suppression", "tests/t.py")]
 
 
-def test_committed_skill_copies_match_the_template():
+def test_committed_skill_copies_match_the_template() -> None:
     root = Path(__file__).resolve().parent.parent
     if not (root / agents.SKILL_DIRS[agents.CLAUDE]).is_dir():
         pytest.skip("只在仓库检出里有 skill 副本；源码包里没有")
@@ -495,7 +574,7 @@ def test_committed_skill_copies_match_the_template():
             assert (root / rel).read_text(encoding="utf-8") == template, f"{rel} 和模板不一致：重新运行 vibe-engine init"
 
 
-def test_session_hook_summarizes_rules_within_the_limit(repo, capsys):
+def test_session_hook_summarizes_rules_within_the_limit(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     rules = "".join(
         f'[[banned]]\napi = "pkg{index}.call"\nwhy = "reason number {index} " \ninstead = "use helper {index} in src/helpers.py"\n'
         for index in range(30)
@@ -506,12 +585,12 @@ def test_session_hook_summarizes_rules_within_the_limit(repo, capsys):
     assert "banned:pkg0.call" in out and "其余 18 条规则" in out and len(out) <= hook.SESSION_LIMIT
 
 
-def test_session_hook_is_silent_outside_an_engine_repo(tmp_path, capsys):
+def test_session_hook_is_silent_outside_an_engine_repo(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert hook.session(json.dumps({"cwd": str(tmp_path)})) == 0
     assert capsys.readouterr().out == ""
 
 
-def test_init_registers_the_session_hook_for_both_agents(repo):
+def test_init_registers_the_session_hook_for_both_agents(repo: Repo) -> None:
     scaffold.init(repo.root, agents=agents.AGENTS)
     for agent in agents.AGENTS:
         assert agents.hook_state(repo.root / agents.HOOK_FILES[agent], "SessionStart").present
@@ -519,7 +598,7 @@ def test_init_registers_the_session_hook_for_both_agents(repo):
     assert not any("已加入" in line for line in again)
 
 
-def test_codex_hook_review_status_uses_original_group_and_handler_indices(repo, homes):
+def test_codex_hook_review_status_uses_original_group_and_handler_indices(repo: Repo, homes: Path) -> None:
     path = repo.root / ".codex/hooks.json"
     command = {"type": "command", "command": "vibe-engine hook stop", "timeout": 120}
     repo.write(".codex/hooks.json", json.dumps({"hooks": {"Stop": [{"hooks": []}, {"hooks": [{"command": "other"}, command]}]}}))

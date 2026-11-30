@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 import re
 
-from conftest import NO_RUFF
+import pytest
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import webreport
 from vibe_engine.cli import main
@@ -18,14 +19,14 @@ def data_of(html: str) -> tuple[str, dict]:
     return raw, json.loads(raw)
 
 
-def test_page_is_one_self_contained_file_without_external_resources():
+def test_page_is_one_self_contained_file_without_external_resources() -> None:
     page = webreport.TEMPLATE.read_text(encoding="utf-8")
     assert page.count("__DATA__") == 1
     assert not re.search(r"<script[^>]+src=|<link\b|@import|url\(\s*['\"]?https?:|<img\b", page)
     assert "innerHTML" not in page and "insertAdjacentHTML" not in page and "document.write" not in page
 
 
-def test_report_is_written_under_engine_and_kept_out_of_git(repo):
+def test_report_is_written_under_engine_and_kept_out_of_git(repo: Repo) -> None:
     repo.configure(OFF)
     repo.write("a.py", "x = 1  # stray\n")
     target, data = webreport.write(load_config(repo.root))
@@ -37,7 +38,7 @@ def test_report_is_written_under_engine_and_kept_out_of_git(repo):
     assert elsewhere.is_file() and not (repo.root / "out" / ".gitignore").exists()
 
 
-def test_hostile_text_cannot_leave_the_data_block(repo):
+def test_hostile_text_cannot_leave_the_data_block(repo: Repo) -> None:
     repo.configure(
         OFF + f'[[banned]]\napi = "time.sleep"\nwhy = {json.dumps(HOSTILE)}\ninstead = {json.dumps("<b>use wait_until</b>")}\n'
     )
@@ -52,7 +53,7 @@ def test_hostile_text_cannot_leave_the_data_block(repo):
     assert "dir<b>x</b>/b.py" in {violation["path"] for violation in data["violations"]}
 
 
-def test_messages_are_stored_once_and_fixes_are_compact(repo):
+def test_messages_are_stored_once_and_fixes_are_compact(repo: Repo) -> None:
     repo.configure(OFF)
     repo.write("a.py", "".join(f"x{n} = 1  # c\n" for n in range(30)))
     _, data = webreport.build(load_config(repo.root))
@@ -64,7 +65,7 @@ def test_messages_are_stored_once_and_fixes_are_compact(repo):
     assert {violation["fix"] for violation in data["violations"] if violation["rule"] == "ruff:F401"} == {"safe"}
 
 
-def test_the_page_shrinks_its_code_context_to_fit_the_budget(repo, monkeypatch):
+def test_the_page_shrinks_its_code_context_to_fit_the_budget(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.configure(OFF)
     repo.write("a.py", "".join(f"x{n} = 1  # c\n" for n in range(40)))
     config = load_config(repo.root)
@@ -77,7 +78,7 @@ def test_the_page_shrinks_its_code_context_to_fit_the_budget(repo, monkeypatch):
     assert webreport.build(config)[1]["report"]["context"] == 0
 
 
-def test_generating_a_report_neither_rewrites_the_baseline_nor_runs_commands(repo):
+def test_generating_a_report_neither_rewrites_the_baseline_nor_runs_commands(repo: Repo) -> None:
     repo.configure(OFF + '[[command]]\nname = "touch"\nrun = "touch ran.txt"\n')
     repo.write("a.py", "x = 1  # one\ny = 2  # two\n")
     main(["baseline", "--root", str(repo.root)])
@@ -89,7 +90,7 @@ def test_generating_a_report_neither_rewrites_the_baseline_nor_runs_commands(rep
     assert data["report"]["commands_skipped"] is True and data["summary"]["loose"] == 1
 
 
-def test_report_command_prints_where_the_page_is(repo, capsys):
+def test_report_command_prints_where_the_page_is(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(OFF)
     repo.write("a.py", "x = 1  # stray\n")
     assert main(["report", "--root", str(repo.root)]) == 0
@@ -97,7 +98,7 @@ def test_report_command_prints_where_the_page_is(repo, capsys):
     assert "已生成" in out and "file://" in out and (repo.root / ".engine" / "report.html").is_file()
 
 
-def test_report_includes_hook_statistics_when_the_hook_has_run(repo):
+def test_report_includes_hook_statistics_when_the_hook_has_run(repo: Repo) -> None:
     from vibe_engine import events
 
     repo.configure(OFF)
@@ -114,7 +115,7 @@ def test_report_includes_hook_statistics_when_the_hook_has_run(repo):
     assert "events.jsonl" in (repo.root / ".engine" / ".gitignore").read_text(encoding="utf-8")
 
 
-def test_report_gitignore_keeps_both_local_files_out_of_git(repo):
+def test_report_gitignore_keeps_both_local_files_out_of_git(repo: Repo) -> None:
     repo.configure(OFF)
     repo.write("a.py", "x = 1\n")
     webreport.write(load_config(repo.root))
@@ -122,7 +123,7 @@ def test_report_gitignore_keeps_both_local_files_out_of_git(repo):
     assert "report.html" in lines and "events.jsonl" in lines
 
 
-def test_report_data_carries_verification_and_loosening_records(repo):
+def test_report_data_carries_verification_and_loosening_records(repo: Repo) -> None:
     from vibe_engine import export
     from vibe_engine.runner import run_check
 

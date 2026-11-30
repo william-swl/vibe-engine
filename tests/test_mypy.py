@@ -9,11 +9,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import Repo
 
 from vibe_engine import baseline, detect, loosening
 from vibe_engine.checks import mypy
 from vibe_engine.cli import main
-from vibe_engine.config import ConfigError, load_config
+from vibe_engine.config import Config, ConfigError, load_config
 from vibe_engine.guard import run_guard
 from vibe_engine.model import Violation
 from vibe_engine.runner import run_check, run_files
@@ -22,16 +23,16 @@ GOOD = 'value: int = 1\n'
 BAD = 'value: int = "wrong"\n'
 
 
-def configure(repo, command, extra=""):
+def configure(repo: Repo, command: str, extra: str = "") -> None:
     repo.configure(f'[ruff]\nenabled = false\n[mypy]\nenabled = true\ncommand = {json.dumps(command)}\n{extra}')
 
 
-def fake(repo, body):
+def fake(repo: Repo, body: str) -> str:
     path = repo.write("fake_mypy.py", body)
     return shlex.join([sys.executable, str(path)])
 
 
-def real_mypy():
+def real_mypy() -> str:
     project = Path(__file__).resolve().parents[1]
     for installed in (Path(sys.executable).with_name("mypy"), project / "venv/bin/mypy"):
         if installed.is_file():
@@ -42,7 +43,7 @@ def real_mypy():
     return command
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
@@ -52,7 +53,7 @@ def cli(repo, *args):
     ('raise SystemExit(1)\n', "诊断与退出码"),
     ('import time\ntime.sleep(3)\n', "超过 1 秒"),
 ])
-def test_tool_failure_does_not_clear_baseline(repo, body, phrase):
+def test_tool_failure_does_not_clear_baseline(repo: Repo, body: str, phrase: str) -> None:
     configure(repo, fake(repo, body), 'targets = ["a.py"]\ngates = ["hook", "commit", "ci"]\ntimeout = 1')
     repo.write("a.py", BAD)
     entries = baseline.count([Violation("mypy:assignment", "a.py", 1, "error", BAD.strip())])
@@ -62,7 +63,7 @@ def test_tool_failure_does_not_clear_baseline(repo, body, phrase):
     assert baseline.load(repo.root) == entries
 
 
-def test_skipped_mypy_gate_and_edit_keep_existing_entries(repo):
+def test_skipped_mypy_gate_and_edit_keep_existing_entries(repo: Repo) -> None:
     configure(repo, "missing-mypy-test-command", 'targets = ["a.py"]')
     repo.write("a.py", BAD)
     config = load_config(repo.root)
@@ -74,14 +75,14 @@ def test_skipped_mypy_gate_and_edit_keep_existing_entries(repo):
     assert "无法运行" in run_check(config, "ci").errors[0]
 
 
-def test_parse_legacy_diagnostics_and_ignore_notes():
+def test_parse_legacy_diagnostics_and_ignore_notes() -> None:
     assert mypy._parse(
         "some path.py:4:2: error: wrong [arg-type]\nsome path.py:4:2: note: detail\n",
         True,
     ) == [("some path.py", 4, "wrong", "arg-type")]
 
 
-def test_invalid_config_and_discovery(repo):
+def test_invalid_config_and_discovery(repo: Repo) -> None:
     configure(repo, "mypy", 'targets = ["../outside"]')
     with pytest.raises(ConfigError, match="targets"):
         load_config(repo.root)
@@ -91,7 +92,7 @@ def test_invalid_config_and_discovery(repo):
     assert "[[command]]" not in (repo.root / "engine.toml").read_text()
 
 
-def test_real_type_contracts_guard_and_moving_baselined_lines(repo):
+def test_real_type_contracts_guard_and_moving_baselined_lines(repo: Repo) -> None:
     exe = real_mypy()
     repo.configure()
     repo.write("src/contracts.py", '''
@@ -141,7 +142,7 @@ def test_real_type_contracts_guard_and_moving_baselined_lines(repo):
     assert not ok and any("mypy.enabled 关闭" in line for line in lines)
 
 
-def test_commit_checks_staged_import_with_project_virtualenv(repo):
+def test_commit_checks_staged_import_with_project_virtualenv(repo: Repo) -> None:
     exe = Path(real_mypy())
     installed = exe.parent.parent
     if (installed / "pyvenv.cfg").is_file():
@@ -172,7 +173,7 @@ def test_commit_checks_staged_import_with_project_virtualenv(repo):
     assert repo.git("show", "HEAD:src/example/data.py") == GOOD.strip()
 
 
-def test_mypy_stubs_and_diagnostics_outside_scope(repo):
+def test_mypy_stubs_and_diagnostics_outside_scope(repo: Repo) -> None:
     exe = real_mypy()
     repo.configure('exclude = ["excluded"]\n'
                    '[ruff]\nenabled = false\n[mypy]\nenabled = true\n'
@@ -186,14 +187,18 @@ def test_mypy_stubs_and_diagnostics_outside_scope(repo):
 
 
 @pytest.mark.parametrize("targets", [["scripts"], ["src", "scripts/tool.pyi"]])
-def test_mypy_runs_explicit_targets_independently_of_diagnostic_scope(repo, targets, monkeypatch):
+def test_mypy_runs_explicit_targets_independently_of_diagnostic_scope(
+    repo: Repo,
+    targets: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     repo.configure('paths = ["src"]\n[ruff]\nenabled = false\n[mypy]\nenabled = true\n'
                    + f'targets = {json.dumps(targets)}\n')
     repo.write("src/app.py", GOOD)
     repo.write("scripts/tool.pyi", GOOD)
     calls = []
 
-    def run(config, env, argv):
+    def run(config: Config, env: dict[str, str], argv: list[str]) -> subprocess.CompletedProcess[str]:
         calls.append(argv[argv.index("--") + 1:])
         report = json.dumps(dict(file="scripts/tool.pyi", line=1, severity="error", message="type", code="misc"))
         return subprocess.CompletedProcess(argv, 1, report, "")
@@ -204,12 +209,16 @@ def test_mypy_runs_explicit_targets_independently_of_diagnostic_scope(repo, targ
 
 
 @pytest.mark.parametrize("targets", ["", 'targets = ["src", "web"]\n'])
-def test_mypy_empty_targets_skip_non_python_directories(repo, monkeypatch, targets):
+def test_mypy_empty_targets_skip_non_python_directories(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    targets: str,
+) -> None:
     repo.configure('paths = ["src", "web"]\n[ruff]\nenabled = false\n[mypy]\nenabled = true\n' + targets)
     repo.write("web/app.js", "const app = 1;\n")
     calls = []
 
-    def run(config, env, argv):
+    def run(config: Config, env: dict[str, str], argv: list[str]) -> subprocess.CompletedProcess[str]:
         calls.append(argv[argv.index("--") + 1:])
         return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -219,14 +228,17 @@ def test_mypy_empty_targets_skip_non_python_directories(repo, monkeypatch, targe
     assert run_check(load_config(repo.root), "ci").ok and calls == [["src"]]
 
 
-def test_mypy_uses_indexed_inputs_for_explicit_targets_in_partial_commits(repo, monkeypatch):
+def test_mypy_uses_indexed_inputs_for_explicit_targets_in_partial_commits(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     repo.configure('paths = ["src"]\n[ruff]\nenabled = false\n[mypy]\nenabled = true\ntargets = ["scripts"]\n')
     repo.write("src/app.py", GOOD)
     repo.commit_all()
     stub = repo.write("scripts/library.pyi", GOOD)
     calls = []
 
-    def run(config, env, argv):
+    def run(config: Config, env: dict[str, str], argv: list[str]) -> subprocess.CompletedProcess[str]:
         calls.append((argv[argv.index("--") + 1:], (config.root / "scripts/library.pyi").read_text()))
         return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -237,14 +249,14 @@ def test_mypy_uses_indexed_inputs_for_explicit_targets_in_partial_commits(repo, 
     assert cli(repo, "check", "--gate", "commit") == 0 and calls == [(["scripts"], GOOD)]
 
 
-def test_mypy_json_output_can_include_an_unused_config_note(repo):
+def test_mypy_json_output_can_include_an_unused_config_note(repo: Repo) -> None:
     configure(repo, fake(repo, 'print("mypy.ini: note: unused section(s): [mypy-missing.*]")\n'), 'targets = ["a.py"]')
     repo.write("a.py", GOOD)
     assert run_check(load_config(repo.root), "ci").ok
 
 
 @pytest.mark.parametrize("source, code", [(GOOD, None), (BAD, "mypy:assignment")])
-def test_mypy_verbose_output_is_a_notice(repo, source, code):
+def test_mypy_verbose_output_is_a_notice(repo: Repo, source: str, code: str | None) -> None:
     exe = real_mypy()
     configure(repo, shlex.join([exe, "-v"]), 'targets = ["a.py"]')
     repo.write("a.py", source)
@@ -255,7 +267,7 @@ def test_mypy_verbose_output_is_a_notice(repo, source, code):
 
 
 @pytest.mark.parametrize("line, legacy", [(-1, False), (0, False), (None, True)])
-def test_mypy_file_level_diagnostics_on_empty_file(repo, line, legacy):
+def test_mypy_file_level_diagnostics_on_empty_file(repo: Repo, line: int | None, legacy: bool) -> None:
     message = "file level problem"
     output = f"a.py: error: {message} [misc]" if legacy else json.dumps(
         {"file": "a.py", "line": line, "severity": "error", "message": message, "code": "misc"}

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import astgrep, doctor
 from vibe_engine.cli import main
@@ -9,7 +9,7 @@ from vibe_engine.config import load_config
 from vibe_engine.doctor import report
 
 
-def test_report_counts_files_and_confirms_the_installed_tools(repo):
+def test_report_counts_files_and_confirms_the_installed_tools(repo: Repo) -> None:
     repo.configure(NO_RUFF)
     repo.write("a.py", "x = 1\n")
     repo.write("run.sh", "echo a\n")
@@ -26,7 +26,7 @@ def test_report_counts_files_and_confirms_the_installed_tools(repo):
     assert any(line.split()[:2] == ["shellcheck", "正常"] for line in lines)
 
 
-def test_report_fails_only_for_tools_that_some_file_needs(repo, monkeypatch):
+def test_report_fails_only_for_tools_that_some_file_needs(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.configure(NO_RUFF)
     repo.write("a.py", "x = 1\n")
     monkeypatch.setattr(astgrep, "find_tool", lambda name: None)
@@ -40,7 +40,7 @@ def test_report_fails_only_for_tools_that_some_file_needs(repo, monkeypatch):
     assert main(["doctor", "--root", str(repo.root)]) == 1
 
 
-def test_doctor_separates_codex_review_and_config_warnings(repo, monkeypatch):
+def test_doctor_separates_codex_review_and_config_warnings(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.configure(NO_RUFF + '[[guidance]]\nrule = "ruff:F401"\ninstead = "see docs/nope.md"\n')
     state = {"enabled": True, "project": "unknown", "hooks": [
         {"scope": "project", "event": "UserPromptSubmit", "status": "unreviewed"},
@@ -61,7 +61,10 @@ def test_doctor_separates_codex_review_and_config_warnings(repo, monkeypatch):
     assert warning > review
 
 
-def test_doctor_inherits_codex_trust_from_the_nearest_configured_directory(repo, monkeypatch):
+def test_doctor_inherits_codex_trust_from_the_nearest_configured_directory(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = repo.root.resolve()
     projects = {str(root.parent.parent): {"trust_level": "trusted"}}
     monkeypatch.setattr(doctor.codex_status, "_read_user_config", lambda: {"projects": projects})
@@ -76,7 +79,11 @@ def test_doctor_inherits_codex_trust_from_the_nearest_configured_directory(repo,
 
 
 @pytest.mark.parametrize("recorded", [None, "1.2.0", "1.1.0"])
-def test_doctor_warns_about_a_mypy_version_change_without_writing_the_baseline(repo, monkeypatch, recorded):
+def test_doctor_warns_about_a_mypy_version_change_without_writing_the_baseline(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    recorded: str | None,
+) -> None:
     import json
 
     repo.configure(NO_RUFF + '[mypy]\nenabled = true\n')
@@ -98,7 +105,7 @@ def test_doctor_warns_about_a_mypy_version_change_without_writing_the_baseline(r
         assert not warnings
 
 
-def test_doctor_command_sets_the_exit_code(repo, capsys):
+def test_doctor_command_sets_the_exit_code(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(NO_RUFF)
     repo.write("a.py", "x = 1\n")
     assert main(["doctor", "--root", str(repo.root)]) == 0
@@ -114,7 +121,13 @@ def test_doctor_command_sets_the_exit_code(repo, capsys):
         ('echo "python -m pytest"', '["tests/*"]', True),
     ],
 )
-def test_doctor_checks_whether_a_configured_wrapper_covers_pytest(repo, capsys, script, files, suggested):
+def test_doctor_checks_whether_a_configured_wrapper_covers_pytest(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+    script: str,
+    files: str,
+    suggested: bool,
+) -> None:
     repo.write("tests/test_one.py", "def test_one(): pass\n")
     repo.write("tests/test_two.py", "def test_two(): pass\n")
     repo.write("scripts/run-tests.sh", f"#!/bin/sh\n{script}\n")
@@ -131,7 +144,7 @@ def test_doctor_checks_whether_a_configured_wrapper_covers_pytest(repo, capsys, 
         assert load_config(repo.root).commands == config.commands
 
 
-def test_doctor_warns_when_an_instead_points_at_a_missing_file(repo):
+def test_doctor_warns_when_an_instead_points_at_a_missing_file(repo: Repo) -> None:
     repo.configure(
         NO_RUFF
         + '[[banned]]\napi = "time.sleep"\nwhy = "slow"\ninstead = "call wait_until in src/app/waiting.py"\n'
@@ -142,7 +155,7 @@ def test_doctor_warns_when_an_instead_points_at_a_missing_file(repo):
     assert found == ["banned:time.sleep 的“改用”写了 src/app/waiting.py，仓里没有这个文件"]
 
 
-def test_doctor_reports_a_skill_copy_that_no_longer_matches_the_template(repo):
+def test_doctor_reports_a_skill_copy_that_no_longer_matches_the_template(repo: Repo) -> None:
     from vibe_engine import agents, scaffold
 
     scaffold.init(repo.root, agents=agents.AGENTS)
@@ -153,7 +166,7 @@ def test_doctor_reports_a_skill_copy_that_no_longer_matches_the_template(repo):
     assert [line.split(" ")[0] for line in doctor.stale_skills(config)] == [".agents/skills/verify-feature/SKILL.md"]
 
 
-def test_commit_gate_distinguishes_shared_hook_from_active_hook(repo):
+def test_commit_gate_distinguishes_shared_hook_from_active_hook(repo: Repo) -> None:
     from vibe_engine.scaffold import GIT_HOOK
 
     repo.git("init", "-q")
@@ -178,14 +191,14 @@ def test_commit_gate_distinguishes_shared_hook_from_active_hook(repo):
     ("exec sh scripts/vibe-engine.sh check --gate ci", False),
     ("echo python -m vibe_engine.cli check --gate commit", False),
 ])
-def test_commit_gate_recognizes_supported_entry_points(repo, command, active):
+def test_commit_gate_recognizes_supported_entry_points(repo: Repo, command: str, active: bool) -> None:
     repo.git("init", "-q")
     path = repo.write(".git/hooks/pre-commit", "#!/bin/sh\n" + command + "\n")
     path.chmod(0o755)
     assert doctor.commit_gate(repo.root)["active"] is active
 
 
-def test_commit_gate_detects_installed_pre_commit_framework(repo):
+def test_commit_gate_detects_installed_pre_commit_framework(repo: Repo) -> None:
     from vibe_engine.scaffold import PRE_COMMIT_SNIPPET
 
     repo.git("init", "-q")

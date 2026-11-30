@@ -183,17 +183,19 @@ class _Scanner(ast.NodeVisitor):
         self.scopes.append(scope)
         return scope
 
-    def _function(self, node) -> None:
+    def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> None:
         arguments = node.args
-        outside = [*getattr(node, "decorator_list", ()), *arguments.defaults, *(item for item in arguments.kw_defaults if item)]
-        outside += [item.annotation for item in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg) if item and item.annotation]
-        if getattr(node, "returns", None):
+        outside = [*arguments.defaults, *(item for item in arguments.kw_defaults if item is not None)]
+        if not isinstance(node, ast.Lambda):
+            outside[:0] = node.decorator_list
+        outside += [item.annotation for item in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg) if item is not None and item.annotation is not None]
+        if not isinstance(node, ast.Lambda) and node.returns is not None:
             outside.append(node.returns)
         for expression in outside:
             self.visit(expression)
         label = "lambda" if isinstance(node, ast.Lambda) else "function:" + node.name
         self._enter(label, node, "function")
-        body = node.body if isinstance(node.body, list) else [node.body]
+        body = [node.body] if isinstance(node, ast.Lambda) else node.body
         for statement in body:
             self._index_imports(statement)
         for statement in body:
@@ -212,7 +214,7 @@ class _Scanner(ast.NodeVisitor):
             self.visit(statement)
         self.scopes.pop()
 
-    def _comprehension(self, node) -> None:
+    def _comprehension(self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp) -> None:
         generators = node.generators
         self.visit(generators[0].iter)
         scope = self._enter(_COMPREHENSIONS[type(node)], node, "function")

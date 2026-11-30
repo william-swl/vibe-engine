@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
+from conftest import Repo
 
 from vibe_engine import agents, install_state, scaffold
 from vibe_engine.cli import main
 from vibe_engine.files import git
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
-def test_uninstall_previews_then_removes_setup_and_purges_data(repo, capsys):
+def test_uninstall_previews_then_removes_setup_and_purges_data(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.git("init", "-q")
     repo.write("a.py", "x = 1\n")
     assert cli(repo, "init", "--no-baseline") == 0
@@ -41,7 +43,7 @@ def test_uninstall_previews_then_removes_setup_and_purges_data(repo, capsys):
     assert (repo.root / "a.py").read_text(encoding="utf-8") == "x = 1\n"
 
 
-def test_uninstall_preserves_unrelated_settings_and_restores_overwritten_files(repo):
+def test_uninstall_preserves_unrelated_settings_and_restores_overwritten_files(repo: Repo) -> None:
     before = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "first"}]}], "SessionStart": []}}
     path = repo.write(".claude/settings.json", json.dumps(before))
     workflow = repo.write(install_state.WORKFLOW, "name: my-existing-workflow\n")
@@ -70,7 +72,10 @@ def test_uninstall_preserves_unrelated_settings_and_restores_overwritten_files(r
     assert feature_map.read_text(encoding="utf-8") == "# My features\n"
 
 
-def test_uninstall_preserves_new_workflow_edits_and_new_git_hooks(repo, capsys):
+def test_uninstall_preserves_new_workflow_edits_and_new_git_hooks(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.git("init", "-q")
     assert cli(repo, "init") == 0
     workflow = repo.write(install_state.WORKFLOW, "name: custom\n")
@@ -86,7 +91,7 @@ def test_uninstall_preserves_new_workflow_edits_and_new_git_hooks(repo, capsys):
     assert not (repo.root / install_state.SHARED_HOOK).exists()
 
 
-def test_uninstall_removes_local_pre_commit_without_disabling_other_hooks(repo):
+def test_uninstall_removes_local_pre_commit_without_disabling_other_hooks(repo: Repo) -> None:
     repo.git("init", "-q")
     custom = repo.write(".git/hooks/pre-push", "#!/bin/sh\nexit 0\n")
     custom.chmod(0o755)
@@ -100,7 +105,12 @@ def test_uninstall_removes_local_pre_commit_without_disabling_other_hooks(repo):
 
 
 @pytest.mark.parametrize("mypy_enabled", [False, True])
-def test_uninstall_without_receipt_removes_only_recognizable_setup(repo, tmp_path, monkeypatch, mypy_enabled):
+def test_uninstall_without_receipt_removes_only_recognizable_setup(
+    repo: Repo,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mypy_enabled: bool,
+) -> None:
     repo.git("init", "-q")
     if mypy_enabled:
         repo.configure('[mypy]\nenabled = true\n')
@@ -130,7 +140,11 @@ def test_uninstall_without_receipt_removes_only_recognizable_setup(repo, tmp_pat
 
 
 @pytest.mark.parametrize("local_generated", [True, False])
-def test_legacy_uninstall_previews_generated_commit_msg_and_preserves_custom_data(repo, capsys, local_generated):
+def test_legacy_uninstall_previews_generated_commit_msg_and_preserves_custom_data(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+    local_generated: bool,
+) -> None:
     repo.git("init", "-q")
     generated = scaffold._template("commit-msg")
     shared = repo.write(install_state.SHARED_COMMIT_MSG, "my hook\n" if local_generated else generated)
@@ -147,7 +161,7 @@ def test_legacy_uninstall_previews_generated_commit_msg_and_preserves_custom_dat
     assert json.loads(settings.read_text()) == {"description": "custom text", "other": 1}
 
 
-def test_uninstall_does_not_follow_linked_workflow(repo):
+def test_uninstall_does_not_follow_linked_workflow(repo: Repo) -> None:
     assert cli(repo, "init") == 0
     other = repo.write("other.yml", "name: keep\n")
     managed = repo.root / install_state.WORKFLOW
@@ -158,14 +172,14 @@ def test_uninstall_does_not_follow_linked_workflow(repo):
     assert other.read_text(encoding="utf-8") == "name: keep\n"
 
 
-def test_legacy_purge_keeps_data_with_unknown_origin(repo):
+def test_legacy_purge_keeps_data_with_unknown_origin(repo: Repo) -> None:
     repo.git("init", "-q")
     feature_map = repo.write(install_state.FEATURE_MAP, "# Unrelated project feature map\n")
     assert cli(repo, "uninstall", "--purge", "--yes") == 0
     assert feature_map.read_text(encoding="utf-8") == "# Unrelated project feature map\n"
 
 
-def test_purge_does_not_claim_baseline_that_init_did_not_write(repo):
+def test_purge_does_not_claim_baseline_that_init_did_not_write(repo: Repo) -> None:
     assert cli(repo, "init", "--no-baseline") == 0
     assert not (repo.root / ".engine/baseline.json").exists()
     baseline = repo.write(".engine/baseline.json", "copied baseline\n")
@@ -173,7 +187,7 @@ def test_purge_does_not_claim_baseline_that_init_did_not_write(repo):
     assert baseline.read_text(encoding="utf-8") == "copied baseline\n"
 
 
-def test_uninstall_preserves_hook_path_for_a_custom_symlink(repo):
+def test_uninstall_preserves_hook_path_for_a_custom_symlink(repo: Repo) -> None:
     repo.git("init", "-q")
     assert cli(repo, "init") == 0
     custom = repo.write("custom-hook", "#!/bin/sh\nexit 0\n")

@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
+from .config import Config
+
 DAILY_OUTCOMES = ("pass", "block", "released", "advisory", "idle")
 
 
@@ -113,7 +115,7 @@ def _attention_metrics(runs: list[dict]) -> tuple[dict, set[str]]:
     }, set(sessions)
 
 
-def attention(config, events: list[dict], *, by_agent: bool = False) -> dict:
+def attention(config: Config, events: list[dict], *, by_agent: bool = False) -> dict:
     from . import baseline, rules_verify
 
     runs = [event for event in events if event.get("outcome") and event.get("gate", "hook") == "hook"]
@@ -163,7 +165,7 @@ def render_attention(found: dict) -> str:
     return "\n".join(lines)
 
 
-def trial(config, events: list[dict]) -> dict:
+def trial(config: Config, events: list[dict]) -> dict:
     summary = summarize(events)
     flagged = feedback(events)
     false_positives = sum(1 for event in flagged if event.get("false_positive"))

@@ -4,9 +4,10 @@ import json
 import os
 import shlex
 import tempfile
+from pathlib import Path
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import __version__, events, hook, rules_edit, scaffold, touch
 from vibe_engine.cli import main
@@ -14,18 +15,18 @@ from vibe_engine.config import BASELINE_NAME, CONFIG_NAME, ConfigError, load_con
 from vibe_engine.guard import run_guard
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
-def baselined(repo):
+def baselined(repo: Repo) -> None:
     repo.configure()
     repo.write("a.py", "x = 1  # old\n")
     cli(repo, "baseline")
     repo.commit_all()
 
 
-def test_guard_blocks_a_baseline_that_grew(repo):
+def test_guard_blocks_a_baseline_that_grew(repo: Repo) -> None:
     baselined(repo)
     repo.write("a.py", "x = 1  # old\ny = 2  # sneaked in\n")
     assert cli(repo, "baseline", "--reset") == 0
@@ -34,7 +35,7 @@ def test_guard_blocks_a_baseline_that_grew(repo):
     assert any("sneaked in" in line for line in lines)
 
 
-def test_missing_baseline_is_blocked_in_stop_and_guard(repo, capsys):
+def test_missing_baseline_is_blocked_in_stop_and_guard(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     baselined(repo)
     payload = _stop(repo.root)
     hook.prompt(payload)
@@ -47,7 +48,7 @@ def test_missing_baseline_is_blocked_in_stop_and_guard(repo, capsys):
 
 
 @pytest.mark.parametrize("committed", [False, True])
-def test_stop_reports_missing_config(repo, capsys, committed):
+def test_stop_reports_missing_config(repo: Repo, capsys: pytest.CaptureFixture[str], committed: bool) -> None:
     repo.configure(NO_RUFF)
     if committed:
         repo.commit_all()
@@ -59,7 +60,7 @@ def test_stop_reports_missing_config(repo, capsys, committed):
     assert "engine.toml 已丢失" in capsys.readouterr().err
 
 
-def test_stop_checks_dirty_frozen_paths_without_a_session(repo, capsys):
+def test_stop_checks_dirty_frozen_paths_without_a_session(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(NO_RUFF + '\n[[frozen]]\npaths = ["a.py"]\nwhy = "stable"\ninstead = "add a module"\n')
     repo.write("a.py", "x = 1\n")
     repo.commit_all()
@@ -68,7 +69,7 @@ def test_stop_checks_dirty_frozen_paths_without_a_session(repo, capsys):
     assert "frozen:a.py" in capsys.readouterr().err
 
 
-def test_frozen_glob_is_enforced_by_stop_and_guard(repo, capsys):
+def test_frozen_glob_is_enforced_by_stop_and_guard(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(NO_RUFF + '\n[[frozen]]\npaths = ["proto/**/schema?.txt"]\nwhy = "stable"\ninstead = "add a version"\n')
     repo.write("proto/v1/schema1.txt", "old")
     repo.commit_all()
@@ -84,7 +85,7 @@ def test_frozen_glob_is_enforced_by_stop_and_guard(repo, capsys):
     assert any("frozen:proto/**/schema?.txt" in line and "schema1.txt" in line for line in lines)
 
 
-def test_guard_allows_tightening_and_renames(repo):
+def test_guard_allows_tightening_and_renames(repo: Repo) -> None:
     baselined(repo)
     (repo.root / "a.py").rename(repo.root / "b.py")
     assert cli(repo, "check") == 0
@@ -94,7 +95,7 @@ def test_guard_allows_tightening_and_renames(repo):
     assert run_guard(repo.root, "main")[0]
 
 
-def test_guard_allows_the_backlog_of_a_newly_added_rule(repo):
+def test_guard_allows_the_backlog_of_a_newly_added_rule(repo: Repo) -> None:
     repo.configure()
     repo.write("a.py", 'print("legacy")\n')
     cli(repo, "baseline")
@@ -109,7 +110,7 @@ def test_guard_allows_the_backlog_of_a_newly_added_rule(repo):
     assert not run_guard(repo.root, "main")[0]
 
 
-def test_guard_allows_baseline_growth_only_in_the_new_scope_of_a_ban(repo):
+def test_guard_allows_baseline_growth_only_in_the_new_scope_of_a_ban(repo: Repo) -> None:
     ban = '\n[[banned]]\napi = "print"\nwhy = "stdout is not collected"\ninstead = "use logging"\n'
     previous = NO_RUFF + ban + 'paths = ["a"]\n' + ban + 'paths = ["b"]\n'
     repo.configure(previous)
@@ -131,7 +132,7 @@ def test_guard_allows_baseline_growth_only_in_the_new_scope_of_a_ban(repo):
     assert hook.stop(_stop(repo.root)) == hook.BLOCK
 
 
-def test_guard_blocks_ruff_growth_unless_ruff_itself_was_upgraded(repo):
+def test_guard_blocks_ruff_growth_unless_ruff_itself_was_upgraded(repo: Repo) -> None:
     repo.configure("")
     repo.write("a.py", "x = 1\n")
     cli(repo, "baseline")
@@ -153,7 +154,7 @@ def test_guard_blocks_ruff_growth_unless_ruff_itself_was_upgraded(repo):
     assert not run_guard(repo.root, "main")[0]
 
 
-def test_guard_allows_engine_rule_backlog_after_an_engine_upgrade(repo):
+def test_guard_allows_engine_rule_backlog_after_an_engine_upgrade(repo: Repo) -> None:
     baselined(repo)
     stored = repo.root / BASELINE_NAME
     data = json.loads(stored.read_text(encoding="utf-8"))
@@ -167,7 +168,7 @@ def test_guard_allows_engine_rule_backlog_after_an_engine_upgrade(repo):
     assert run_guard(repo.root, "main")[0]
 
 
-def test_guard_passes_on_first_adoption_and_fails_on_unknown_ref(repo):
+def test_guard_passes_on_first_adoption_and_fails_on_unknown_ref(repo: Repo) -> None:
     repo.write("a.py", "x = 1  # old\n")
     repo.commit_all()
     repo.configure()
@@ -176,7 +177,7 @@ def test_guard_passes_on_first_adoption_and_fails_on_unknown_ref(repo):
     assert not run_guard(repo.root, "origin/missing")[0]
 
 
-def test_init_wires_the_gates_and_is_repeatable(repo):
+def test_init_wires_the_gates_and_is_repeatable(repo: Repo) -> None:
     repo.write(
         ".claude/settings.json",
         json.dumps({"permissions": {"allow": ["x"]}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}),
@@ -202,7 +203,10 @@ def test_init_wires_the_gates_and_is_repeatable(repo):
     assert (repo.root / ".github/workflows/vibe-engine.yml").is_file()
 
 
-def test_init_baseline_reports_checker_failure_and_can_be_retried(repo, capsys):
+def test_init_baseline_reports_checker_failure_and_can_be_retried(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.write("a.py", "value = 1\n")
     invalid = repo.write("ruff.toml", "invalid-ruff-option = true\n")
     assert cli(repo, "init", "--baseline", "--agents", "claude") == 2
@@ -217,7 +221,7 @@ def test_init_baseline_reports_checker_failure_and_can_be_retried(repo, capsys):
     assert (repo.root / BASELINE_NAME).is_file()
 
 
-def test_init_generates_a_workflow_pinned_to_its_version(repo, capsys):
+def test_init_generates_a_workflow_pinned_to_its_version(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli(repo, "init", "--agents", "codex") == 0
     output = capsys.readouterr().out
     assert "CI 关卡：创建 .github/workflows/vibe-engine.yml" in output
@@ -240,7 +244,12 @@ def test_init_generates_a_workflow_pinned_to_its_version(repo, capsys):
     ("uses: ./.github/actions/check", False),
     ("run: [invalid yaml", False),
 ])
-def test_init_generates_workflow_and_only_warns_of_direct_checks(repo, capsys, step, direct):
+def test_init_generates_workflow_and_only_warns_of_direct_checks(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+    step: str,
+    direct: bool,
+) -> None:
     existing = f"jobs:\n  check:\n    steps:\n      - {step}\n"
     workflow = repo.write(".github/workflows/ci.yaml", existing)
     assert cli(repo, "init", "--agents", "codex") == 0
@@ -252,7 +261,7 @@ def test_init_generates_workflow_and_only_warns_of_direct_checks(repo, capsys, s
     assert "--install-spec" not in capsys.readouterr().out
 
 
-def test_init_quotes_explicit_ci_install_source(repo):
+def test_init_quotes_explicit_ci_install_source(repo: Repo) -> None:
     scaffold.init(repo.root, install_spec="git+https://example.com/vibe-engine.git")
     workflow = (repo.root / ".github/workflows/vibe-engine.yml").read_text(encoding="utf-8")
     command = next(line.strip() for line in workflow.splitlines() if line.strip().startswith("pip install"))
@@ -265,7 +274,7 @@ def test_init_quotes_explicit_ci_install_source(repo):
     assert 'vibe-engine guard --base "$BEFORE_SHA"' in workflow
 
 
-def test_init_leaves_pre_commit_framework_config_alone(repo):
+def test_init_leaves_pre_commit_framework_config_alone(repo: Repo) -> None:
     repo.write(".pre-commit-config.yaml", "repos: []\n")
     lines = scaffold.init(repo.root)
     assert not (repo.root / ".githooks").exists()
@@ -273,7 +282,7 @@ def test_init_leaves_pre_commit_framework_config_alone(repo):
     assert any("id: vibe-engine" in line for line in lines)
 
 
-def test_rule_ban_round_trips_awkward_messages(repo):
+def test_rule_ban_round_trips_awkward_messages(repo: Repo) -> None:
     repo.configure()
     why = '轮询会掩盖竞态\\等待\n第二行'
     instead = 'use "wait_until" 而不是 sleep'
@@ -290,7 +299,7 @@ def test_rule_ban_round_trips_awkward_messages(repo):
     assert (repo.root / CONFIG_NAME).read_text(encoding="utf-8") == before
 
 
-def test_rule_boundary_is_appended_and_enforced(repo):
+def test_rule_boundary_is_appended_and_enforced(repo: Repo) -> None:
     repo.configure()
     repo.write("app/ui.py", "import app.db\n")
     added = cli(
@@ -301,7 +310,7 @@ def test_rule_boundary_is_appended_and_enforced(repo):
     assert cli(repo, "check") == 1
 
 
-def test_rule_guide_adds_repo_advice_to_an_existing_rule(repo, capsys):
+def test_rule_guide_adds_repo_advice_to_an_existing_rule(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure("")
     repo.write("a.py", "import os\n")
     assert cli(repo, "rule", "guide", "ruff:F401", "--instead", "delete the unused import") == 0
@@ -310,7 +319,11 @@ def test_rule_guide_adds_repo_advice_to_an_existing_rule(repo, capsys):
     assert "本仓做法：delete the unused import" in capsys.readouterr().out
 
 
-def test_stop_hook_blocks_then_releases_after_repeated_failures(repo, monkeypatch, capsys):
+def test_stop_hook_blocks_then_releases_after_repeated_failures(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     monkeypatch.setattr(tempfile, "tempdir", str(repo.root / "tmp-state"))
     (repo.root / "tmp-state").mkdir()
     repo.configure()
@@ -326,16 +339,19 @@ def test_stop_hook_blocks_then_releases_after_repeated_failures(repo, monkeypatc
     assert hook.stop(payload) == 0
 
 
-def test_stop_hook_is_silent_outside_an_engine_repo(tmp_path):
+def test_stop_hook_is_silent_outside_an_engine_repo(tmp_path: Path) -> None:
     assert hook.stop(json.dumps({"cwd": str(tmp_path)})) == 0
     assert hook.stop("not json") in (0, hook.BLOCK)
 
 
-def _stop(root, session="s1", **extra):
+def _stop(root: Path, session: str = "s1", **extra: object) -> str:
     return json.dumps({"cwd": str(root), "session_id": session, **extra})
 
 
-def test_hook_state_is_kept_per_repo_even_without_a_session_id(tmp_path, capsys):
+def test_hook_state_is_kept_per_repo_even_without_a_session_id(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from vibe_engine import statefiles
 
     first, second = tmp_path / "a", tmp_path / "b"
@@ -348,7 +364,7 @@ def test_hook_state_is_kept_per_repo_even_without_a_session_id(tmp_path, capsys)
     assert statefiles.path(first, "s/1", "state") != statefiles.path(first, "s1", "state")
 
 
-def test_receipt_modes(repo, capsys):
+def test_receipt_modes(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.write("a.py", "x = 1\n")
     repo.commit_all()
     for mode, expected in (("changes", True), ("always", True), ("never", False)):
@@ -360,13 +376,13 @@ def test_receipt_modes(repo, capsys):
         assert ("本轮改了" in capsys.readouterr().out) is expected
 
 
-def test_receipt_rejects_an_unknown_mode(repo):
+def test_receipt_rejects_an_unknown_mode(repo: Repo) -> None:
     repo.configure('[hook]\nreceipt = "loud"\n')
     with pytest.raises(ConfigError):
         load_config(repo.root)
 
 
-def test_release_notice_reaches_the_user_and_names_what_is_left(repo, capsys):
+def test_release_notice_reaches_the_user_and_names_what_is_left(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure()
     repo.write("a.py", "x = 1\n")
     main(["baseline", "--root", str(repo.root)])
@@ -380,7 +396,7 @@ def test_release_notice_reaches_the_user_and_names_what_is_left(repo, capsys):
     assert "engine:comment-ban 1 处" in json.loads(out)["systemMessage"]
 
 
-def test_events_record_gate_and_duration(repo):
+def test_events_record_gate_and_duration(repo: Repo) -> None:
     repo.configure()
     repo.write("a.py", "x = 1\n")
     main(["baseline", "--root", str(repo.root)])
@@ -390,7 +406,7 @@ def test_events_record_gate_and_duration(repo):
     assert last["gate"] == "hook" and isinstance(last["ms"], int)
 
 
-def test_guard_advises_review_of_linter_configuration_changes(repo):
+def test_guard_advises_review_of_linter_configuration_changes(repo: Repo) -> None:
     repo.configure()
     repo.write("nested/.ruff.toml", "line-length = 100\n")
     repo.commit_all()
@@ -403,7 +419,7 @@ def test_guard_advises_review_of_linter_configuration_changes(repo):
         assert any(f"工具配置 {name}" in line for line in lines)
 
 
-def test_touch_counts_files_in_the_first_commit_after_prompt(repo):
+def test_touch_counts_files_in_the_first_commit_after_prompt(repo: Repo) -> None:
     repo.git("init", "-q", "-b", "main")
     repo.write("first.py", "x = 1\n")
     touch.save(repo.root, "first-commit")
@@ -411,7 +427,7 @@ def test_touch_counts_files_in_the_first_commit_after_prompt(repo):
     assert touch.touched(repo.root, "first-commit") == {"first.py"}
 
 
-def test_corrupt_baseline_uses_stop_retry_limit(repo, capsys):
+def test_corrupt_baseline_uses_stop_retry_limit(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure()
     repo.write(BASELINE_NAME, "{")
     payload = json.dumps({"cwd": str(repo.root), "session_id": "corrupt-baseline"})
@@ -420,7 +436,11 @@ def test_corrupt_baseline_uses_stop_retry_limit(repo, capsys):
 
 
 @pytest.mark.parametrize("partial", [False, True])
-def test_commit_requires_tightened_baseline_without_rewriting_it(repo, capsys, partial):
+def test_commit_requires_tightened_baseline_without_rewriting_it(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+    partial: bool,
+) -> None:
     repo.configure('[rules]\ncomment_ban = true\n' + NO_RUFF)
     repo.write("a.py", "x = 1  # old\n")
     assert cli(repo, "baseline") == 0
@@ -439,7 +459,7 @@ def test_commit_requires_tightened_baseline_without_rewriting_it(repo, capsys, p
 
 
 @pytest.mark.parametrize("broken", [b"{", b"\xff"])
-def test_reset_can_replace_corrupt_baseline(repo, broken):
+def test_reset_can_replace_corrupt_baseline(repo: Repo, broken: bytes) -> None:
     repo.configure(NO_RUFF)
     path = repo.root / BASELINE_NAME
     path.parent.mkdir(exist_ok=True)
@@ -448,7 +468,7 @@ def test_reset_can_replace_corrupt_baseline(repo, broken):
     assert json.loads(path.read_text(encoding="utf-8"))["entries"] == {}
 
 
-def test_stop_reports_linter_configuration_changes(repo, capsys):
+def test_stop_reports_linter_configuration_changes(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(NO_RUFF)
     repo.commit_all()
     payload = _stop(repo.root)

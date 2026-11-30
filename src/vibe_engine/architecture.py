@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ast
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -138,34 +138,39 @@ class ImportGraph:
             raise ConfigError(f"导入图有 {len(grouped)} 个节点。请调低 --depth 或用 --focus 缩小范围。")
         ids = {node: f"n{index}" for index, node in enumerate(grouped)}
         rows = ["flowchart LR", *(f'    {ids[node]}["{_label(node)}"]' for node in grouped)]
-        cycles = self.cycles()
-        links: dict[tuple[str, str], set[str]] = {}
-        runtime = set()
-        for edge in edges:
-            pair = (group(edge.source), group(edge.target))
-            if pair[0] == pair[1] and edge not in cycles and not edge.boundary:
-                continue
-            flags = links.setdefault(pair, set())
-            if edge.boundary:
-                flags.add("违反边界")
-            if edge in cycles:
-                flags.add("循环")
-            if not edge.type_only:
-                runtime.add(pair)
-        for pair, flags in sorted(links.items()):
-            if pair not in runtime:
-                flags.add("仅类型")
-            arrow = "==>" if "循环" in flags else "-.->" if flags else "-->"
-            label = "|" + "、".join(sorted(flags)) + "|" if flags else ""
-            rows.append(f"    {ids[pair[0]]} {arrow}{label} {ids[pair[1]]}")
+        rows.extend(_mermaid_links(edges, self.cycles(), group, ids))
         return "\n".join(rows)
+
+
+def _mermaid_links(
+    edges: set[Edge], cycles: dict[Edge, tuple[str, ...]], group: Callable[[str], str], ids: dict[str, str],
+) -> Iterator[str]:
+    links: dict[tuple[str, str], set[str]] = {}
+    runtime = set()
+    for edge in edges:
+        pair = (group(edge.source), group(edge.target))
+        if pair[0] == pair[1] and edge not in cycles and not edge.boundary:
+            continue
+        flags = links.setdefault(pair, set())
+        if edge.boundary:
+            flags.add("违反边界")
+        if edge in cycles:
+            flags.add("循环")
+        if not edge.type_only:
+            runtime.add(pair)
+    for pair, flags in sorted(links.items()):
+        if pair not in runtime:
+            flags.add("仅类型")
+        arrow = "==>" if "循环" in flags else "-.->" if flags else "-->"
+        label = "|" + "、".join(sorted(flags)) + "|" if flags else ""
+        yield f"    {ids[pair[0]]} {arrow}{label} {ids[pair[1]]}"
 
 
 def _label(text: str) -> str:
     return "".join(char if char.isalnum() or char in "_./-@ " else f"#{ord(char)};" for char in text)
 
 
-def _components(forward: dict[str, list[str]], reverse: dict[str, set[str]]) -> dict[str, str]:
+def _finish_order(forward: dict[str, list[str]]) -> list[str]:
     visited = set()
     ordered = []
     for root in sorted(forward):
@@ -182,8 +187,12 @@ def _components(forward: dict[str, list[str]], reverse: dict[str, set[str]]) -> 
             elif child not in visited:
                 visited.add(child)
                 stack.append((child, iter(forward[child])))
+    return ordered
+
+
+def _components(forward: dict[str, list[str]], reverse: dict[str, set[str]]) -> dict[str, str]:
     assigned = {}
-    for root in reversed(ordered):
+    for root in reversed(_finish_order(forward)):
         if root in assigned:
             continue
         pending = [root]

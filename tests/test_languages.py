@@ -4,7 +4,7 @@ import subprocess
 from dataclasses import replace
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import baseline, languages
 from vibe_engine.config import KNOWN_LANGUAGES, LANGUAGE_EXTENSIONS, ConfigError, language_of, load_config
@@ -14,12 +14,12 @@ from vibe_engine.runner import run_check
 RULE = '[[banned]]\napi = "print"\nwhy = "not collected"\ninstead = "use logging"\n'
 
 
-def test_every_known_language_has_a_registered_pack_and_the_reverse():
+def test_every_known_language_has_a_registered_pack_and_the_reverse() -> None:
     assert set(languages.REGISTRY) == set(KNOWN_LANGUAGES) == set(LANGUAGE_EXTENSIONS)
     assert all(pack.name == name for name, pack in languages.REGISTRY.items())
 
 
-def test_languages_default_to_every_known_language(repo):
+def test_languages_default_to_every_known_language(repo: Repo) -> None:
     repo.configure(NO_RUFF)
     assert load_config(repo.root).languages == KNOWN_LANGUAGES
 
@@ -28,13 +28,13 @@ def test_languages_default_to_every_known_language(repo):
     "text",
     ['languages = []\n', 'languages = ["cobol"]\n', 'languages = ["python", "python"]\n', 'languages = "python"\n'],
 )
-def test_invalid_languages_are_rejected(repo, text):
+def test_invalid_languages_are_rejected(repo: Repo, text: str) -> None:
     repo.configure(text + NO_RUFF)
     with pytest.raises(ConfigError):
         load_config(repo.root)
 
 
-def test_rule_language_must_be_known_and_enabled(repo):
+def test_rule_language_must_be_known_and_enabled(repo: Repo) -> None:
     repo.configure(NO_RUFF + RULE + 'lang = "cobol"\n')
     with pytest.raises(ConfigError, match="lang"):
         load_config(repo.root)
@@ -44,7 +44,7 @@ def test_rule_language_must_be_known_and_enabled(repo):
         load_config(repo.root)
 
 
-def test_rules_default_to_python(repo):
+def test_rules_default_to_python(repo: Repo) -> None:
     repo.configure(NO_RUFF + RULE)
     config = load_config(repo.root)
     assert [item.lang for item in config.banned] == ["python"]
@@ -52,7 +52,7 @@ def test_rules_default_to_python(repo):
     assert config.banned_for("shell") == ()
 
 
-def test_language_of_and_scope_follow_the_extension(repo):
+def test_language_of_and_scope_follow_the_extension(repo: Repo) -> None:
     repo.configure(NO_RUFF)
     config = load_config(repo.root)
     assert language_of("src/a.py") == "python"
@@ -63,7 +63,7 @@ def test_language_of_and_scope_follow_the_extension(repo):
     assert not config.in_scope("README.md")
 
 
-def test_unmerged_index_counts_each_working_file_once(repo):
+def test_unmerged_index_counts_each_working_file_once(repo: Repo) -> None:
     repo.configure(NO_RUFF + RULE)
     names = ("a.py", "a.pyi", "package.json")
     for name in names:
@@ -92,7 +92,7 @@ def test_unmerged_index_counts_each_working_file_once(repo):
     assert run_check(config).ok
 
 
-def test_discover_groups_files_by_language(repo):
+def test_discover_groups_files_by_language(repo: Repo) -> None:
     repo.configure(NO_RUFF)
     repo.write("b.py", "x = 1\n")
     repo.write("src/a.py", "x = 1\n")
@@ -108,7 +108,7 @@ def test_discover_groups_files_by_language(repo):
 
 
 @pytest.mark.parametrize("listing", ["filesystem", "git", "staged"])
-def test_build_directories_are_skipped_only_for_js(repo, listing):
+def test_build_directories_are_skipped_only_for_js(repo: Repo, listing: str) -> None:
     repo.configure(NO_RUFF)
     files = ["src/out/app.py", "build/run.sh", "dist/types.pyi", "web/dist/app.js", "web/.next/app.ts", "node_modules/vendor.py"]
     for path in files:
@@ -122,7 +122,7 @@ def test_build_directories_are_skipped_only_for_js(repo, listing):
     assert python_stubs(config) == ["dist/types.pyi"]
 
 
-def test_tool_versions_name_the_engine_and_every_pack_tool():
+def test_tool_versions_name_the_engine_and_every_pack_tool() -> None:
     versions = baseline.tool_versions()
     assert next(iter(versions)) == "vibe-engine"
     assert set(languages.tool_versions()) <= set(versions)

@@ -6,7 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from conftest import GIT_IDENTITY, NO_RUFF
+import pytest
+from conftest import GIT_IDENTITY, NO_RUFF, Repo
 
 from vibe_engine import evidence, fixing, hook, loosening, scaffold, webreport
 from vibe_engine.cli import main
@@ -18,11 +19,14 @@ RUFF_FIXES = "[tool.ruff]\nfix = true\nunsafe-fixes = true\n"
 UNUSED = "import os\nx = 1\n"
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
-def test_checking_never_rewrites_source_even_when_the_repo_turns_ruff_fix_on(repo, capsys):
+def test_checking_never_rewrites_source_even_when_the_repo_turns_ruff_fix_on(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure("")
     repo.write("pyproject.toml", RUFF_FIXES)
     repo.write("a.py", UNUSED)
@@ -36,7 +40,7 @@ def test_checking_never_rewrites_source_even_when_the_repo_turns_ruff_fix_on(rep
     assert (repo.root / "a.py").read_text(encoding="utf-8") == UNUSED
 
 
-def commit(repo, *args):
+def commit(repo: Repo, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "-c", "commit.gpgsign=false", "commit", *args],
         cwd=repo.root,
@@ -47,7 +51,7 @@ def commit(repo, *args):
     )
 
 
-def hooked_repo(repo, config="[rules]\ncomment_ban = true\n" + NO_RUFF):
+def hooked_repo(repo: Repo, config: str = "[rules]\ncomment_ban = true\n" + NO_RUFF) -> None:
     repo.configure(config)
     repo.write("a.py", "x = 1\n")
     main(["baseline", "--root", str(repo.root)])
@@ -57,7 +61,7 @@ def hooked_repo(repo, config="[rules]\ncomment_ban = true\n" + NO_RUFF):
     hook_file.chmod(0o755)
 
 
-def test_the_commit_gate_checks_what_is_staged_not_the_working_tree(repo):
+def test_the_commit_gate_checks_what_is_staged_not_the_working_tree(repo: Repo) -> None:
     hooked_repo(repo)
     repo.write("a.py", "x = 1  # staged violation\n")
     repo.git("add", "a.py")
@@ -68,7 +72,7 @@ def test_the_commit_gate_checks_what_is_staged_not_the_working_tree(repo):
     assert "sneaky" not in repo.git("log", "--format=%s")
 
 
-def test_the_commit_gate_ignores_unstaged_violations(repo):
+def test_the_commit_gate_ignores_unstaged_violations(repo: Repo) -> None:
     hooked_repo(repo)
     repo.write("b.py", "y = 2\n")
     repo.git("add", "b.py")
@@ -78,7 +82,7 @@ def test_the_commit_gate_ignores_unstaged_violations(repo):
     assert repo.git("show", "HEAD:b.py") == "y = 2"
 
 
-def test_the_commit_gate_sees_commit_dash_a_and_path_commits(repo):
+def test_the_commit_gate_sees_commit_dash_a_and_path_commits(repo: Repo) -> None:
     hooked_repo(repo)
     repo.write("a.py", "x = 1  # all\n")
     assert commit(repo, "-am", "all").returncode != 0
@@ -87,7 +91,7 @@ def test_the_commit_gate_sees_commit_dash_a_and_path_commits(repo):
     assert commit(repo, "-am", "fine").returncode == 0
 
 
-def test_init_does_not_disable_existing_git_hooks(repo):
+def test_init_does_not_disable_existing_git_hooks(repo: Repo) -> None:
     repo.git("init", "-q", "-b", "main")
     existing = repo.root / ".git/hooks/pre-push"
     existing.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -100,7 +104,7 @@ def test_init_does_not_disable_existing_git_hooks(repo):
     assert not any("已加入" in line or "创建 .git" in line for line in scaffold.init(repo.root) if "提交关卡" in line and "pre-commit" in line and "创建" in line)
 
 
-def test_init_leaves_an_existing_pre_commit_hook_alone_and_says_how_to_add_the_check(repo):
+def test_init_leaves_an_existing_pre_commit_hook_alone_and_says_how_to_add_the_check(repo: Repo) -> None:
     repo.git("init", "-q", "-b", "main")
     existing = repo.root / ".git/hooks/pre-commit"
     existing.write_text("#!/bin/sh\nnpm run lint\n", encoding="utf-8")
@@ -111,13 +115,13 @@ def test_init_leaves_an_existing_pre_commit_hook_alone_and_says_how_to_add_the_c
     assert any("请手动加一行" in line for line in lines)
 
 
-def test_init_still_uses_githooks_when_no_hook_is_active(repo):
+def test_init_still_uses_githooks_when_no_hook_is_active(repo: Repo) -> None:
     repo.git("init", "-q", "-b", "main")
     scaffold.init(repo.root)
     assert repo.git("config", "--get", "core.hooksPath") == ".githooks"
 
 
-def test_fix_commands_keep_the_selected_files_and_quote_every_name():
+def test_fix_commands_keep_the_selected_files_and_quote_every_name() -> None:
     many = [f"scripts/s{index}.sh" for index in range(40)] + ["scripts/odd name;rm -rf x.sh", "scripts/it's.sh"]
     command = fixing.auto_fix_command("shellcheck:SC2086", many)
     assert "git ls-files" not in command and "xargs" not in command
@@ -128,7 +132,7 @@ def test_fix_commands_keep_the_selected_files_and_quote_every_name():
     assert ruff.endswith(" ".join(sorted(python))) and " -- " in ruff and not ruff.endswith(" .")
 
 
-def test_the_report_page_never_suggests_a_repo_wide_fix_command():
+def test_the_report_page_never_suggests_a_repo_wide_fix_command() -> None:
     page = webreport.TEMPLATE.read_text(encoding="utf-8")
     assert "git ls-files" not in page and "xargs" not in page
 
@@ -136,7 +140,7 @@ def test_the_report_page_never_suggests_a_repo_wide_fix_command():
 SHARED = '[[banned]]\napi = "os.system"\nwhy = "shell"\ninstead = "subprocess"\n'
 
 
-def shared_repo(repo):
+def shared_repo(repo: Repo) -> None:
     repo.write("rules/shared.toml", SHARED)
     repo.configure('extends = ["rules/shared.toml"]\n' + NO_RUFF)
     repo.write("a.py", "x = 1\n")
@@ -144,7 +148,7 @@ def shared_repo(repo):
     repo.commit_all()
 
 
-def test_guard_sees_a_rule_removed_from_a_shared_file(repo):
+def test_guard_sees_a_rule_removed_from_a_shared_file(repo: Repo) -> None:
     shared_repo(repo)
     repo.git("checkout", "-q", "-b", "feature")
     repo.write("rules/shared.toml", "")
@@ -153,7 +157,7 @@ def test_guard_sees_a_rule_removed_from_a_shared_file(repo):
     assert not ok and any("banned:os.system 删除" in line for line in lines)
 
 
-def test_guard_sees_a_shared_file_being_unlinked_from_the_config(repo):
+def test_guard_sees_a_shared_file_being_unlinked_from_the_config(repo: Repo) -> None:
     shared_repo(repo)
     repo.git("checkout", "-q", "-b", "feature")
     repo.configure(NO_RUFF)
@@ -163,7 +167,7 @@ def test_guard_sees_a_shared_file_being_unlinked_from_the_config(repo):
     assert not ok and any("banned:os.system 删除" in line for line in lines)
 
 
-def test_stop_hook_sees_a_shared_rule_weakened_during_the_turn(repo, capsys):
+def test_stop_hook_sees_a_shared_rule_weakened_during_the_turn(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     shared_repo(repo)
     start = json.dumps({"cwd": str(repo.root), "session_id": "sh", "hook_event_name": "UserPromptSubmit"})
     hook.prompt(start)
@@ -179,16 +183,16 @@ def differences(old: str, new: str) -> list[str]:
     return loosening.diff(parse_config(old, Path(".")), parse_config(new, Path(".")))
 
 
-def test_turning_verification_off_is_loosening():
+def test_turning_verification_off_is_loosening() -> None:
     assert differences(VERIFIED, VERIFIED.replace("verify = true", "verify = false")) == ["command:flow 关闭验证"]
     assert differences(VERIFIED.replace("verify = true", "verify = false"), VERIFIED) == []
 
 
-def test_narrowing_the_files_of_a_verified_command_is_loosening_even_outside_the_hook_gate():
+def test_narrowing_the_files_of_a_verified_command_is_loosening_even_outside_the_hook_gate() -> None:
     assert differences(VERIFIED, VERIFIED.replace('files = ["src/*"]', 'files = ["src/a.py"]')) == ["command:flow 限定了文件"]
 
 
-def test_verification_records_follow_content_for_large_files(repo):
+def test_verification_records_follow_content_for_large_files(repo: Repo) -> None:
     repo.configure(NO_RUFF + '[[command]]\nname = "big"\nrun = "true"\ngates = ["commit"]\nfiles = ["data.bin"]\nverify = true\n')
     target = repo.root / "data.bin"
     target.write_bytes(b"a" * (5 * 1024 * 1024))
@@ -203,7 +207,7 @@ def test_verification_records_follow_content_for_large_files(repo):
     assert not evidence.is_fresh(config, command)
 
 
-def test_the_commit_gate_does_not_rewrite_the_baseline_from_a_staged_snapshot(repo):
+def test_the_commit_gate_does_not_rewrite_the_baseline_from_a_staged_snapshot(repo: Repo) -> None:
     hooked_repo(repo)
     repo.write("a.py", "x = 1  # debt\n")
     main(["baseline", "--root", str(repo.root), "--reset"])
@@ -216,7 +220,7 @@ def test_the_commit_gate_does_not_rewrite_the_baseline_from_a_staged_snapshot(re
     assert (repo.root / ".engine/baseline.json").read_text(encoding="utf-8") == before
 
 
-def test_the_commit_gate_uses_the_staged_config(repo):
+def test_the_commit_gate_uses_the_staged_config(repo: Repo) -> None:
     hooked_repo(repo)
     repo.write("a.py", "x = 1  # now a comment\n")
     repo.git("add", "a.py")
@@ -224,7 +228,7 @@ def test_the_commit_gate_uses_the_staged_config(repo):
     assert commit(repo, "-m", "config edit is not staged").returncode != 0
 
 
-def test_the_commit_gate_runs_commands_against_the_staged_content(repo):
+def test_the_commit_gate_runs_commands_against_the_staged_content(repo: Repo) -> None:
     hooked_repo(repo, NO_RUFF + '[[command]]\nname = "marker"\nrun = "test ! -f marker.txt"\ngates = ["commit"]\n')
     repo.write("marker.txt", "x\n")
     repo.git("add", "marker.txt")
@@ -237,7 +241,7 @@ def test_the_commit_gate_runs_commands_against_the_staged_content(repo):
     assert commit(repo, "-m", "without marker").returncode == 0
 
 
-def test_commands_that_need_ignored_tooling_still_find_it_in_the_snapshot(repo):
+def test_commands_that_need_ignored_tooling_still_find_it_in_the_snapshot(repo: Repo) -> None:
     hooked_repo(repo, NO_RUFF + '[[command]]\nname = "tool"\nrun = "test -f .tools/ready"\ngates = ["commit"]\n')
     repo.write(".gitignore", ".tools/\n")
     repo.write(".tools/ready", "1\n")
@@ -246,7 +250,7 @@ def test_commands_that_need_ignored_tooling_still_find_it_in_the_snapshot(repo):
     assert commit(repo, "-m", "uses ignored tooling").returncode == 0
 
 
-def test_untracked_files_do_not_take_part_in_the_commit_gate(repo):
+def test_untracked_files_do_not_take_part_in_the_commit_gate(repo: Repo) -> None:
     hooked_repo(repo)
     repo.write("notes_for_later.py", "x = 1  # stray comment in an untracked file\n")
     repo.write("b.py", "y = 1\n")
@@ -256,7 +260,7 @@ def test_untracked_files_do_not_take_part_in_the_commit_gate(repo):
     assert "notes_for_later" not in finished.stdout + finished.stderr
 
 
-def test_a_clean_tree_is_checked_in_place(repo):
+def test_a_clean_tree_is_checked_in_place(repo: Repo) -> None:
     from vibe_engine import staged
 
     hooked_repo(repo)
@@ -265,7 +269,7 @@ def test_a_clean_tree_is_checked_in_place(repo):
     assert staged.needs_snapshot(repo.root)
 
 
-def test_the_page_gets_its_fix_command_template_from_the_python_side(repo):
+def test_the_page_gets_its_fix_command_template_from_the_python_side(repo: Repo) -> None:
     from vibe_engine import export, fixing
 
     repo.configure("")
@@ -278,7 +282,10 @@ def test_the_page_gets_its_fix_command_template_from_the_python_side(repo):
     assert "ruff check --fix" not in page and "shellcheck -f diff" not in page
 
 
-def test_guard_sees_a_rule_removed_from_a_shared_file_outside_the_repo(repo, tmp_path_factory):
+def test_guard_sees_a_rule_removed_from_a_shared_file_outside_the_repo(
+    repo: Repo,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
     outside = tmp_path_factory.mktemp("elsewhere") / "shared.toml"
     outside.write_text(SHARED, encoding="utf-8")
     repo.configure(f'extends = ["{outside}"]\n' + NO_RUFF)
@@ -294,7 +301,7 @@ def test_guard_sees_a_rule_removed_from_a_shared_file_outside_the_repo(repo, tmp
     assert not ok and any("banned:os.system 删除" in line for line in lines)
 
 
-def test_a_shared_rule_copied_into_the_local_config_is_not_a_removal(repo):
+def test_a_shared_rule_copied_into_the_local_config_is_not_a_removal(repo: Repo) -> None:
     shared_repo(repo)
     repo.git("checkout", "-q", "-b", "feature")
     repo.configure(NO_RUFF + SHARED)
@@ -303,7 +310,11 @@ def test_a_shared_rule_copied_into_the_local_config_is_not_a_removal(repo):
     assert run_guard(repo.root, "main")[0]
 
 
-def test_a_slow_snapshot_export_is_reported_with_its_duration(repo, monkeypatch, capsys):
+def test_a_slow_snapshot_export_is_reported_with_its_duration(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from vibe_engine import staged
 
     hooked_repo(repo)

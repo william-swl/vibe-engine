@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import events, stats
 from vibe_engine.cli import main
@@ -31,15 +31,21 @@ def at(days_ago: float) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat(timespec="seconds")
 
 
-def event(outcome, session, rules=None, days_ago=0.0, **extra):
+def event(
+    outcome: str,
+    session: str,
+    rules: dict[str, int] | None = None,
+    days_ago: float = 0.0,
+    **extra: str,
+) -> dict[str, str | dict[str, int]]:
     return {"at": at(days_ago), "outcome": outcome, "session": session, "rules": rules or {}, "fixed": {}, **extra}
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
-def test_attention_lists_released_repeated_quiet_and_unproven_rules(repo):
+def test_attention_lists_released_repeated_quiet_and_unproven_rules(repo: Repo) -> None:
     repo.configure(RULES + '[[banned]]\napi = "pickle"\nwhy = "unsafe"\ninstead = "json"\nbad = "import pickle"\n')
     history = [
         event("block-1", "a", {"banned:time.sleep": 1}, 70),
@@ -55,18 +61,18 @@ def test_attention_lists_released_repeated_quiet_and_unproven_rules(repo):
     assert "banned:pickle" in text and "还没有 bad 示例" in text
 
 
-def test_a_short_history_never_calls_a_rule_quiet(repo):
+def test_a_short_history_never_calls_a_rule_quiet(repo: Repo) -> None:
     repo.configure(RULES)
     found = stats.attention(load_config(repo.root), [event("pass", "a", days_ago=3)])
     assert found["quiet"] == []
 
 
-def test_attention_says_so_when_there_is_nothing(repo):
+def test_attention_says_so_when_there_is_nothing(repo: Repo) -> None:
     repo.configure(NO_RUFF)
     assert "暂时没有" in stats.render_attention(stats.attention(load_config(repo.root), []))
 
 
-def test_feedback_is_recorded_and_checked_against_known_rules(repo, capsys):
+def test_feedback_is_recorded_and_checked_against_known_rules(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(RULES)
     assert cli(repo, "feedback", "banned:time.sleep", "--false-positive", "--note", "inside a retry helper") == 0
     last = events.load(repo.root)[-1]
@@ -75,12 +81,12 @@ def test_feedback_is_recorded_and_checked_against_known_rules(repo, capsys):
     assert "不认识的规则" in capsys.readouterr().err
 
 
-def test_feedback_events_do_not_count_as_hook_runs():
+def test_feedback_events_do_not_count_as_hook_runs() -> None:
     only_feedback = [{"at": at(1), "kind": "feedback", "rule": "ruff:F401", "false_positive": True}]
     assert stats.summarize(only_feedback) is None
 
 
-def test_daily_outcomes_use_local_dates_and_keep_idle_separate():
+def test_daily_outcomes_use_local_dates_and_keep_idle_separate() -> None:
     local_pass = datetime(2026, 1, 2, 23, 30).astimezone()
     next_day_zone = timezone(local_pass.utcoffset() + timedelta(hours=1))
     history = [
@@ -99,12 +105,12 @@ def test_daily_outcomes_use_local_dates_and_keep_idle_separate():
     assert (found["blocked_sessions"], found["recovered_sessions"]) == (2, 0)
 
 
-def test_trial_item_statuses_apply_the_same_thresholds_as_the_cli():
+def test_trial_item_statuses_apply_the_same_thresholds_as_the_cli() -> None:
     found = {"false_positive_share": 10, "worst_week_releases": 2, "recovered_share": 70}
     assert [item["status"] for item in stats.trial_items(found)] == ["critical", "good", "critical", "none"]
 
 
-def test_trial_report_follows_the_trial_plan_criteria(repo):
+def test_trial_report_follows_the_trial_plan_criteria(repo: Repo) -> None:
     repo.configure(RULES)
     history = [
         *[event("block-1", f"s{i}", {"ruff:F401": 1}, 2) for i in range(10)],
@@ -118,13 +124,13 @@ def test_trial_report_follows_the_trial_plan_criteria(repo):
     assert "误拦比例低于 10%：20%，不达标" in text and "高于 70%：80%，达标" in text
 
 
-def test_trial_report_without_data_does_not_invent_a_verdict(repo):
+def test_trial_report_without_data_does_not_invent_a_verdict(repo: Repo) -> None:
     repo.configure(NO_RUFF)
     text = stats.render_trial(stats.trial(load_config(repo.root), []))
     assert "无数据" in text and "达标" in text
 
 
-def test_stats_flags_print_through_the_cli(repo, capsys):
+def test_stats_flags_print_through_the_cli(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(RULES)
     events.record(repo.root, {"outcome": "block-1", "session": "z", "rules": {"banned:os.system": 1}, "fixed": {}})
     assert cli(repo, "stats", "--attention") == 0
@@ -133,7 +139,7 @@ def test_stats_flags_print_through_the_cli(repo, capsys):
     assert json.loads(capsys.readouterr().out)["blocks"] == 1
 
 
-def test_attention_can_split_repeated_violations_by_agent(repo, capsys):
+def test_attention_can_split_repeated_violations_by_agent(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.git("init", "-q")
     repo.configure(RULES)
     rule = {"banned:time.sleep": 1}
@@ -163,7 +169,11 @@ def test_attention_can_split_repeated_violations_by_agent(repo, capsys):
 
 
 @pytest.mark.parametrize("mode", ["summary", "--attention", "--trial", "--by-agent"])
-def test_stats_reads_malformed_fields_alongside_legacy_hook_runs(repo, capsys, mode):
+def test_stats_reads_malformed_fields_alongside_legacy_hook_runs(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
     repo.configure(RULES)
     rule = "banned:time.sleep"
     history = [
@@ -195,7 +205,10 @@ def test_stats_reads_malformed_fields_alongside_legacy_hook_runs(repo, capsys, m
         assert "other-agent / extension / sample" in text
 
 
-def test_attention_accepts_naive_and_timezone_aware_history_dates(repo, capsys):
+def test_attention_accepts_naive_and_timezone_aware_history_dates(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(RULES)
     history = [
         {"at": "2026-01-01T00:00:00", "outcome": "pass"},

@@ -10,8 +10,8 @@ RULE_LIMIT = 12
 NOTICE_LIMIT = 3
 
 
-def render(result: Result, show_all: bool = False) -> str:
-    lines = [f"警告：{warning}" for warning in result.warnings]
+def _violation_lines(result: Result, show_all: bool) -> list[str]:
+    lines = []
     shown = result.violations if show_all else result.new
     for violation in shown[:LIMIT]:
         lines.append(f"{violation.path}:{violation.line} [{violation.rule}] {violation.message}")
@@ -25,6 +25,12 @@ def render(result: Result, show_all: bool = False) -> str:
     if shown:
         by_rule = Counter(violation.rule for violation in shown).most_common(RULE_LIMIT)
         lines.append("按规则：" + "，".join(f"{rule} ×{amount}" for rule, amount in by_rule))
+    return lines
+
+
+def render(result: Result, show_all: bool = False) -> str:
+    lines = [f"警告：{warning}" for warning in result.warnings]
+    lines.extend(_violation_lines(result, show_all))
     for error in result.errors:
         lines.append(f"检查器出错：{error}")
     for notice in result.notices[:NOTICE_LIMIT]:

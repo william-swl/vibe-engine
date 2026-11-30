@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import astgrep, rules_edit
 from vibe_engine.checks import shellcomments
@@ -11,6 +11,7 @@ from vibe_engine.checks.shared import DEAD_CODE_MESSAGE, EXPLANATION_MESSAGE, MA
 from vibe_engine.cli import main
 from vibe_engine.config import BASELINE_NAME, ConfigError, load_config
 from vibe_engine.guard import run_guard
+from vibe_engine.model import Violation
 from vibe_engine.runner import collect, run_check
 
 SHELL = 'languages = ["shell"]\n'
@@ -25,46 +26,46 @@ SCRIPT = """\
     """
 
 
-def violations_in(repo):
+def violations_in(repo: Repo) -> list[Violation]:
     violations, errors, _ = collect(load_config(repo.root))
     assert errors == []
     return violations
 
 
-def found(repo):
+def found(repo: Repo) -> list[tuple[str, str, int]]:
     return [(violation.rule, violation.path, violation.line) for violation in violations_in(repo)]
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
-def test_shebang_and_the_header_after_it_are_allowed_but_other_comments_are_not(repo):
+def test_shebang_and_the_header_after_it_are_allowed_but_other_comments_are_not(repo: Repo) -> None:
     repo.configure(NO_CHECKER)
     repo.write("run.sh", SCRIPT)
     assert found(repo) == [("engine:comment-ban", "run.sh", 5), ("engine:comment-ban", "run.sh", 6)]
 
 
-def test_only_a_comment_run_directly_after_the_shebang_is_a_header(repo):
+def test_only_a_comment_run_directly_after_the_shebang_is_a_header(repo: Repo) -> None:
     repo.configure(NO_CHECKER)
     repo.write("run.sh", "#!/bin/sh\n\n# separated by a blank line\n# second\necho hi\n")
     assert found(repo) == [("engine:comment-ban", "run.sh", 3), ("engine:comment-ban", "run.sh", 4)]
 
 
-def test_without_a_shebang_the_header_starts_on_line_one(repo):
+def test_without_a_shebang_the_header_starts_on_line_one(repo: Repo) -> None:
     repo.configure(NO_CHECKER)
     repo.write("lib.sh", "# library header\n# more header\nfoo() { :; }\n# stray\n")
     assert found(repo) == [("engine:comment-ban", "lib.sh", 4)]
 
 
 @pytest.mark.parametrize(("mode", "rows"), [("allow", []), ("public", []), ("ban", [2, 3])])
-def test_docstring_modes_decide_about_the_header(repo, mode, rows):
+def test_docstring_modes_decide_about_the_header(repo: Repo, mode: str, rows: list[int]) -> None:
     repo.configure(NO_CHECKER + f'[rules]\ndocstrings = "{mode}"\n')
     repo.write("run.sh", "#!/bin/sh\n# Header line one\n# header line two\nset -e\n")
     assert found(repo) == [("engine:docstring-ban", "run.sh", row) for row in rows]
 
 
-def test_shellcheck_directives_split_into_suppressions_directives_and_comments(repo):
+def test_shellcheck_directives_split_into_suppressions_directives_and_comments(repo: Repo) -> None:
     repo.configure(NO_CHECKER)
     repo.write(
         "run.sh",
@@ -85,7 +86,7 @@ def test_shellcheck_directives_split_into_suppressions_directives_and_comments(r
     ]
 
 
-def test_toggles_and_allowed_patterns(repo):
+def test_toggles_and_allowed_patterns(repo: Repo) -> None:
     repo.write("run.sh", "echo a\n# Copyright Example\necho b  # stray\n# shellcheck disable=SC2086\n")
     repo.configure(NO_CHECKER + '[rules]\nallow_comment_patterns = ["Copyright"]\n')
     assert found(repo) == [("engine:comment-ban", "run.sh", 3), ("engine:no-suppression", "run.sh", 4)]
@@ -93,7 +94,7 @@ def test_toggles_and_allowed_patterns(repo):
     assert found(repo) == []
 
 
-def test_comment_messages_say_what_to_do(repo):
+def test_comment_messages_say_what_to_do(repo: Repo) -> None:
     repo.configure(NO_CHECKER)
     repo.write("run.sh", 'echo a\n# TODO: handle retries\n# rm -rf "$build"\n# it explains the obvious\n')
     messages = [violation.message for violation in violations_in(repo)]
@@ -113,11 +114,11 @@ def test_comment_messages_say_what_to_do(repo):
         ("explains the obvious", False),
     ],
 )
-def test_dead_code_heuristic_needs_code_like_syntax(body, expected):
+def test_dead_code_heuristic_needs_code_like_syntax(body: str, expected: bool) -> None:
     assert shellcomments.is_dead_code(body) is expected
 
 
-def test_banned_command_is_found_in_pipelines_and_subshells_but_not_in_strings(repo):
+def test_banned_command_is_found_in_pipelines_and_subshells_but_not_in_strings(repo: Repo) -> None:
     repo.configure(
         NO_CHECKER + '[[banned]]\ncommand = "eval"\nlang = "shell"\nwhy = "runs arbitrary strings"\ninstead = "use arrays"\n'
     )
@@ -134,7 +135,7 @@ def test_banned_command_is_found_in_pipelines_and_subshells_but_not_in_strings(r
     assert found(repo) == [("banned:eval", "run.sh", row) for row in (1, 2, 3)]
 
 
-def test_banned_command_can_be_a_path_and_is_scoped_by_path(repo):
+def test_banned_command_can_be_a_path_and_is_scoped_by_path(repo: Repo) -> None:
     repo.configure(
         NO_CHECKER
         + '[[banned]]\ncommand = "./deploy.sh"\nlang = "shell"\nwhy = "bypasses the pipeline"\ninstead = "use make deploy"\n'
@@ -146,7 +147,7 @@ def test_banned_command_can_be_a_path_and_is_scoped_by_path(repo):
     assert found(repo) == [("banned:./deploy.sh", "ci/a.sh", 1)]
 
 
-def test_banned_pattern_works_for_shell_and_python(repo):
+def test_banned_pattern_works_for_shell_and_python(repo: Repo) -> None:
     repo.configure(
         NO_RUFF
         + "[shellcheck]\nenabled = false\n"
@@ -159,7 +160,7 @@ def test_banned_pattern_works_for_shell_and_python(repo):
     assert found(repo) == [("banned:no-eval", "a.py", 2), ("banned:curl-pipe-sh", "run.sh", 1)]
 
 
-def test_shellcheck_findings_become_rules_and_take_repo_guidance(repo):
+def test_shellcheck_findings_become_rules_and_take_repo_guidance(repo: Repo) -> None:
     repo.configure(SHELL + '[[guidance]]\nrule = "shellcheck:SC2086"\ninstead = "quote every expansion"\n')
     repo.write("run.sh", '#!/bin/bash\nz="a b"\necho $z\n')
     [violation] = violations_in(repo)
@@ -169,20 +170,20 @@ def test_shellcheck_findings_become_rules_and_take_repo_guidance(repo):
     assert found(repo) == []
 
 
-def test_zsh_files_get_comment_checks_but_not_shellcheck(repo):
+def test_zsh_files_get_comment_checks_but_not_shellcheck(repo: Repo) -> None:
     repo.configure(SHELL)
     repo.write("setup.zsh", "echo $x\nprint hi  # stray\n")
     assert found(repo) == [("engine:comment-ban", "setup.zsh", 2)]
 
 
-def test_awkward_file_names_are_scanned(repo):
+def test_awkward_file_names_are_scanned(repo: Repo) -> None:
     repo.configure(NO_CHECKER)
     repo.write("-x.sh", "echo a  # stray\n")
     repo.write("my script.sh", "echo a  # stray\n")
     assert found(repo) == [("engine:comment-ban", "-x.sh", 1), ("engine:comment-ban", "my script.sh", 1)]
 
 
-def test_many_files_are_scanned_in_chunks_and_come_back_sorted(repo, monkeypatch):
+def test_many_files_are_scanned_in_chunks_and_come_back_sorted(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(astgrep, "CHUNK", 2)
     repo.configure(NO_CHECKER)
     for name in "edcba":
@@ -190,7 +191,7 @@ def test_many_files_are_scanned_in_chunks_and_come_back_sorted(repo, monkeypatch
     assert [path for _, path, _ in found(repo)] == ["a.sh", "b.sh", "c.sh", "d.sh", "e.sh"]
 
 
-def test_missing_tools_are_errors_not_silence(repo, monkeypatch):
+def test_missing_tools_are_errors_not_silence(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.configure(SHELL)
     repo.write("run.sh", "echo a  # stray\n")
     monkeypatch.setattr(astgrep, "find_tool", lambda name: None)
@@ -199,14 +200,14 @@ def test_missing_tools_are_errors_not_silence(repo, monkeypatch):
     assert not run_check(load_config(repo.root)).ok
 
 
-def test_a_repo_without_shell_files_does_not_need_the_tools(repo, monkeypatch):
+def test_a_repo_without_shell_files_does_not_need_the_tools(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.configure(NO_RUFF)
     repo.write("a.py", "x = 1\n")
     monkeypatch.setattr(astgrep, "find_tool", lambda name: None)
     assert collect(load_config(repo.root))[1] == []
 
 
-def test_ast_grep_failures_are_reported(repo):
+def test_ast_grep_failures_are_reported(repo: Repo) -> None:
     matches, errors = astgrep.scan(repo.root, [{"id": "x", "language": "bash", "rule": {"kind": "no_such_kind"}}], ["a.sh"])
     assert matches == [] and any("退出码" in error for error in errors)
     repo.write("a.sh", "echo a\n")
@@ -229,13 +230,13 @@ def test_ast_grep_failures_are_reported(repo):
         "[shellcheck]\nenabled = 1\n",
     ],
 )
-def test_invalid_rule_forms_are_rejected(repo, block):
+def test_invalid_rule_forms_are_rejected(repo: Repo, block: str) -> None:
     repo.configure(block)
     with pytest.raises(ConfigError):
         load_config(repo.root)
 
 
-def test_rule_ban_cli_writes_each_form_and_rejects_mismatches(repo):
+def test_rule_ban_cli_writes_each_form_and_rejects_mismatches(repo: Repo) -> None:
     repo.configure(NO_CHECKER)
     ban = ["rule", "ban", "--why", "unsafe", "--instead", "use arrays"]
     assert cli(repo, *ban, "--lang", "shell", "--command", "eval") == 0
@@ -259,7 +260,7 @@ def test_rule_ban_cli_writes_each_form_and_rejects_mismatches(repo):
     assert (repo.root / "engine.toml").read_text(encoding="utf-8") == before
 
 
-def test_shell_violations_go_through_the_baseline_and_record_their_tools(repo):
+def test_shell_violations_go_through_the_baseline_and_record_their_tools(repo: Repo) -> None:
     repo.configure(NO_CHECKER)
     repo.write("run.sh", "echo a  # old\n")
     assert cli(repo, "baseline") == 0
@@ -272,7 +273,7 @@ def test_shell_violations_go_through_the_baseline_and_record_their_tools(repo):
     assert not result.ok and [violation.line for violation in result.new] == [2]
 
 
-def test_python_only_baselines_do_not_record_shell_tools(repo):
+def test_python_only_baselines_do_not_record_shell_tools(repo: Repo) -> None:
     repo.configure('languages = ["python"]\n' + NO_RUFF)
     repo.write("a.py", "x = 1  # old\n")
     assert cli(repo, "baseline") == 0
@@ -280,7 +281,7 @@ def test_python_only_baselines_do_not_record_shell_tools(repo):
     assert set(tools) <= {"vibe-engine", "ruff"}
 
 
-def test_guard_blocks_shell_growth_unless_shellcheck_itself_changed(repo):
+def test_guard_blocks_shell_growth_unless_shellcheck_itself_changed(repo: Repo) -> None:
     repo.configure(SHELL)
     repo.write("run.sh", "#!/bin/bash\necho ok\n")
     cli(repo, "baseline")
@@ -302,7 +303,7 @@ def test_guard_blocks_shell_growth_unless_shellcheck_itself_changed(repo):
     assert not run_guard(repo.root, "main")[0]
 
 
-def test_guard_allows_the_backlog_of_a_newly_added_shell_rule(repo):
+def test_guard_allows_the_backlog_of_a_newly_added_shell_rule(repo: Repo) -> None:
     repo.configure(NO_CHECKER)
     repo.write("run.sh", 'eval "$a"\n')
     cli(repo, "baseline")

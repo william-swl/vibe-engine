@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import hook, loosening
 from vibe_engine.cli import main
-from vibe_engine.config import ConfigError, parse_config
+from vibe_engine.config import Config, ConfigError, parse_config
 from vibe_engine.guard import run_guard
-from pathlib import Path
 
 BASE = """
 [rules]
@@ -42,7 +42,7 @@ gates = ["hook", "commit", "ci"]
 """
 
 
-def cfg(text: str):
+def cfg(text: str) -> Config:
     return parse_config(text, Path("."))
 
 
@@ -50,7 +50,7 @@ def changed(old: str, new: str) -> list[str]:
     return loosening.diff(cfg(old), cfg(new))
 
 
-def test_identical_and_reformatted_configs_are_not_loosening():
+def test_identical_and_reformatted_configs_are_not_loosening() -> None:
     assert changed(BASE, BASE) == []
     shuffled = BASE.replace('forbidden = ["app.db", "app.net"]', 'forbidden = ["app.net", "app.db"]')
     assert changed(BASE, shuffled) == []
@@ -73,22 +73,22 @@ def test_identical_and_reformatted_configs_are_not_loosening():
         ('gates = ["hook", "commit", "ci"]', 'gates = ["hook", "commit", "ci"]\nfiles = ["a/*.py"]', "command:tests 限定了文件"),
     ],
 )
-def test_each_way_of_weakening_a_rule_is_reported(old, new, expected):
+def test_each_way_of_weakening_a_rule_is_reported(old: str, new: str, expected: str) -> None:
     assert expected in changed(BASE, BASE.replace(old, new, 1))
 
 
-def test_removing_rules_is_reported():
+def test_removing_rules_is_reported() -> None:
     no_banned = BASE.split("[[banned]]")[0] + "[[command]]\nname = \"tests\"\nrun = \"pytest\"\ngates = [\"hook\", \"commit\", \"ci\"]\n"
     found = changed(BASE, no_banned)
     assert "banned:time.sleep 删除" in found and "boundary:app.ui 删除" in found
 
 
-def test_scope_widening_is_reported():
+def test_scope_widening_is_reported() -> None:
     assert "exclude 增加 build" in changed(BASE, 'exclude = ["build"]\n' + BASE)
     assert "paths 不再覆盖 ." in changed(BASE, 'paths = ["src"]\n' + BASE)
 
 
-def test_tightening_is_not_loosening():
+def test_tightening_is_not_loosening() -> None:
     stricter = BASE.replace('docstrings = "public"', 'docstrings = "ban"').replace('severity = "info"', 'severity = "style"')
     assert changed(BASE, stricter) == []
 
@@ -102,11 +102,11 @@ def test_tightening_is_not_loosening():
     ('[development_plans]', '[development_plans]\ndirectory="new"', None),
     ('', '[hook]\non_edit=false', 'hook.on_edit 关闭'),
 ])
-def test_workflow_transitions(old, new, label):
+def test_workflow_transitions(old: str, new: str, label: str | None) -> None:
     assert changed(old, new) == ([label] if label else [])
 
 
-def test_a_new_loosened_record_covers_the_item():
+def test_a_new_loosened_record_covers_the_item() -> None:
     before = cfg(BASE)
     after = cfg(BASE.replace("comment_ban = true", "comment_ban = false") + '\n[[loosened]]\nwhat = "rules.comment_ban 关闭"\nwhy = "tests"\ndate = "2026-12-01"\n')
     items = loosening.diff(before, after)
@@ -114,21 +114,21 @@ def test_a_new_loosened_record_covers_the_item():
     assert loosening.recorded(items, before, after) == ["rules.comment_ban 关闭"]
 
 
-def test_an_old_loosened_record_does_not_cover_a_new_loosening():
+def test_an_old_loosened_record_does_not_cover_a_new_loosening() -> None:
     old = BASE + '\n[[loosened]]\nwhat = "rules.comment_ban 关闭"\nwhy = "x"\ndate = "2026-01-01"\n'
     before = cfg(old)
     after = cfg(old.replace("comment_ban = true", "comment_ban = false"))
     assert loosening.unrecorded(loosening.diff(before, after), before, after) == ["rules.comment_ban 关闭"]
 
 
-def payload(repo, session, event):
+def payload(repo: Repo, session: str, event: str) -> str:
     return json.dumps({"cwd": str(repo.root), "session_id": session, "hook_event_name": event})
 
 
 QUIET = BASE.replace('[ruff]\nenabled = true\nextend_select = ["SIM"]', NO_RUFF.strip())
 
 
-def start(repo, text=QUIET):
+def start(repo: Repo, text: str = QUIET) -> str:
     repo.configure(text)
     repo.write("a.py", "x = 1\n")
     main(["baseline", "--root", str(repo.root)])
@@ -136,7 +136,7 @@ def start(repo, text=QUIET):
     return text
 
 
-def test_stop_hook_blocks_a_turn_that_loosens_the_config(repo, capsys):
+def test_stop_hook_blocks_a_turn_that_loosens_the_config(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     text = start(repo)
     assert hook.prompt(payload(repo, "t1", "UserPromptSubmit")) == 0
     repo.configure(text.replace("comment_ban = true", "comment_ban = false"))
@@ -146,7 +146,10 @@ def test_stop_hook_blocks_a_turn_that_loosens_the_config(repo, capsys):
     assert "rules.comment_ban 关闭" in err and "[[loosened]]" in err
 
 
-def test_stop_hook_lets_a_recorded_loosening_through_and_tells_the_user(repo, capsys):
+def test_stop_hook_lets_a_recorded_loosening_through_and_tells_the_user(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     text = start(repo)
     hook.prompt(payload(repo, "t2", "UserPromptSubmit"))
     repo.configure(
@@ -158,7 +161,7 @@ def test_stop_hook_lets_a_recorded_loosening_through_and_tells_the_user(repo, ca
     assert "rules.comment_ban 关闭" in json.loads(capsys.readouterr().out)["systemMessage"]
 
 
-def test_stop_hook_blocks_a_turn_that_only_edits_the_baseline(repo, capsys):
+def test_stop_hook_blocks_a_turn_that_only_edits_the_baseline(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     start(repo)
     repo.write("a.py", "x = 1  # old\n")
     main(["baseline", "--root", str(repo.root), "--reset"])
@@ -171,7 +174,10 @@ def test_stop_hook_blocks_a_turn_that_only_edits_the_baseline(repo, capsys):
     assert "基线只能收紧" in capsys.readouterr().err
 
 
-def test_stop_hook_is_quiet_when_the_turn_changed_nothing_guarded(repo, capsys):
+def test_stop_hook_is_quiet_when_the_turn_changed_nothing_guarded(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     start(repo)
     hook.prompt(payload(repo, "t4", "UserPromptSubmit"))
     capsys.readouterr()
@@ -179,7 +185,7 @@ def test_stop_hook_is_quiet_when_the_turn_changed_nothing_guarded(repo, capsys):
     assert capsys.readouterr().out.strip() == "{}"
 
 
-def test_guard_fails_on_an_unrecorded_loosening_and_passes_with_a_record(repo):
+def test_guard_fails_on_an_unrecorded_loosening_and_passes_with_a_record(repo: Repo) -> None:
     text = start(repo)
     repo.git("checkout", "-q", "-b", "feature")
     repo.configure(text.replace("comment_ban = true", "comment_ban = false"))
@@ -195,14 +201,14 @@ def test_guard_fails_on_an_unrecorded_loosening_and_passes_with_a_record(repo):
 
 
 @pytest.mark.parametrize("invalid", ["2026-2-01", "2026-02-30", "20260201", "tomorrow"])
-def test_loosening_date_must_be_a_calendar_date(invalid):
+def test_loosening_date_must_be_a_calendar_date(invalid: str) -> None:
     text = BASE + f'\n[[loosened]]\nwhat = "change"\nwhy = "approved"\ndate = "{invalid}"\n'
     with pytest.raises(ConfigError, match="date"):
         cfg(text)
 
 
 @pytest.mark.parametrize("edit", ['paths = ["b", "./a/"]', 'paths = ["a", "b", "a"]', 'paths = ["a", "b"]\nexcept_paths = ["a/sub"]'])
-def test_equivalent_or_narrowed_rule_scope_cannot_grow_the_baseline(edit):
+def test_equivalent_or_narrowed_rule_scope_cannot_grow_the_baseline(edit: str) -> None:
     from collections import Counter
 
     from vibe_engine.guard import _totals
@@ -216,7 +222,7 @@ def test_equivalent_or_narrowed_rule_scope_cannot_grow_the_baseline(edit):
     assert not _totals(outside, before, after=cfg(BASE + rule))
 
 
-def test_covered_ruff_selector_cannot_grow_the_baseline():
+def test_covered_ruff_selector_cannot_grow_the_baseline() -> None:
     from vibe_engine.guard import _may_grow
 
     before = cfg('[ruff]\nselect = ["F"]\n')
@@ -225,7 +231,7 @@ def test_covered_ruff_selector_cannot_grow_the_baseline():
     assert _may_grow("ruff:B001", before, after, set())
 
 
-def test_shorter_mypy_timeout_is_a_loosening():
+def test_shorter_mypy_timeout_is_a_loosening() -> None:
     before = '[mypy]\nenabled = true\ntimeout = 300\n'
     assert changed(before, before.replace("300", "1")) == ["mypy.timeout 缩短"]
 
@@ -237,6 +243,6 @@ def test_shorter_mypy_timeout_is_a_loosening():
     ("proto/v1", "proto", False),
     ("proto/v1", "proto/**", True),
 ])
-def test_frozen_scope_comparison(previous, current, loosens):
+def test_frozen_scope_comparison(previous: str, current: str, loosens: bool) -> None:
     block = '\n[[frozen]]\npaths = ["{}"]\nwhy = "stable"\ninstead = "add a version"\n'
     assert bool(changed(BASE + block.format(previous), BASE + block.format(current))) == loosens

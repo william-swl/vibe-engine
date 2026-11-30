@@ -57,6 +57,18 @@ def _in_repo(path: str) -> bool:
     return not posixpath.isabs(path) and path != ".." and not path.startswith("../")
 
 
+def _alias_pattern(spec: str, paths: dict[str, list[str]]) -> tuple[str, str, str] | None:
+    if spec in paths and "*" not in spec:
+        return spec, "", spec
+    best = None
+    for pattern in paths:
+        prefix, star, suffix = pattern.partition("*")
+        matched = spec.startswith(prefix) and spec.endswith(suffix) and len(spec) >= len(prefix) + len(suffix)
+        if star and matched and (best is None or len(prefix) > len(best[0])):
+            best = (prefix, suffix, pattern)
+    return best
+
+
 def _export_entries(value: object) -> list[str]:
     if isinstance(value, str):
         return [value]
@@ -153,13 +165,7 @@ class Resolver:
         found: list[str] = []
         aliases = self.aliases(rel)
         if aliases is not None:
-            best = (spec, "", spec) if spec in aliases.paths and "*" not in spec else None
-            if best is None:
-                for pattern in aliases.paths:
-                    prefix, star, suffix = pattern.partition("*")
-                    matched = spec.startswith(prefix) and spec.endswith(suffix) and len(spec) >= len(prefix) + len(suffix)
-                    if star and matched and (best is None or len(prefix) > len(best[0])):
-                        best = (prefix, suffix, pattern)
+            best = _alias_pattern(spec, aliases.paths)
             if best is not None:
                 prefix, suffix, pattern = best
                 captured = spec[len(prefix) : len(spec) - len(suffix)] if "*" in pattern else ""

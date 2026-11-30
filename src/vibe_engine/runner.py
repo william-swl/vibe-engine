@@ -7,7 +7,7 @@ import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from . import baseline, evidence, rules_verify
 from .architecture import ImportGraph
@@ -141,11 +141,10 @@ def command_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def _run_shell(command: str, cwd, timeout: int, extra_env: dict[str, str] | None = None) -> tuple[int, str, bool]:
+def _run_shell(command: str, cwd: Path, timeout: int, extra_env: dict[str, str] | None = None) -> tuple[int, str, bool]:
     try:
         process = subprocess.Popen(
-            command,
-            shell=True,
+            ["/bin/sh", "-c", command],
             cwd=cwd,
             env=command_env(extra_env),
             stdout=subprocess.PIPE,

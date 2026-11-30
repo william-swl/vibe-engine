@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from conftest import NO_RUFF
+import pytest
 
+from conftest import NO_RUFF, Repo
 from vibe_engine import fixing
 from vibe_engine.cli import main
 from vibe_engine.config import load_config
@@ -10,7 +11,7 @@ from vibe_engine.runner import run_check
 OFF = NO_RUFF + "[shellcheck]\nenabled = false\n"
 
 
-def test_auto_fix_commands_scope_themselves():
+def test_auto_fix_commands_scope_themselves() -> None:
     assert fixing.auto_fix_command("ruff:F401", ["a.py", "src/b.py"]) == "ruff check --fix --select F401 -- a.py src/b.py"
     many = [f"pkg{n}/m.py" for n in range(30)]
     assert fixing.auto_fix_command("ruff:F401", many).endswith(" ".join(sorted(many)))
@@ -19,7 +20,7 @@ def test_auto_fix_commands_scope_themselves():
     assert fixing.auto_fix_command("ruff:F401", []) is None
 
 
-def test_fix_removes_safe_violations_and_leaves_the_rest(repo, capsys):
+def test_fix_removes_safe_violations_and_leaves_the_rest(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure("")
     repo.write("a.py", "import os\nimport sys\n\n\ndef f(x=[]):\n    return x\n")
     assert main(["fix", "--dry-run", "--root", str(repo.root)]) == 0
@@ -34,13 +35,13 @@ def test_fix_removes_safe_violations_and_leaves_the_rest(repo, capsys):
     assert "没有可以安全自动修复" in _run_fix(repo, capsys)
 
 
-def _run_fix(repo, capsys):
+def _run_fix(repo: Repo, capsys: pytest.CaptureFixture[str]) -> str:
     capsys.readouterr()
     main(["fix", "--root", str(repo.root)])
     return capsys.readouterr().out
 
 
-def test_fix_can_be_limited_by_rule_and_path(repo, capsys):
+def test_fix_can_be_limited_by_rule_and_path(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure("")
     repo.write("a.py", "import os\n")
     repo.write("b/c.py", "import sys\n")
@@ -52,7 +53,7 @@ def test_fix_can_be_limited_by_rule_and_path(repo, capsys):
     assert "没有可以安全自动修复" in capsys.readouterr().out
 
 
-def test_fix_applies_shellcheck_patches(repo):
+def test_fix_applies_shellcheck_patches(repo: Repo) -> None:
     repo.configure('languages = ["shell"]\n')
     repo.write("run.sh", '#!/bin/bash\nz="a b"\necho $z\n')
     assert main(["fix", "--root", str(repo.root)]) == 0

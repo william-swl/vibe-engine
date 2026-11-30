@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 from . import statefiles
@@ -38,30 +39,33 @@ def dirty(root: Path) -> dict[str, str] | None:
         return None
     base = Path(os.path.realpath(top.stdout.strip()))
     here = os.path.realpath(root)
-    parts = listing.stdout.split("\0")
     found: dict[str, str] = {}
-    index = 0
-    while index < len(parts):
-        entry = parts[index]
-        index += 1
+    for name, deleted in _status_paths(listing.stdout):
+        rel = _relative(base, here, name)
+        if rel is None:
+            continue
+        if deleted:
+            found.setdefault(rel, DELETED)
+        else:
+            found[rel] = _fingerprint(root / rel)
+    return found
+
+
+def _status_paths(listing: str) -> Iterator[tuple[str, bool]]:
+    parts = iter(listing.split("\0"))
+    for entry in parts:
         if len(entry) < 4:
             continue
         status, name = entry[:2], entry[3:]
-        gone = [name] if "D" in status else []
+        deleted = "D" in status
+        if deleted:
+            yield name, True
         if status[0] in "RC":
-            if status[0] == "R" and index < len(parts):
-                gone.append(parts[index])
-            index += 1
-        for path in gone:
-            rel = _relative(base, here, path)
-            if rel:
-                found.setdefault(rel, DELETED)
-        if "D" in status:
-            continue
-        rel = _relative(base, here, name)
-        if rel:
-            found[rel] = _fingerprint(root / rel)
-    return found
+            source = next(parts, None)
+            if status[0] == "R" and source is not None:
+                yield source, True
+        if not deleted:
+            yield name, False
 
 
 def _relative(base: Path, here: str, name: str) -> str | None:

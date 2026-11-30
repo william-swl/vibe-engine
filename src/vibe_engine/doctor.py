@@ -169,6 +169,23 @@ def _workflow_status(config: Config) -> dict:
             "claude_edit": prepare, "codex_edit": False, "pre_push": push}
 
 
+def _mypy_version_notes(root: Path, tools: list[dict[str, str]], has_baseline: bool) -> list[str]:
+    current_mypy = next((tool["version"] for tool in tools if tool["name"] == "mypy"), "")
+    if not current_mypy or not has_baseline:
+        return []
+    try:
+        recorded_mypy = baseline.recorded_tools((root / BASELINE_NAME).read_text(encoding="utf-8")).get("mypy")
+    except (OSError, UnicodeError):
+        return []
+    if isinstance(recorded_mypy, str) and recorded_mypy and recorded_mypy != current_mypy:
+        note = (
+            f"Mypy 版本已变化：基线记录为 {recorded_mypy}，当前为 {current_mypy}。"
+            "请核对诊断变化，确认是存量后运行 `vibe-engine baseline --rule mypy:`。"
+        )
+        return [note]
+    return []
+
+
 def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: list[dict] | None = None) -> dict:
     if counts is None:
         counts = {name: len(paths) for name, paths in discover(config).items()}
@@ -190,17 +207,7 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     warnings = [*missing_references(config), *feature_map_problems(config), *shared_warnings(config), *expired_freezes(config), *_stale_skill_notes(skills)]
     tasks = _tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")))
     tools = tool_checks(config, counts)
-    current_mypy = next((tool["version"] for tool in tools if tool["name"] == "mypy"), "")
-    if current_mypy and stored is not None:
-        try:
-            recorded_mypy = baseline.recorded_tools((config.root / BASELINE_NAME).read_text(encoding="utf-8")).get("mypy")
-        except (OSError, UnicodeError):
-            recorded_mypy = None
-        if isinstance(recorded_mypy, str) and recorded_mypy and recorded_mypy != current_mypy:
-            warnings.append(
-                f"Mypy 版本已变化：基线记录为 {recorded_mypy}，当前为 {current_mypy}。"
-                "请核对诊断变化，确认是存量后运行 `vibe-engine baseline --rule mypy:`。"
-            )
+    warnings.extend(_mypy_version_notes(config.root, tools, stored is not None))
     missing = [item for item in tools if item["status"] == "missing"]
     commit = commit_gate(config.root)
     workflow = _workflow_status(config)

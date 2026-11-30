@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import doctor, rules_table, rules_verify
 from vibe_engine.cli import main
@@ -10,14 +10,14 @@ from vibe_engine.guard import run_guard
 from vibe_engine.runner import run_check
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
 JS = 'languages = ["python", "js"]\n' + NO_RUFF
 
 
-def test_the_test_integrity_preset_catches_skipped_tests(repo):
+def test_the_test_integrity_preset_catches_skipped_tests(repo: Repo) -> None:
     repo.configure('extends = ["preset:test-integrity"]\n' + JS)
     repo.write("tests/test_a.py", "import pytest\n\n@pytest.mark.skip\ndef test_a():\n    pass\n")
     repo.write("web/a.test.ts", "it.only('works', () => {})\ndescribe('x', () => { test('ok', () => {}) })\n")
@@ -26,20 +26,20 @@ def test_the_test_integrity_preset_catches_skipped_tests(repo):
     assert rules == {"banned:pytest.mark.skip", "banned:it.only"}
 
 
-def test_preset_examples_all_prove_their_rules(repo):
+def test_preset_examples_all_prove_their_rules(repo: Repo) -> None:
     repo.configure('extends = ["preset:test-integrity"]\n' + JS)
     config = load_config(repo.root)
     assert rules_verify.verify(config) == []
     assert rules_verify.unproven(config) == []
 
 
-def test_inherited_rules_for_a_language_that_is_off_are_dropped_silently(repo):
+def test_inherited_rules_for_a_language_that_is_off_are_dropped_silently(repo: Repo) -> None:
     repo.configure('extends = ["preset:test-integrity"]\nlanguages = ["python"]\n' + NO_RUFF)
     config = load_config(repo.root)
     assert config.banned and all(item.lang == "python" for item in config.banned)
 
 
-def test_a_local_rule_with_the_same_scope_replaces_the_shared_one(repo):
+def test_a_local_rule_with_the_same_scope_replaces_the_shared_one(repo: Repo) -> None:
     repo.configure(
         'extends = ["preset:test-integrity"]\n'
         + NO_RUFF
@@ -49,20 +49,23 @@ def test_a_local_rule_with_the_same_scope_replaces_the_shared_one(repo):
     assert len(mine) == 1 and mine[0].why == "local reason" and mine[0].origin == ""
 
 
-def test_a_missing_shared_file_is_a_clear_error(repo):
+def test_a_missing_shared_file_is_a_clear_error(repo: Repo) -> None:
     repo.configure('extends = ["rules/shared.toml"]\n' + NO_RUFF)
     with pytest.raises(ConfigError, match="找不到"):
         load_config(repo.root)
 
 
-def test_shared_files_only_carry_rules(repo):
+def test_shared_files_only_carry_rules(repo: Repo) -> None:
     repo.write("shared.toml", "[rules]\ncomment_ban = false\n")
     repo.configure('extends = ["shared.toml"]\n' + NO_RUFF)
     with pytest.raises(ConfigError, match="未知字段"):
         load_config(repo.root)
 
 
-def test_rule_ban_shared_writes_the_shared_file_and_wires_extends(repo, capsys):
+def test_rule_ban_shared_writes_the_shared_file_and_wires_extends(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(NO_RUFF)
     assert cli(repo, "rule", "ban", "os.system", "--why", "shell", "--instead", "subprocess", "--bad", "import os\nos.system('x')", "--shared", "rules/shared.toml") == 0
     assert 'api = "os.system"' in (repo.root / "rules/shared.toml").read_text(encoding="utf-8")
@@ -74,7 +77,7 @@ def test_rule_ban_shared_writes_the_shared_file_and_wires_extends(repo, capsys):
     assert cli(repo, "rule", "ban", "x.y", "--why", "a", "--instead", "b", "--shared", "preset:test-integrity") == 2
 
 
-def test_boundary_cli_recognizes_existing_scopes_across_sources(repo):
+def test_boundary_cli_recognizes_existing_scopes_across_sources(repo: Repo) -> None:
     path = repo.configure()
     args = ("rule", "boundary", "app.ui", "--why", "layers", "--instead", "service")
     assert cli(repo, *args, "--forbid", "app.db", "--forbid", "app.io", "--shared", "rules.toml") == 0
@@ -88,7 +91,7 @@ def test_boundary_cli_recognizes_existing_scopes_across_sources(repo):
     assert len(load_config(repo.root).boundaries) == 2
 
 
-def test_shared_guidance_respects_source_order_and_local_overrides(repo):
+def test_shared_guidance_respects_source_order_and_local_overrides(repo: Repo) -> None:
     guidance = '[[guidance]]\nrule = "ruff:F401"\ninstead = "{}"\n'
     for name in ("first", "second"):
         repo.write(f"{name}.toml", guidance.format(name))
@@ -101,26 +104,29 @@ def test_shared_guidance_respects_source_order_and_local_overrides(repo):
 
 
 @pytest.mark.parametrize("name", ["", "nested/manifest", "test integrity"])
-def test_preset_reference_requires_a_packaged_name(repo, name):
+def test_preset_reference_requires_a_packaged_name(repo: Repo, name: str) -> None:
     repo.configure(f'extends = ["preset:{name}"]\n')
     with pytest.raises(ConfigError, match="内置预设名称"):
         load_config(repo.root)
 
 
-def test_the_rules_table_shows_where_a_rule_comes_from(repo):
+def test_the_rules_table_shows_where_a_rule_comes_from(repo: Repo) -> None:
     repo.configure('extends = ["preset:test-integrity"]\n' + NO_RUFF)
     rows = {row.rule: row for row in rules_table.build(load_config(repo.root))}
     assert rows["banned:pytest.mark.skip"].origin == "共享：preset:test-integrity"
 
 
-def test_doctor_warns_about_a_shared_file_outside_the_repo(repo, tmp_path_factory):
+def test_doctor_warns_about_a_shared_file_outside_the_repo(
+    repo: Repo,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
     outside = tmp_path_factory.mktemp("elsewhere") / "shared.toml"
     outside.write_text('[[banned]]\napi = "os.system"\nwhy = "a"\ninstead = "b"\n', encoding="utf-8")
     repo.configure(f'extends = ["{outside}"]\n' + NO_RUFF)
     assert any("在仓库之外" in line for line in doctor.shared_warnings(load_config(repo.root)))
 
 
-def test_a_changed_shared_file_may_grow_the_baseline_but_a_plain_change_may_not(repo):
+def test_a_changed_shared_file_may_grow_the_baseline_but_a_plain_change_may_not(repo: Repo) -> None:
     repo.write("shared.toml", '[[banned]]\napi = "os.system"\nwhy = "shell"\ninstead = "subprocess"\n')
     repo.write("a.py", "import os\nos.system('x')\n")
     repo.configure('extends = ["shared.toml"]\n' + NO_RUFF)
@@ -134,7 +140,7 @@ def test_a_changed_shared_file_may_grow_the_baseline_but_a_plain_change_may_not(
     assert run_guard(repo.root, "main")[0]
 
 
-def test_inherited_rule_scopes_are_unique(repo):
+def test_inherited_rule_scopes_are_unique(repo: Repo) -> None:
     rule = '[[banned]]\napi = "os.system"\nwhy = "shell"\ninstead = "subprocess"\n'
     repo.write("first.toml", rule + 'paths = ["a", "b"]\n')
     repo.write("second.toml", rule + 'paths = ["b/", "./a", "a"]\n')
@@ -143,7 +149,7 @@ def test_inherited_rule_scopes_are_unique(repo):
     assert len(rules) == 1 and rules[0].origin == "first.toml"
 
 
-def test_append_shared_preserves_final_multiline_extends_entry(repo):
+def test_append_shared_preserves_final_multiline_extends_entry(repo: Repo) -> None:
     repo.configure('extends = [\n    "preset:test-integrity"]\n' + NO_RUFF)
     assert cli(repo, "rule", "ban", "os.system", "--why", "shell", "--instead", "subprocess", "--shared", "shared.toml") == 0
     text = (repo.root / "engine.toml").read_text(encoding="utf-8")

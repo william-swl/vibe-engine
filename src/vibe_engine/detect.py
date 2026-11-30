@@ -195,6 +195,28 @@ def render_block(checked: Checked) -> list[str]:
     ]
 
 
+def _check_candidate(config: Config, candidate: Candidate, lines: list[str]) -> Checked | None:
+    if command := configured_command(config, candidate):
+        lines.append(f"已配置：{command.name}（{command.run}）")
+        return None
+    if candidate.name == "mypy":
+        if config.mypy.enabled:
+            lines.append("已配置：原生 [mypy] 检查器。")
+        else:
+            lines.append("检测到 Mypy 配置。可在 engine.toml 启用 [mypy]，用 `vibe-engine baseline --rule mypy:` 记录存量。")
+        return None
+    if candidate.name == "pytest" and _python(config.root) != "python3":
+        lines.append("pytest 使用 PATH 里的 python3。请在运行检测前和 CI 里先激活装有 pytest 的环境。")
+    lines.append(f"检测到 {candidate.name}：{candidate.why}，运行 `{candidate.run}` 验证一次……")
+    checked = validate(config.root, candidate)
+    if not checked.ok:
+        lines.append(f"    不加：{checked.note}")
+        return None
+    gates = "agent 收工、提交、CI" if checked.seconds <= FAST_SECONDS else "提交、CI（太慢，不放进 agent 收工）"
+    lines.append(f"    可用：通过，用时 {checked.seconds:.1f} 秒，会用于 {gates}")
+    return checked
+
+
 def run(config: Config, apply: bool = False) -> list[str]:
     root = config.root
     lines = []
@@ -205,25 +227,9 @@ def run(config: Config, apply: bool = False) -> list[str]:
     if not found:
         return ["没有检测到测试或类型检查：没有 pytest、mypy 配置，也没有 package.json 里的 test、typecheck 脚本。", *lines]
     for candidate in found:
-        if command := configured_command(config, candidate):
-            lines.append(f"已配置：{command.name}（{command.run}）")
-            continue
-        if candidate.name == "mypy":
-            if config.mypy.enabled:
-                lines.append("已配置：原生 [mypy] 检查器。")
-            else:
-                lines.append("检测到 Mypy 配置。可在 engine.toml 启用 [mypy]，用 `vibe-engine baseline --rule mypy:` 记录存量。")
-            continue
-        if candidate.name == "pytest" and _python(root) != "python3":
-            lines.append("pytest 使用 PATH 里的 python3。请在运行检测前和 CI 里先激活装有 pytest 的环境。")
-        lines.append(f"检测到 {candidate.name}：{candidate.why}，运行 `{candidate.run}` 验证一次……")
-        checked = validate(root, candidate)
-        if checked.ok:
-            gates = "agent 收工、提交、CI" if checked.seconds <= FAST_SECONDS else "提交、CI（太慢，不放进 agent 收工）"
-            lines.append(f"    可用：通过，用时 {checked.seconds:.1f} 秒，会用于 {gates}")
+        checked = _check_candidate(config, candidate, lines)
+        if checked is not None:
             additions.append(checked)
-        else:
-            lines.append(f"    不加：{checked.note}")
     if not additions:
         return lines
     if not apply:

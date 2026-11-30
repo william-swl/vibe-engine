@@ -5,6 +5,7 @@ from io import StringIO
 
 import pytest
 
+from conftest import Repo
 from vibe_engine.cli import main
 from vibe_engine.config import ConfigError, load_config
 
@@ -12,17 +13,21 @@ MARKER = "<!-- vibe-engine: development-plan -->"
 PLAN = f"{MARKER}\n# Checkout redesign\n\nSplit the implementation into two releases.\n"
 
 
-def init(repo):
+def init(repo: Repo) -> int:
     return main(["init", "--root", str(repo.root), "--agents", "claude", "--yes", "--no-commands"])
 
 
-def hook(repo, monkeypatch, event, command, **fields):
+def hook(repo: Repo, monkeypatch: pytest.MonkeyPatch, event: str, command: str, **fields: str | dict[str, str]) -> int:
     payload = json.dumps({"cwd": str(repo.root), "hook_event_name": event, "session_id": "plans", **fields})
     monkeypatch.setattr("sys.stdin", StringIO(payload))
     return main(["hook", command])
 
 
-def test_session_explains_the_convention_and_init_ignores_the_default_directory(repo, monkeypatch, capsys):
+def test_session_explains_the_convention_and_init_ignores_the_default_directory(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure("[development_plans]\n")
     repo.git("init", "-q", "-b", "main")
     repo.write(".gitignore", "*.bak\n")
@@ -40,7 +45,11 @@ def test_session_explains_the_convention_and_init_ignores_the_default_directory(
     assert "根据内容判断" in output and "internal/" in output and MARKER in output
 
 
-def test_write_hook_uses_the_marker_and_enforces_configured_directory(repo, monkeypatch, capsys):
+def test_write_hook_uses_the_marker_and_enforces_configured_directory(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure('[development_plans]\ndirectory = "scratch/release plans"\n')
     repo.git("init", "-q", "-b", "main")
     assert hook(repo, monkeypatch, "PreToolUse", "prepare", tool_input={"file_path": "docs/notes.md", "content": PLAN}) == 2
@@ -54,7 +63,7 @@ def test_write_hook_uses_the_marker_and_enforces_configured_directory(repo, monk
     assert hook(repo, monkeypatch, "PreToolUse", "prepare", tool_input={"file_path": "docs/existing.md", "new_string": "More detail"}) == 2
 
 
-def test_switching_to_git_managed_preserves_user_ignore_rules(repo, capsys):
+def test_switching_to_git_managed_preserves_user_ignore_rules(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.git("init", "-q", "-b", "main")
     repo.write(".gitignore", "*.bak\n")
     repo.configure('[development_plans]\ndirectory = "roadmap"\n')
@@ -71,7 +80,7 @@ def test_switching_to_git_managed_preserves_user_ignore_rules(repo, capsys):
     assert repo.git("ls-files", "roadmap/checkout.md") == "roadmap/checkout.md"
 
 
-def test_changing_the_directory_keeps_previously_private_plans_ignored(repo):
+def test_changing_the_directory_keeps_previously_private_plans_ignored(repo: Repo) -> None:
     repo.git("init", "-q", "-b", "main")
     repo.configure('[development_plans]\ndirectory = "first"\n')
     assert init(repo) == 0
@@ -83,7 +92,11 @@ def test_changing_the_directory_keeps_previously_private_plans_ignored(repo):
     ]
 
 
-def test_stop_hook_catches_a_marked_plan_written_without_a_file_tool(repo, monkeypatch, capsys):
+def test_stop_hook_catches_a_marked_plan_written_without_a_file_tool(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure("[development_plans]\n")
     repo.commit_all()
     assert hook(repo, monkeypatch, "UserPromptSubmit", "prompt") == 0
@@ -92,7 +105,7 @@ def test_stop_hook_catches_a_marked_plan_written_without_a_file_tool(repo, monke
     assert "engine:development-plan" in capsys.readouterr().err
 
 
-def test_gate_uses_the_new_plan_directory_on_migration(repo, monkeypatch):
+def test_gate_uses_the_new_plan_directory_on_migration(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     from vibe_engine.guard import run_guard
 
     repo.configure('development_plans = { directory = "old", git_tracked = true }')
@@ -105,7 +118,11 @@ def test_gate_uses_the_new_plan_directory_on_migration(repo, monkeypatch):
     assert run_guard(repo.root, "HEAD")[0]
 
 
-def test_removing_plan_policy_requires_a_new_record(repo, monkeypatch, capsys):
+def test_removing_plan_policy_requires_a_new_record(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from vibe_engine.guard import run_guard
 
     repo.configure('[development_plans]')
@@ -124,13 +141,13 @@ def test_removing_plan_policy_requires_a_new_record(repo, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("directory", ["../private", "/private", ".git/notes", "docs/*", "docs//notes"])
-def test_rejects_unsafe_directory_settings(repo, directory):
+def test_rejects_unsafe_directory_settings(repo: Repo, directory: str) -> None:
     repo.configure(f"[development_plans]\ndirectory = {json.dumps(directory)}\n")
     with pytest.raises(ConfigError, match="相对目录"):
         load_config(repo.root)
 
 
-def test_repo_root_alias_still_requires_the_configured_directory(repo, monkeypatch):
+def test_repo_root_alias_still_requires_the_configured_directory(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.configure("[development_plans]\n")
     (repo.root / "internal").mkdir()
     (repo.root / "docs").symlink_to(repo.root / "internal", target_is_directory=True)
@@ -148,7 +165,7 @@ def test_repo_root_alias_still_requires_the_configured_directory(repo, monkeypat
     }) == 2
 
 
-def test_symlink_cannot_send_a_plan_out_of_its_directory(repo, monkeypatch):
+def test_symlink_cannot_send_a_plan_out_of_its_directory(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.configure("[development_plans]\n")
     repo.write("docs/notes.md", "# Guide\n")
     (repo.root / "internal").mkdir()

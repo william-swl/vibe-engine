@@ -79,6 +79,10 @@ def _commit_gate(root: Path, state: install_state.InstallState) -> list[str]:
         return [*_shared_hook(root), "提交关卡：core.hooksPath 已指向 .githooks"]
     if configured.returncode == 0:
         return [*_shared_hook(root), f"提交关卡：core.hooksPath 已指向 {current}，请把 .githooks/pre-commit 的内容并入那里"]
+    return _default_commit_gate(root, state)
+
+
+def _default_commit_gate(root: Path, state: install_state.InstallState) -> list[str]:
     active = _active_hooks(root)
     if active is None:
         return [*_shared_hook(root), "提交关卡：无法查找当前 Git 钩子，请手动接入 .githooks/pre-commit"]
@@ -171,39 +175,43 @@ def _pre_push_gate(state: install_state.InstallState) -> list[str]:
     return [f"推送关卡：已启用 {target}。"]
 
 
+def _restore_generated_file(state: install_state.InstallState, key: str, label: str) -> str | None:
+    history = state.changes.get(key)
+    if not history:
+        return None
+    try:
+        hook = install_state.target(state.root, key)
+        current = install_state.snapshot(hook)
+    except ConfigError as error:
+        return f"{label}：{error}"
+    if hook is None:
+        return None
+    kept = f"{label}：保留安装后修改过的 {hook}，请手动核对。"
+    desired = current
+    for change in reversed(history):
+        if desired is None or desired == change.before:
+            continue
+        if desired == change.after:
+            desired = change.before
+        elif key in install_state.HOOKS:
+            desired = install_state.undo_hooks(desired, change)
+        else:
+            return kept
+    if desired != current:
+        install_state.replace(hook, desired)
+    elif current is not None and current != history[0].before:
+        return kept
+    del state.changes[key]
+    state.save()
+    return f"{label}：已撤销对 {hook} 的安装。" if desired != current else None
+
+
 def _restore_generated(state: install_state.InstallState, keys: tuple[str, ...], label: str) -> list[str]:
     lines = []
     for key in keys:
-        history = state.changes.get(key)
-        if not history:
-            continue
-        try:
-            hook = install_state.target(state.root, key)
-            current = install_state.snapshot(hook)
-        except ConfigError as error:
-            lines.append(f"{label}：{error}")
-            continue
-        if hook is None:
-            continue
-        desired = current
-        for change in reversed(history):
-            if desired is None or desired == change.before:
-                continue
-            if desired == change.after:
-                desired = change.before
-            elif key in install_state.HOOKS:
-                desired = install_state.undo_hooks(desired, change)
-            else:
-                break
-        else:
-            if desired != current:
-                install_state.replace(hook, desired)
-                lines.append(f"{label}：已撤销对 {hook} 的安装。")
-            if desired != current or current is None or current == history[0].before:
-                del state.changes[key]
-                state.save()
-                continue
-        lines.append(f"{label}：保留安装后修改过的 {hook}，请手动核对。")
+        line = _restore_generated_file(state, key, label)
+        if line is not None:
+            lines.append(line)
     return lines
 
 
@@ -335,6 +343,36 @@ def init(
     return lines
 
 
+def _install_agent_hooks(state: install_state.InstallState, chosen: tuple[str, ...], *, restore_unselected: bool) -> list[str]:
+    lines = []
+    if restore_unselected:
+        for agent in agents_mod.AGENTS:
+            if agent not in chosen:
+                keys = (agents_mod.HOOK_FILES[agent], *(agents_mod.skill_path(agent, name) for name in agents_mod.SKILL_NAMES))
+                lines += _restore_generated(state, keys, "Agent 接入")
+    with state.track(*[agents_mod.HOOK_FILES[agent] for agent in chosen]):
+        lines += _agent_gates(state.root, chosen)
+    return lines
+
+
+def _install_optional_gates(state: install_state.InstallState, config: Config, install_spec: str | None, force: bool) -> list[str]:
+    lines = []
+    if config.init_commit_msg is True:
+        lines += _commit_message_gate(state)
+    elif config.init_commit_msg is False:
+        lines += _restore_generated(state, (install_state.SHARED_COMMIT_MSG, install_state.LOCAL_COMMIT_MSG), "提交消息检查")
+    if config.git_workflow.mode != "off":
+        lines += _pre_push_gate(state)
+    else:
+        lines += _restore_generated(state, (install_state.SHARED_PRE_PUSH, install_state.LOCAL_PRE_PUSH), "推送关卡")
+    if config.init_generate_ci:
+        with state.track(install_state.WORKFLOW):
+            lines += _ci_gate(config, install_spec, force)
+    else:
+        lines.append("CI 关卡：沿用已有 CI，跳过生成 GitHub Actions 模板。")
+    return lines
+
+
 def apply_init(
     state: install_state.InstallState,
     install_spec: str | None,
@@ -375,30 +413,12 @@ def apply_init(
         lines.append(f"（已有 {CONFIG_NAME}，所以 --profile {profile} 没有用上）")
     config = load_config(root)
     chosen = selected_agents(config, agents)
-    if agents is None and config.init_agents is not None:
-        for agent in agents_mod.AGENTS:
-            if agent not in chosen:
-                keys = (agents_mod.HOOK_FILES[agent], *(agents_mod.skill_path(agent, name) for name in agents_mod.SKILL_NAMES))
-                lines += _restore_generated(state, keys, "Agent 接入")
-    with state.track(*[agents_mod.HOOK_FILES[agent] for agent in chosen]):
-        lines += _agent_gates(root, chosen)
+    lines += _install_agent_hooks(state, chosen, restore_unselected=agents is None and config.init_agents is not None)
     with state.track(install_state.SHARED_HOOK):
         lines += _commit_gate(root, state)
     if existed:
         development_plans.sync_ignore(config)
-    if config.init_commit_msg is True:
-        lines += _commit_message_gate(state)
-    elif config.init_commit_msg is False:
-        lines += _restore_generated(state, (install_state.SHARED_COMMIT_MSG, install_state.LOCAL_COMMIT_MSG), "提交消息检查")
-    if config.git_workflow.mode != "off":
-        lines += _pre_push_gate(state)
-    else:
-        lines += _restore_generated(state, (install_state.SHARED_PRE_PUSH, install_state.LOCAL_PRE_PUSH), "推送关卡")
-    if config.init_generate_ci:
-        with state.track(install_state.WORKFLOW):
-            lines += _ci_gate(config, install_spec, force)
-    else:
-        lines.append("CI 关卡：沿用已有 CI，跳过生成 GitHub Actions 模板。")
+    lines += _install_optional_gates(state, config, install_spec, force)
     for agent in chosen:
         for name in agents_mod.SKILL_NAMES:
             skill = agents_mod.skill_path(agent, name)

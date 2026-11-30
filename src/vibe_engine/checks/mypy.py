@@ -71,6 +71,32 @@ def _run(config: Config, env: dict[str, str], argv: list[str]) -> subprocess.Com
     )
 
 
+def _violations(
+    root: Path, files: set[str], errors: list[tuple[str, int, str, str]],
+) -> tuple[list[Violation], str | None]:
+    found = []
+    lines: dict[str, list[str]] = {}
+    root = root.resolve()
+    for file, row, message, code in errors:
+        rel = Path(os.path.relpath(os.path.abspath(root / file), root)).as_posix()
+        if rel not in files:
+            rel = Path(os.path.relpath((root / file).resolve(), root)).as_posix()
+            if rel not in files:
+                continue
+        if row <= 0:
+            found.append(Violation(f"{PREFIX}{code}", rel, 1, message, message))
+            continue
+        try:
+            if rel not in lines:
+                lines[rel] = (root / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as error:
+            return [], f"Mypy 无法读取诊断对应的文件：{error}"
+        if row > len(lines[rel]):
+            return [], f"Mypy 诊断的行号超出文件范围：{rel}:{row}"
+        found.append(Violation(f"{PREFIX}{code}", rel, row, message, lines[rel][row - 1].strip()))
+    return found, None
+
+
 def check(
     config: Config, files: set[str], env: dict[str, str], snapshot: bool,
 ) -> tuple[list[Violation], str | None, list[str]]:
@@ -102,26 +128,9 @@ def check(
         return [], f"Mypy 输出无法解析：{str(error)[:300]}", []
     if bool(errors) != (result.returncode == 1):
         return [], f"Mypy 的诊断与退出码 {result.returncode} 不一致", []
-    found = []
-    lines: dict[str, list[str]] = {}
-    root = config.root.resolve()
-    for file, row, message, code in errors:
-        rel = Path(os.path.relpath(os.path.abspath(root / file), root)).as_posix()
-        if rel not in files:
-            rel = Path(os.path.relpath((root / file).resolve(), root)).as_posix()
-            if rel not in files:
-                continue
-        if row <= 0:
-            found.append(Violation(f"{PREFIX}{code}", rel, 1, message, message))
-            continue
-        try:
-            if rel not in lines:
-                lines[rel] = (root / rel).read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError as error:
-            return [], f"Mypy 无法读取诊断对应的文件：{error}", []
-        if row > len(lines[rel]):
-            return [], f"Mypy 诊断的行号超出文件范围：{rel}:{row}", []
-        found.append(Violation(f"{PREFIX}{code}", rel, row, message, lines[rel][row - 1].strip()))
+    found, issue = _violations(config.root, files, errors)
+    if issue is not None:
+        return [], issue, []
     stderr = result.stderr.strip()
     notices = [f"Mypy 标准错误输出：{stderr[-2000:]}"] if stderr else []
     return found, None, notices

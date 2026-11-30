@@ -5,7 +5,7 @@ import re
 from .. import astgrep
 from ..architecture import ImportGraph
 from ..checks import jscomments
-from ..config import Config
+from ..config import BannedApi, Boundary, Config
 from ..jsresolve import Resolver, crosses, inside
 from ..model import Violation
 from .base import Language, Outcome
@@ -108,10 +108,16 @@ class JsLanguage(Language):
         outcome.violations += self._source_violations(config, specifiers, sources, by_source, boundaries, graph.js_resolver if graph else resolver)
         return outcome
 
-    def _source_violations(self, config, specifiers, sources, by_source, boundaries, resolver=None) -> list[Violation]:
-        if not specifiers:
-            return []
-        if resolver is None and boundaries:
+    def _source_violations(
+        self,
+        config: Config,
+        specifiers: dict[str, list[tuple[int, str]]],
+        sources: dict[str, list[str]],
+        by_source: list[BannedApi],
+        boundaries: list[Boundary],
+        resolver: Resolver | None = None,
+    ) -> list[Violation]:
+        if resolver is None and boundaries and specifiers:
             resolver = Resolver(config)
         found = []
         for rel, entries in specifiers.items():
@@ -121,6 +127,8 @@ class JsLanguage(Language):
                 for item in by_source:
                     if item.applies_to(rel) and _module_matches(spec, item.api):
                         found.append(Violation(f"banned:{item.api}", rel, row, item.message, text))
+                if resolver is None:
+                    continue
                 for boundary in boundaries:
                     if not inside(resolver, rel, boundary.source):
                         continue

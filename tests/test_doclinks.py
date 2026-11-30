@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+from conftest import Repo
 from vibe_engine import hook
 from vibe_engine.cli import main
 from vibe_engine.config import load_config
@@ -10,11 +13,14 @@ from vibe_engine.loosening import diff
 DOCS = '[docs]\nenabled = true\npaths = ["guide", "README.md"]\n'
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([args[0], "--root", str(repo.root), *args[1:]])
 
 
-def test_markdown_links_are_checked_independently_of_source_paths(repo, capsys):
+def test_markdown_links_are_checked_independently_of_source_paths(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure('paths = ["src"]\n[ruff]\nenabled = false\n' + DOCS)
     repo.write("assets/图 file(1).png", "image")
     repo.write("guide/topic.md", "# Topic\n")
@@ -45,7 +51,10 @@ def test_markdown_links_are_checked_independently_of_source_paths(repo, capsys):
     ]
 
 
-def test_root_links_fix_only_unique_targets_and_keep_original_layout(repo, capsys):
+def test_root_links_fix_only_unique_targets_and_keep_original_layout(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(DOCS + 'absolute = "ban"\n')
     repo.write("asset one.png", "image")
     repo.write("guide/local.md", "# Local\n")
@@ -67,7 +76,7 @@ def test_root_links_fix_only_unique_targets_and_keep_original_layout(repo, capsy
     assert "`/app/` 找不到仓内目标" in output
 
 
-def test_snapshot_checks_index_and_ignores_worktree_artifacts(repo, capsys):
+def test_snapshot_checks_index_and_ignores_worktree_artifacts(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(DOCS)
     repo.write(".gitignore", "/generated.md\n")
     repo.write("README.md", "[target](target.txt)\n")
@@ -85,7 +94,7 @@ def test_snapshot_checks_index_and_ignores_worktree_artifacts(repo, capsys):
     assert "`generated.md` 找不到" in capsys.readouterr().out
 
 
-def test_guard_tracks_docs_baseline_and_settings(repo, capsys):
+def test_guard_tracks_docs_baseline_and_settings(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(DOCS)
     repo.write("README.md", "[missing](missing.md)\n")
     assert cli(repo, "baseline", "--rule", "docs:") == 0
@@ -104,7 +113,10 @@ def test_guard_tracks_docs_baseline_and_settings(repo, capsys):
     }
 
 
-def test_only_stop_hook_repairs_new_root_links_if_autofix_is_enabled(repo, capsys):
+def test_only_stop_hook_repairs_new_root_links_if_autofix_is_enabled(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(DOCS + '[hook]\nautofix = true\n')
     repo.write("guide/target.md", "# Target\n")
     assert cli(repo, "baseline") == 0
@@ -120,7 +132,7 @@ def test_only_stop_hook_repairs_new_root_links_if_autofix_is_enabled(repo, capsy
     assert "docs:absolute-link" not in capsys.readouterr().err
 
 
-def test_deeper_block_quote_cannot_close_a_fenced_block(repo, capsys):
+def test_deeper_block_quote_cannot_close_a_fenced_block(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(DOCS)
     repo.write("README.md", "```md\n> ```\n[hidden](missing-a.md)\n```\n"
                "> ```md\n> > ```\n> [hidden](missing-b.md)\n> ```\n[visible](missing-c.md)\n")

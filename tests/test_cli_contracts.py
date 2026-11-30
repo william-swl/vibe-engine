@@ -6,17 +6,22 @@ import sys
 
 import pytest
 
+from conftest import Repo
 from vibe_engine import events, init_wizard, rules_table, stats
 from vibe_engine.checks import shellcheck
 from vibe_engine.cli import main
 from vibe_engine.config import BASELINE_NAME, load_config
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
-def test_wizard_empty_selection_survives_check_and_can_be_reenabled(repo, monkeypatch, capsys):
+def test_wizard_empty_selection_survives_check_and_can_be_reenabled(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure('[ruff]\nselect = ["F", "E9", "B", "PLE"]\n')
     repo.write("a.py", "import sys\nbreakpoint()\n")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
@@ -39,7 +44,13 @@ def test_wizard_empty_selection_survives_check_and_can_be_reenabled(repo, monkey
 
 @pytest.mark.parametrize("args", [(), ("--dry-run",)])
 @pytest.mark.parametrize("python_text", ["import sys\n", "value = 1\n"])
-def test_fix_aborts_before_writing_when_a_checker_fails(repo, monkeypatch, capsys, args, python_text):
+def test_fix_aborts_before_writing_when_a_checker_fails(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    args: tuple[str, ...],
+    python_text: str,
+) -> None:
     repo.configure('languages = ["shell", "python"]\n')
     path = repo.write("a.py", python_text)
     repo.write("test.sh", "printf testing\n")
@@ -49,7 +60,11 @@ def test_fix_aborts_before_writing_when_a_checker_fails(repo, monkeypatch, capsy
     assert path.read_text() == python_text
 
 
-def test_fix_reports_checker_errors_during_recheck(repo, monkeypatch, capsys):
+def test_fix_reports_checker_errors_during_recheck(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure('languages = ["python", "shell"]\n')
     repo.write("a.py", "import sys\n")
     repo.write("test.sh", "printf testing\n")
@@ -59,7 +74,7 @@ def test_fix_reports_checker_errors_during_recheck(repo, monkeypatch, capsys):
     assert "recheck unavailable" in capsys.readouterr().err
 
 
-def test_named_import_feedback_and_quiet_rules_use_the_declared_members(repo):
+def test_named_import_feedback_and_quiet_rules_use_the_declared_members(repo: Repo) -> None:
     repo.configure('languages = ["js"]\n[[banned]]\nlang="js"\nimport="react"\nnames=["useEffect", "useState"]\nwhy="test"\ninstead="custom hook"\n')
     config = load_config(repo.root)
     for name in ("react", "react.useEffect", "react.useState"):
@@ -76,7 +91,7 @@ def test_named_import_feedback_and_quiet_rules_use_the_declared_members(repo):
     assert stats.attention(config, [first, last])["quiet"] == []
 
 
-def test_examples_are_scoped_to_individual_rule_declarations(repo):
+def test_examples_are_scoped_to_individual_rule_declarations(repo: Repo) -> None:
     ban = '[[banned]]\napi="print"\nwhy="stdout"\ninstead="log"\n'
     bound = '[[boundary]]\nsource="app"\nwhy="layer"\ninstead="service"\n'
     repo.configure(ban + 'paths=["a"]\nbad="print(1)"\n' + ban + 'paths=["b"]\n' + bound + 'forbidden=["db"]\nbad="import db"\n' + bound + 'forbidden=["ui"]\n')
@@ -85,7 +100,7 @@ def test_examples_are_scoped_to_individual_rule_declarations(repo):
         assert sorted(row.example for row in rows if row.rule == name) == ["有", "没有"]
 
 
-def test_reset_and_rule_options_are_mutually_exclusive(repo):
+def test_reset_and_rule_options_are_mutually_exclusive(repo: Repo) -> None:
     repo.configure()
     assert cli(repo, "baseline") == 0
     stored = repo.root / BASELINE_NAME
@@ -96,7 +111,7 @@ def test_reset_and_rule_options_are_mutually_exclusive(repo):
     assert stored.read_bytes() == before
 
 
-def test_prepare_reads_a_pipe_but_not_an_interactive_terminal(monkeypatch):
+def test_prepare_reads_a_pipe_but_not_an_interactive_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     class Terminal(io.StringIO):
         def isatty(self):
             return True

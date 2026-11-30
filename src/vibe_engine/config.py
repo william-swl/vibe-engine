@@ -373,17 +373,7 @@ def _lang(item: dict, where: str) -> str:
     return lang
 
 
-def _banned(item: dict) -> BannedApi:
-    forms = [form for form in FORM_LANGUAGES if form in item]
-    if len(forms) != 1:
-        found = "、".join(forms) if forms else "一个都没有"
-        raise ConfigError(f"[[banned]] 必须恰好写 {'、'.join(FORM_LANGUAGES)} 之一，收到：{found}")
-    form = forms[0]
-    value = _string(item, form, "[[banned]]")
-    lang = _lang(item, f"[[banned]] {value}")
-    if lang not in FORM_LANGUAGES[form]:
-        allowed = " 或 ".join(FORM_LANGUAGES[form])
-        raise ConfigError(f"[[banned]] {value} 的 {form} 只能用于 lang = {allowed}（当前是 {lang}）")
+def _banned_target(item: dict, form: str, value: str) -> tuple[str, str]:
     name = value
     pattern = ""
     if form == "api":
@@ -403,6 +393,21 @@ def _banned(item: dict) -> BannedApi:
         name = _string(item, "name", f"[[banned]] {value}")
         if not NAME_PATTERN.match(name):
             raise ConfigError(f"[[banned]] 的 name 只能由字母、数字、下划线、点和短横线组成，收到：{name}")
+    return name, pattern
+
+
+def _banned(item: dict) -> BannedApi:
+    forms = [form for form in FORM_LANGUAGES if form in item]
+    if len(forms) != 1:
+        found = "、".join(forms) if forms else "一个都没有"
+        raise ConfigError(f"[[banned]] 必须恰好写 {'、'.join(FORM_LANGUAGES)} 之一，收到：{found}")
+    form = forms[0]
+    value = _string(item, form, "[[banned]]")
+    lang = _lang(item, f"[[banned]] {value}")
+    if lang not in FORM_LANGUAGES[form]:
+        allowed = " 或 ".join(FORM_LANGUAGES[form])
+        raise ConfigError(f"[[banned]] {value} 的 {form} 只能用于 lang = {allowed}（当前是 {lang}）")
+    name, pattern = _banned_target(item, form, value)
     why, instead = _advice_fields(item, f"[[banned]] {name}")
     syntax = item.get("syntax", "")
     if syntax and (syntax != "typescript" or lang != "js" or form != "pattern"):
@@ -656,6 +661,63 @@ def _development_plans(table: dict) -> DevelopmentPlans | None:
     return DevelopmentPlans(directory, tracked) if _flag(table, "enabled", True, where) else None
 
 
+def _languages(data: dict) -> tuple[str, ...]:
+    languages = _strings(data, "languages", KNOWN_LANGUAGES, CONFIG_NAME)
+    unknown = sorted(set(languages) - set(KNOWN_LANGUAGES))
+    if unknown:
+        raise ConfigError(f"languages 只能取 {', '.join(KNOWN_LANGUAGES)}，收到：{', '.join(unknown)}")
+    if not languages or len(set(languages)) != len(languages):
+        raise ConfigError("languages 至少写一种语言，且不能重复")
+    return languages
+
+
+def _local_rules(
+    data: dict, languages: tuple[str, ...],
+) -> tuple[tuple[BannedApi, ...], tuple[Boundary, ...], tuple[Guidance, ...]]:
+    banned = tuple(_banned(item) for item in _tables(data, "banned"))
+    boundaries = tuple(_boundary(item) for item in _tables(data, "boundary"))
+    guidance = tuple(_guidance(item) for item in _tables(data, "guidance"))
+    rules_with_language: tuple[BannedApi | Boundary, ...] = (*banned, *boundaries)
+    for item in rules_with_language:
+        if item.lang not in languages:
+            name = item.api if isinstance(item, BannedApi) else item.source
+            raise ConfigError(f"规则 {name} 的 lang 是 {item.lang}，但 languages 里没有启用它")
+    return banned, boundaries, guidance
+
+
+def _merge_rules(
+    shared: list[Shared], banned: tuple[BannedApi, ...], boundaries: tuple[Boundary, ...], guidance: tuple[Guidance, ...],
+) -> tuple[tuple[BannedApi, ...], tuple[Boundary, ...], tuple[Guidance, ...]]:
+    banned_by_scope: dict[tuple, BannedApi] = {}
+    boundaries_by_scope: dict[tuple, Boundary] = {}
+    guidance_by_rule: dict[str, Guidance] = {}
+    for part in shared:
+        for item in part.banned:
+            banned_by_scope.setdefault(item.scope, item)
+        for boundary in part.boundaries:
+            boundaries_by_scope.setdefault(boundary.scope, boundary)
+        for guide in part.guidance:
+            guidance_by_rule.setdefault(guide.rule, guide)
+    own_banned = {item.scope for item in banned}
+    own_boundaries = {item.scope for item in boundaries}
+    own_guidance = {item.rule for item in guidance}
+    return (
+        (*(item for item in banned_by_scope.values() if item.scope not in own_banned), *banned),
+        (*(item for item in boundaries_by_scope.values() if item.scope not in own_boundaries), *boundaries),
+        (*(item for key, item in guidance_by_rule.items() if key not in own_guidance), *guidance),
+    )
+
+
+def _commands(data: dict) -> tuple[Command, ...]:
+    commands = tuple(_command(item) for item in _tables(data, "command"))
+    names: set[str] = set()
+    for command in commands:
+        if command.name in names:
+            raise ConfigError(f"[[command]] 名称重复：{command.name}")
+        names.add(command.name)
+    return commands
+
+
 def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> Config:
     try:
         data = tomllib.loads(text)
@@ -720,45 +782,13 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
     docstrings = rules.get("docstrings", "allow")
     if docstrings not in DOCSTRING_MODES:
         raise ConfigError(f"[rules] 的 docstrings 只能取 {', '.join(DOCSTRING_MODES)}，收到：{docstrings}")
-    languages = _strings(data, "languages", KNOWN_LANGUAGES, CONFIG_NAME)
-    unknown = sorted(set(languages) - set(KNOWN_LANGUAGES))
-    if unknown:
-        raise ConfigError(f"languages 只能取 {', '.join(KNOWN_LANGUAGES)}，收到：{', '.join(unknown)}")
-    if not languages or len(set(languages)) != len(languages):
-        raise ConfigError("languages 至少写一种语言，且不能重复")
-    banned = tuple(_banned(item) for item in _tables(data, "banned"))
-    boundaries = tuple(_boundary(item) for item in _tables(data, "boundary"))
-    guidance = tuple(_guidance(item) for item in _tables(data, "guidance"))
-    rules_with_language: tuple[BannedApi | Boundary, ...] = (*banned, *boundaries)
-    for item in rules_with_language:
-        if item.lang not in languages:
-            name = item.api if isinstance(item, BannedApi) else item.source
-            raise ConfigError(f"规则 {name} 的 lang 是 {item.lang}，但 languages 里没有启用它")
+    languages = _languages(data)
+    local_rules = _local_rules(data, languages)
     extends = _strings(data, "extends", (), CONFIG_NAME)
     shared = [_shared(ref, root, languages, reader) for ref in extends]
-    banned_by_scope: dict[tuple, BannedApi] = {}
-    boundaries_by_scope: dict[tuple, Boundary] = {}
-    guidance_by_rule: dict[str, Guidance] = {}
-    for part in shared:
-        for item in part.banned:
-            banned_by_scope.setdefault(item.scope, item)
-        for item in part.boundaries:
-            boundaries_by_scope.setdefault(item.scope, item)
-        for guide in part.guidance:
-            guidance_by_rule.setdefault(guide.rule, guide)
-    own_banned = {item.scope for item in banned}
-    own_boundaries = {item.scope for item in boundaries}
-    own_guidance = {item.rule for item in guidance}
-    banned = (*(item for item in banned_by_scope.values() if item.scope not in own_banned), *banned)
-    boundaries = (*(item for item in boundaries_by_scope.values() if item.scope not in own_boundaries), *boundaries)
-    guidance = (*(item for key, item in guidance_by_rule.items() if key not in own_guidance), *guidance)
+    banned, boundaries, guidance = _merge_rules(shared, *local_rules)
     paths = _strings(data, "paths", (".",), CONFIG_NAME)
-    commands = tuple(_command(item) for item in _tables(data, "command"))
-    names: set[str] = set()
-    for command in commands:
-        if command.name in names:
-            raise ConfigError(f"[[command]] 名称重复：{command.name}")
-        names.add(command.name)
+    commands = _commands(data)
     return Config(
         root=root,
         paths=paths,

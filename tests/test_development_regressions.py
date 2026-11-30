@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import shlex
 from collections import Counter
+from pathlib import Path
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import agents, baseline, events, hook, loosening, rules_table, webreport
 from vibe_engine.checks import mypy
@@ -16,17 +17,17 @@ from vibe_engine.model import Violation
 from vibe_engine.runner import run_check
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
-def test_python_import_aliases_are_local_to_each_scope(repo):
+def test_python_import_aliases_are_local_to_each_scope(repo: Repo) -> None:
     repo.configure(NO_RUFF + '[[banned]]\napi = "os.path.exists"\nwhy = "a"\ninstead = "b"\n')
     repo.write("a.py", "from os import path\n\ndef other():\n    from pathlib import Path as path\n    return path\n\npath.exists('x')\n")
     assert [(item.rule, item.line) for item in run_check(load_config(repo.root)).new] == [("banned:os.path.exists", 7)]
 
 
-def test_guard_limits_shared_changes_to_rules_from_that_file(repo):
+def test_guard_limits_shared_changes_to_rules_from_that_file(repo: Repo) -> None:
     repo.configure('extends = ["shared.toml"]\n' + NO_RUFF)
     repo.write("shared.toml", '[[banned]]\napi = "time.sleep"\nwhy = "a"\ninstead = "b"\n')
     repo.write("a.py", "x = 1\n")
@@ -40,7 +41,7 @@ def test_guard_limits_shared_changes_to_rules_from_that_file(repo):
     assert any("基线相对 HEAD 增长" in message for message in messages)
 
 
-def test_markdown_checks_nested_list_links_but_skips_indented_code(repo):
+def test_markdown_checks_nested_list_links_but_skips_indented_code(repo: Repo) -> None:
     repo.configure(NO_RUFF + '[docs]\nenabled = true\n')
     repo.write("README.md", "- Parent\n    - [broken](missing.md)\n\n          [example](code.md)\n\nEnd\n\n    [example](standalone.md)\n")
     result = run_check(load_config(repo.root))
@@ -54,7 +55,7 @@ def test_markdown_checks_nested_list_links_but_skips_indented_code(repo):
     ('export { type Foo } from "./b";', False),
     ('const b = import(/* chunk */ "./b", { with: { type: "json" } });', True),
 ])
-def test_js_graph_distinguishes_type_only_and_runtime_imports(repo, statement, cycle):
+def test_js_graph_distinguishes_type_only_and_runtime_imports(repo: Repo, statement: str, cycle: bool) -> None:
     repo.configure('languages = ["js"]\n[rules]\nimport_cycles = "on"\ncomment_ban = false\n')
     repo.write("a.ts", statement + "\n")
     repo.write("b.ts", 'import "./a";\n')
@@ -63,7 +64,7 @@ def test_js_graph_distinguishes_type_only_and_runtime_imports(repo, statement, c
     assert bool(result.new) is cycle
 
 
-def test_js_graph_resolves_root_directory_and_conditional_exports(repo):
+def test_js_graph_resolves_root_directory_and_conditional_exports(repo: Repo) -> None:
     repo.configure('languages = ["js"]\n[rules]\nimport_cycles = "on"\n')
     repo.write("package.json", '{"name":"workspace","exports":{".":{"types":"./types.d.ts","import":"./entry.ts"}}}')
     repo.write("index.ts", 'import "workspace";\n')
@@ -72,13 +73,13 @@ def test_js_graph_resolves_root_directory_and_conditional_exports(repo):
     assert {item.path for item in result.new} == {"index.ts", "entry.ts"}
 
 
-def test_empty_js_block_comment_is_not_jsdoc(repo):
+def test_empty_js_block_comment_is_not_jsdoc(repo: Repo) -> None:
     repo.configure('languages = ["js"]\n')
     repo.write("a.ts", "/**/\nconst x = 1;\n")
     assert [item.rule for item in run_check(load_config(repo.root)).new] == ["engine:comment-ban"]
 
 
-def test_loosening_can_be_recorded_again_with_a_new_date(repo):
+def test_loosening_can_be_recorded_again_with_a_new_date(repo: Repo) -> None:
     record = '\n[[loosened]]\nwhat = "rules.comment_ban 关闭"\nwhy = "reviewed"\ndate = "2026-01-01"\n'
     repo.configure(NO_RUFF + record)
     before = load_config(repo.root)
@@ -87,7 +88,7 @@ def test_loosening_can_be_recorded_again_with_a_new_date(repo):
     assert loosening.unrecorded(loosening.diff(before, after), before, after) == []
 
 
-def test_rule_totals_respect_rule_names_and_include_edit_blocks(repo):
+def test_rule_totals_respect_rule_names_and_include_edit_blocks(repo: Repo) -> None:
     repo.configure(NO_RUFF + '[[banned]]\napi = "os.path"\nwhy = "a|b"\ninstead = "c"\n')
     baseline.save(repo.root, Counter({("banned:os.pathlike", "a.py", "x"): 1}))
     events.record(repo.root, {"outcome": "edit-block", "gate": "edit", "rules": {"banned:os.path.exists": 1}})
@@ -97,7 +98,7 @@ def test_rule_totals_respect_rule_names_and_include_edit_blocks(repo):
     assert r"a\|b" in rules_table.render_md(rows)
 
 
-def test_partial_commit_json_preserves_real_baseline_history(repo, capsys):
+def test_partial_commit_json_preserves_real_baseline_history(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(NO_RUFF)
     repo.write("a.py", "x = 1\n")
     baseline.save(repo.root, baseline.count([Violation("engine:comment-ban", "a.py", 1, "", "x = 1")]))
@@ -110,7 +111,7 @@ def test_partial_commit_json_preserves_real_baseline_history(repo, capsys):
     assert [point["total"] for point in data["trend"]["points"]] == [1, 0]
 
 
-def test_stop_compares_existing_baseline_entries_under_the_original_scope(repo):
+def test_stop_compares_existing_baseline_entries_under_the_original_scope(repo: Repo) -> None:
     repo.configure('paths = ["a.py"]\n' + NO_RUFF)
     repo.write("a.py", "x = 1\n")
     repo.write("b.py", "x = 1  # old\n")
@@ -124,13 +125,13 @@ def test_stop_compares_existing_baseline_entries_under_the_original_scope(repo):
     assert hook.tampering(repo.root, {BASELINE_NAME: before_text}, config, before).grown == []
 
 
-def test_package_init_does_not_cycle_on_an_unindexed_child(repo):
+def test_package_init_does_not_cycle_on_an_unindexed_child(repo: Repo) -> None:
     repo.configure(NO_RUFF + '[rules]\nimport_cycles = "on"\n')
     repo.write("pkg/__init__.py", "import pkg.generated\n")
     assert run_check(load_config(repo.root), "ci").new == []
 
 
-def test_a_larger_mypy_target_can_adopt_its_existing_diagnostics(repo):
+def test_a_larger_mypy_target_can_adopt_its_existing_diagnostics(repo: Repo) -> None:
     repo.configure(NO_RUFF + '[mypy]\nenabled = true\ntargets = ["a.py"]\n')
     repo.write("a.py", "x = 1\n")
     repo.write("b.py", 'x: int = "old"\n')
@@ -141,7 +142,7 @@ def test_a_larger_mypy_target_can_adopt_its_existing_diagnostics(repo):
     assert run_guard(repo.root, "HEAD")[0]
 
 
-def test_module_hook_installation_is_idempotent(repo):
+def test_module_hook_installation_is_idempotent(repo: Repo) -> None:
     target = repo.root / ".claude/settings.json"
     command = "python -m vibe_engine.cli hook stop"
     agents.ensure_hook(target, agents.CLAUDE, command, "Stop")
@@ -149,7 +150,7 @@ def test_module_hook_installation_is_idempotent(repo):
     assert len(agents.hook_entries(target, "Stop")) == 1
 
 
-def test_extends_append_preserves_multiline_comments(repo):
+def test_extends_append_preserves_multiline_comments(repo: Repo) -> None:
     repo.write("a.toml", "")
     config = repo.configure('extends = [\n    "a.toml" # keep ] this comment\n]\n' + NO_RUFF)
     assert cli(repo, "rule", "ban", "os.path", "--why", "a", "--instead", "b", "--shared", "b.toml") == 0
@@ -157,7 +158,7 @@ def test_extends_append_preserves_multiline_comments(repo):
     assert "# keep ] this comment" in config.read_text(encoding="utf-8")
 
 
-def test_failed_explicit_mypy_setup_removes_new_engine_config(repo, monkeypatch):
+def test_failed_explicit_mypy_setup_removes_new_engine_config(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.write("a.py", "x = 1\n")
     monkeypatch.setattr(mypy, "version", lambda config: None)
     assert cli(repo, "init", "--with-mypy") == 2
@@ -165,20 +166,20 @@ def test_failed_explicit_mypy_setup_removes_new_engine_config(repo, monkeypatch)
     assert not (repo.root / BASELINE_NAME).exists()
 
 
-def test_feedback_accepts_mypy_docs_and_frozen_rules(repo):
+def test_feedback_accepts_mypy_docs_and_frozen_rules(repo: Repo) -> None:
     repo.configure()
     for rule in ("mypy:assignment", "docs:link", "frozen:README.md"):
         assert cli(repo, "feedback", rule) == 0
 
 
-def test_report_rule_families_link_to_documentation_indexes(repo):
+def test_report_rule_families_link_to_documentation_indexes(repo: Repo) -> None:
     repo.configure('languages = ["python", "shell"]\n[mypy]\nenabled = true\n')
     _, data = webreport.build(load_config(repo.root))
     assert data["rules"]["mypy:*"]["url"].endswith("error_code_list.html")
     assert data["rules"]["shellcheck:*"]["url"].endswith("/wiki/")
 
 
-def test_mypy_diagnostic_via_symlink_maps_to_indexed_source(repo, monkeypatch):
+def test_mypy_diagnostic_via_symlink_maps_to_indexed_source(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     import subprocess
 
     repo.configure(NO_RUFF + '[mypy]\nenabled = true\ntargets = ["src"]\n')
@@ -190,7 +191,7 @@ def test_mypy_diagnostic_via_symlink_maps_to_indexed_source(repo, monkeypatch):
     assert [(item.rule, item.path) for item in result.new] == [("mypy:assignment", "src/a.py")]
 
 
-def test_generated_workflow_passes_the_install_spec_as_one_argument(repo):
+def test_generated_workflow_passes_the_install_spec_as_one_argument(repo: Repo) -> None:
     spec = "vibe-engine @ git+https://example.org/project.git@release"
     assert cli(repo, "init", "--install-spec", spec) == 0
     workflow = (repo.root / ".github/workflows/vibe-engine.yml").read_text(encoding="utf-8")
@@ -199,7 +200,7 @@ def test_generated_workflow_passes_the_install_spec_as_one_argument(repo):
 
 
 
-def test_atomic_writes_keep_the_existing_mode_during_concurrent_replacement(tmp_path):
+def test_atomic_writes_keep_the_existing_mode_during_concurrent_replacement(tmp_path: Path) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     from vibe_engine.files import write_atomic
@@ -214,7 +215,7 @@ def test_atomic_writes_keep_the_existing_mode_during_concurrent_replacement(tmp_
     assert list(tmp_path.iterdir()) == [target]
 
 
-def test_event_rotation_keeps_concurrent_appends(repo, monkeypatch):
+def test_event_rotation_keeps_concurrent_appends(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     monkeypatch.setattr(events, "MAX_BYTES", 6000)
@@ -225,7 +226,7 @@ def test_event_rotation_keeps_concurrent_appends(repo, monkeypatch):
     assert target.stat().st_size <= events.MAX_BYTES
 
 
-def test_hook_state_is_private_and_expires(repo, tmp_path, monkeypatch):
+def test_hook_state_is_private_and_expires(repo: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import os
     import time
 
@@ -246,7 +247,7 @@ def test_hook_state_is_private_and_expires(repo, tmp_path, monkeypatch):
     assert touch.touched(repo.root, "") is None
 
 
-def test_a_sessionless_hook_retry_uses_the_agents_active_flag(repo, capsys):
+def test_a_sessionless_hook_retry_uses_the_agents_active_flag(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.write("engine.toml", "not toml")
     payload = {"cwd": str(repo.root), "hook_event_name": "Stop"}
     assert hook.stop(json.dumps(payload)) == hook.BLOCK
@@ -254,7 +255,7 @@ def test_a_sessionless_hook_retry_uses_the_agents_active_flag(repo, capsys):
     assert "engine.toml 一直无法加载" in capsys.readouterr().out
 
 
-def test_missing_git_allows_local_checks_but_reports_guard_failure(repo, monkeypatch):
+def test_missing_git_allows_local_checks_but_reports_guard_failure(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.configure(NO_RUFF)
     repo.write("a.py", "x = 1\n")
     monkeypatch.setenv("PATH", "")
@@ -264,7 +265,7 @@ def test_missing_git_allows_local_checks_but_reports_guard_failure(repo, monkeyp
     assert not ok and "Git 无法启动" in messages[0]
 
 
-def test_shell_command_reports_undecodable_output_and_launch_failures(tmp_path):
+def test_shell_command_reports_undecodable_output_and_launch_failures(tmp_path: Path) -> None:
     from vibe_engine.runner import _run_shell
 
     assert _run_shell("printf '\\377'", tmp_path, 5) == (0, "�", False)
@@ -272,7 +273,7 @@ def test_shell_command_reports_undecodable_output_and_launch_failures(tmp_path):
     assert exit_code != 0 and "无法启动命令" in output and not timed_out
 
 
-def test_ruff_fixes_partition_the_files_into_batches(repo, monkeypatch):
+def test_ruff_fixes_partition_the_files_into_batches(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     import subprocess
 
     from vibe_engine import fixing
@@ -281,7 +282,7 @@ def test_ruff_fixes_partition_the_files_into_batches(repo, monkeypatch):
     config = load_config(repo.root)
     calls = []
 
-    def run(command, **kwargs):
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         calls.append(command[command.index("--") + 1:])
         return subprocess.CompletedProcess(command, 0, "", "")
 
@@ -291,7 +292,10 @@ def test_ruff_fixes_partition_the_files_into_batches(repo, monkeypatch):
     assert calls == [["a.py", "b.py"], ["c.py"]]
 
 
-def test_commit_discovery_uses_only_indexed_sources_and_manifests(repo, capsys):
+def test_commit_discovery_uses_only_indexed_sources_and_manifests(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from vibe_engine import staged
     from vibe_engine.files import find_named, python_stubs
 
@@ -313,9 +317,8 @@ def test_commit_discovery_uses_only_indexed_sources_and_manifests(repo, capsys):
     assert "新增违规 0" in capsys.readouterr().out
 
 
-def test_test_runner_falls_back_to_python3(tmp_path):
+def test_test_runner_falls_back_to_python3(tmp_path: Path) -> None:
     import subprocess
-    from pathlib import Path
 
     script = Path(__file__).resolve().parents[1] / "scripts/run-tests.sh"
     if not script.is_file():
@@ -329,11 +332,10 @@ def test_test_runner_falls_back_to_python3(tmp_path):
 
 
 @pytest.mark.parametrize("override", [False, True])
-def test_verify_engine_resolves_cli_before_changing_directories(tmp_path, override):
+def test_verify_engine_resolves_cli_before_changing_directories(tmp_path: Path, override: bool) -> None:
     import os
     import subprocess
     import sys
-    from pathlib import Path
 
     script = Path(__file__).resolve().parents[1] / "scripts/verify-engine.sh"
     if not script.is_file():

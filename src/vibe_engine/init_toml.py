@@ -45,25 +45,18 @@ def _replacement(original: str, value: Any) -> str:
     return newline.join(lines)
 
 
-def set_key(text: str, section: str, key: str, value: Any) -> str:
-    before = tomllib.loads(text)
-    expected = before.setdefault(section, {}) if section else before
-    if expected.get(key) == value:
-        return text
-    expected[key] = value
-    headers = _headers(text)
+def _section_span(text: str, section: str, headers: list[re.Match[str]]) -> tuple[int, int] | None:
     table = re.compile(rf'^[ \t]*\[[ \t]*(?:{section}|"{section}"|\'{section}\')[ \t]*\]')
     for index, header in enumerate(headers):
         if section and table.match(header.group()):
-            start = header.end()
             end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
-            break
-    else:
-        if section and section not in tomllib.loads(text):
-            return text.rstrip() + f"\n\n[{section}]\n{key} = {_value(value)}\n"
-        start, end = 0, headers[0].start() if headers else len(text)
-        if section:
-            key = f"{section}.{key}"
+            return header.end(), end
+    return None
+
+
+def _replace_assignment(
+    text: str, key: str, value: Any, start: int, end: int, expected: dict[str, Any],
+) -> str | None:
     plain = re.escape(key)
     if "." in key:
         parent, child = key.split(".", 1)
@@ -79,8 +72,30 @@ def set_key(text: str, section: str, key: str, value: Any) -> str:
                 continue
             last = len(text[:index].rstrip(" \t\r"))
             changed = text[:offset] + _replacement(text[offset:last], value) + text[last:]
-            if _complete(changed) and tomllib.loads(changed) == before:
+            if _complete(changed) and tomllib.loads(changed) == expected:
                 return changed
+    return None
+
+
+def set_key(text: str, section: str, key: str, value: Any) -> str:
+    before = tomllib.loads(text)
+    expected = before.setdefault(section, {}) if section else before
+    if expected.get(key) == value:
+        return text
+    expected[key] = value
+    headers = _headers(text)
+    span = _section_span(text, section, headers)
+    if span is not None:
+        start, end = span
+    else:
+        if section and section not in tomllib.loads(text):
+            return text.rstrip() + f"\n\n[{section}]\n{key} = {_value(value)}\n"
+        start, end = 0, headers[0].start() if headers else len(text)
+        if section:
+            key = f"{section}.{key}"
+    replacement = _replace_assignment(text, key, value, start, end, before)
+    if replacement is not None:
+        return replacement
     insertion = f"{key} = {_value(value)}\n"
     prefix = text[:start]
     changed = prefix + ("\n" if prefix and not prefix.endswith("\n") else "") + insertion + text[start:]

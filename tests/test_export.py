@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
+import pytest
+
+from conftest import Repo
 from vibe_engine import events, trend
 from vibe_engine.cli import main
 from vibe_engine.config import load_config
@@ -15,12 +19,12 @@ BAN = (
 OFF = "[shellcheck]\nenabled = false\n"
 
 
-def data_for(repo, **options):
+def data_for(repo: Repo, **options: Any) -> dict[str, Any]:
     config = load_config(repo.root)
     return build(config, run_check(config), **options)
 
 
-def test_every_violation_carries_status_language_and_context(repo):
+def test_every_violation_carries_status_language_and_context(repo: Repo) -> None:
     repo.configure(OFF + BAN)
     repo.write("a.py", "import os\n\n\ndef f():\n    pass\n")
     main(["baseline", "--root", str(repo.root)])
@@ -35,7 +39,7 @@ def test_every_violation_carries_status_language_and_context(repo):
     assert {v["status"] for v in data["violations"]} == {"new", "baseline"}
 
 
-def test_rule_entries_explain_why_and_what_to_use(repo):
+def test_rule_entries_explain_why_and_what_to_use(repo: Repo) -> None:
     repo.configure(OFF + BAN)
     repo.write("a.py", "import os\nimport time\n\ntime.sleep(1)\nx = 1  # stray\n")
     rules = data_for(repo)["rules"]
@@ -49,14 +53,14 @@ def test_rule_entries_explain_why_and_what_to_use(repo):
     assert ruff["languages"] == ["python"] and ruff["kind"] == "ruff"
 
 
-def test_ruff_fix_applicability_is_kept_per_violation(repo):
+def test_ruff_fix_applicability_is_kept_per_violation(repo: Repo) -> None:
     repo.configure("[ruff]\nextend_select = ['B']\n")
     repo.write("a.py", "import os\n\n\ndef f(x=[]):\n    return x\n")
     fixes = {v["rule"]: v["fix"]["applicability"] for v in data_for(repo)["violations"]}
     assert fixes == {"ruff:F401": "safe", "ruff:B006": "unsafe"}
 
 
-def test_shellcheck_fix_and_url(repo):
+def test_shellcheck_fix_and_url(repo: Repo) -> None:
     repo.configure('languages = ["shell"]\n')
     repo.write("run.sh", '#!/bin/bash\nz="a b"\necho $z\nls $(pwd)\n')
     data = data_for(repo)
@@ -66,7 +70,7 @@ def test_shellcheck_fix_and_url(repo):
     assert data["rules"]["shellcheck:SC2086"]["url"] == "https://www.shellcheck.net/wiki/SC2086"
 
 
-def test_boundary_and_named_import_rules_resolve_their_reasons(repo):
+def test_boundary_and_named_import_rules_resolve_their_reasons(repo: Repo) -> None:
     repo.configure(
         'languages = ["js"]\n[[banned]]\nlang = "js"\nimport = "react"\nnames = ["useEffect"]\nwhy = "hides data flow"\ninstead = "derive state"\n'
         '[[boundary]]\nlang = "js"\nsource = "web"\nforbidden = ["api"]\nwhy = "layering"\ninstead = "use the client"\n'
@@ -77,14 +81,14 @@ def test_boundary_and_named_import_rules_resolve_their_reasons(repo):
     assert rules["boundary:web"]["instead"] == "use the client"
 
 
-def test_context_size_and_clipping(repo):
+def test_context_size_and_clipping(repo: Repo) -> None:
     repo.configure(OFF)
     repo.write("a.py", "x = 1  # stray\ny = 2\n")
     assert data_for(repo, context=0)["violations"][0]["context"] is None
     assert data_for(repo, context=1)["violations"][0]["context"] == {"start": 1, "lines": ["x = 1  # stray", "y = 2"]}
 
 
-def test_summary_reports_files_commands_and_errors(repo):
+def test_summary_reports_files_commands_and_errors(repo: Repo) -> None:
     repo.configure(OFF + '[[command]]\nname = "fails"\nrun = "echo boom; exit 3"\n')
     repo.write("a.py", "x = 1\n")
     repo.write("run.sh", "echo a\n")
@@ -94,7 +98,7 @@ def test_summary_reports_files_commands_and_errors(repo):
     assert summary["commands"][0]["name"] == "fails" and "boom" in summary["commands"][0]["output"]
 
 
-def test_trend_samples_the_baseline_history_and_adds_the_working_copy(repo):
+def test_trend_samples_the_baseline_history_and_adds_the_working_copy(repo: Repo) -> None:
     repo.configure(OFF)
     for count in (3, 2, 1):
         repo.write("a.py", "".join(f"x{n} = 1  # c\n" for n in range(count)))
@@ -108,7 +112,7 @@ def test_trend_samples_the_baseline_history_and_adds_the_working_copy(repo):
     assert found["points"][-1]["commit"] is None and found["points"][0]["by_kind"] == {"engine": 3}
 
 
-def test_trend_one_point_keeps_the_latest_historical_baseline(repo):
+def test_trend_one_point_keeps_the_latest_historical_baseline(repo: Repo) -> None:
     repo.configure(OFF)
     for count in (2, 1):
         repo.write("a.py", "x = 1  # c\n" * count)
@@ -120,7 +124,10 @@ def test_trend_one_point_keeps_the_latest_historical_baseline(repo):
     ]
 
 
-def test_check_trend_skips_a_historical_baseline_with_an_overflowing_count(repo, capsys):
+def test_check_trend_skips_a_historical_baseline_with_an_overflowing_count(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(OFF)
     repo.write(".engine/baseline.json", '{"entries":{"engine:comment-ban":{"a.py":{"c":1e999}}}}\n')
     repo.commit_all("damaged baseline")
@@ -135,7 +142,7 @@ def test_check_trend_skips_a_historical_baseline_with_an_overflowing_count(repo,
     ]
 
 
-def test_trend_is_sampled_down_and_unavailable_outside_git(repo):
+def test_trend_is_sampled_down_and_unavailable_outside_git(repo: Repo) -> None:
     assert len(trend._sample(list(range(500)), 60)) == 60
     assert trend._sample(list(range(500)), 60)[0] == 0 and trend._sample(list(range(500)), 60)[-1] == 499
     repo.configure(OFF)
@@ -144,7 +151,10 @@ def test_trend_is_sampled_down_and_unavailable_outside_git(repo):
     assert trend.history(repo.root, "now")["available"] is False
 
 
-def test_check_format_json_prints_only_json_and_keeps_the_exit_code(repo, capsys):
+def test_check_format_json_prints_only_json_and_keeps_the_exit_code(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(OFF)
     repo.write("a.py", "x = 1  # stray\n")
     code = main(["check", "--format", "json", "--root", str(repo.root)])
@@ -156,7 +166,10 @@ def test_check_format_json_prints_only_json_and_keeps_the_exit_code(repo, capsys
     assert again["trend"]["available"] is False and again["violations"][0]["context"] is None
 
 
-def test_report_stats_include_all_attention_kinds_and_count_distinct_blocks(repo, capsys):
+def test_report_stats_include_all_attention_kinds_and_count_distinct_blocks(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(OFF + BAN + '[[banned]]\napi = "os.system"\nwhy = "shell"\ninstead = "use subprocess"\n')
     rule = "banned:time.sleep"
     history = [
@@ -193,7 +206,7 @@ def test_report_stats_include_all_attention_kinds_and_count_distinct_blocks(repo
     assert plain["stats"] == {key: value for key, value in summary.items() if key not in {"daily", "trial", "attention"}}
 
 
-def test_default_text_output_is_unchanged(repo, capsys):
+def test_default_text_output_is_unchanged(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(OFF)
     repo.write("a.py", "x = 1  # stray\n")
     main(["check", "--root", str(repo.root)])

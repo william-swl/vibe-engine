@@ -120,6 +120,57 @@ def uv_command(root: Path, package: str | None) -> list[str]:
     return ["uv", "add", "--dev", *(["--package", package] if package else []), "mypy"]
 
 
+def _mypy_paths(config: Config, text: str, *, explicit: bool) -> set[str]:
+    paths = {*discover(config).get("python", []), *python_stubs(config)} if "python" in config.languages else set()
+    if not paths:
+        if explicit:
+            raise ConfigError("当前检查范围内没有 Python 源码或类型存根。")
+        return set()
+    if (text and "mypy" in detect.toml(text)) or any(item.name == "mypy" for item in config.commands):
+        if explicit:
+            raise ConfigError("已有 Mypy 设置，请调整原配置以免重复接入。")
+        return set()
+    if not explicit and not detect.has_mypy_config(config.root):
+        return set()
+    return paths
+
+
+def _mypy_block(config: Config, paths: set[str]) -> str:
+    candidates = (*config.paths, *config.source_roots)
+    roots = sorted({Path(path).as_posix() for path in candidates if (config.root / path).is_dir()}, key=lambda path: (-len(path), path))
+    selected = {next((base for base in roots if under(path, base)), path) for path in paths}
+    targets = sorted(path for path in selected if not any(other != path and under(path, other) for other in selected))
+    return '[mypy]\nenabled = true\n' + (f"targets = {json.dumps(targets, ensure_ascii=False)}\n" if targets else "")
+
+
+def _install_mypy(config: Config, install: list[str]) -> str:
+    try:
+        subprocess.run(install, cwd=config.root, check=True, timeout=180)
+    except (OSError, subprocess.SubprocessError) as failure:
+        raise ConfigError(f"uv 添加 Mypy 失败：{failure}") from failure
+    version = mypy.version(config)
+    if not version:
+        raise ConfigError("uv 已添加依赖，但当前项目环境里的 Mypy 无法运行。请先运行 uv sync --dev。")
+    return version
+
+
+def _record_mypy(bound: Config, paths: set[str], stored: Counter | None, version: str | None) -> tuple[int, list[str]]:
+    violations, error, notices = mypy.check(bound, {path for path in paths if bound.mypy.covers(path)}, command_env(), False)
+    if error:
+        raise ConfigError(error)
+    entries = Counter({key: count for key, count in (stored or {}).items() if not key[0].startswith(mypy.PREFIX)})
+    entries.update(baseline.count(violations))
+    if stored is None:
+        from .runner import collect_full
+
+        other = collect_full(bound, with_mypy=False)
+        if other.errors:
+            raise ConfigError("没有写入配置或基线：" + "；".join(other.errors))
+        entries.update(baseline.count(other.violations))
+    baseline.save(bound.root, entries, bound.languages, bound.shared_digests, bound.shared_rule_names, mypy_version=version)
+    return len(violations), notices
+
+
 def configure_mypy(
     config: Config, *, explicit: bool, package: str | None, preview: bool, record_baseline: bool = True,
 ) -> list[str]:
@@ -130,54 +181,24 @@ def configure_mypy(
         if explicit and not mypy.version(config):
             raise ConfigError("Mypy 已接入但无法运行。请修复项目环境或 [mypy].command。")
         return ["Mypy 已接入。"] if explicit else []
-    paths = {*discover(config).get("python", []), *python_stubs(config)} if "python" in config.languages else set()
+    paths = _mypy_paths(config, text, explicit=explicit)
     if not paths:
-        if explicit:
-            raise ConfigError("当前检查范围内没有 Python 源码或类型存根。")
-        return []
-    if (text and "mypy" in detect.toml(text)) or any(item.name == "mypy" for item in config.commands):
-        if explicit:
-            raise ConfigError("已有 Mypy 设置，请调整原配置以免重复接入。")
-        return []
-    if not explicit and not detect.has_mypy_config(root):
         return []
     version = mypy.version(config)
     install = uv_command(root, package) if explicit and (not version or package) else []
     if not version and not explicit:
         return []
-    candidates = (*config.paths, *config.source_roots)
-    roots = sorted({Path(path).as_posix() for path in candidates if (root / path).is_dir()}, key=lambda path: (-len(path), path))
-    selected = {next((base for base in roots if under(path, base)), path) for path in paths}
-    targets = sorted(path for path in selected if not any(other != path and under(path, other) for other in selected))
-    block = '[mypy]\nenabled = true\n' + (f"targets = {json.dumps(targets, ensure_ascii=False)}\n" if targets else "")
+    block = _mypy_block(config, paths)
     if preview:
         return [*(["将运行：" + shlex.join(install)] if install else []), "将写入 engine.toml：", block, "将记录 Mypy 存量。"]
     if install:
-        try:
-            subprocess.run(install, cwd=root, check=True, timeout=180)
-        except (OSError, subprocess.SubprocessError) as failure:
-            raise ConfigError(f"uv 添加 Mypy 失败：{failure}") from failure
-        version = mypy.version(config)
-        if not version:
-            raise ConfigError("uv 已添加依赖，但当前项目环境里的 Mypy 无法运行。请先运行 uv sync --dev。")
+        version = _install_mypy(config, install)
     updated = text.rstrip() + "\n\n" + block
     bound = parse_config(updated, root)
     stored = baseline.load(root)
     if record_baseline and (explicit or stored is not None):
-        violations, error, notices = mypy.check(bound, {path for path in paths if bound.mypy.covers(path)}, command_env(), False)
-        if error:
-            raise ConfigError(error)
-        entries = Counter({key: count for key, count in (stored or {}).items() if not key[0].startswith(mypy.PREFIX)})
-        entries.update(baseline.count(violations))
-        if stored is None:
-            from .runner import collect_full
-
-            other = collect_full(bound, with_mypy=False)
-            if other.errors:
-                raise ConfigError("没有写入配置或基线：" + "；".join(other.errors))
-            entries.update(baseline.count(other.violations))
-        baseline.save(root, entries, bound.languages, bound.shared_digests, bound.shared_rule_names, mypy_version=version)
+        count, notices = _record_mypy(bound, paths, stored, version)
         write_atomic(target, updated)
-        return [f"已绑定 Mypy {version}（{' '.join(mypy.command(bound))}），记录了 {len(violations)} 处存量。", *notices]
+        return [f"已绑定 Mypy {version}（{' '.join(mypy.command(bound))}），记录了 {count} 处存量。", *notices]
     write_atomic(target, updated)
     return [f"已绑定 Mypy {version}（{' '.join(mypy.command(bound))}）。"]

@@ -189,6 +189,30 @@ def _command_option(config: Config, candidates: dict[str, detect.Candidate], nam
     return Option(name, f"{label}（{candidate.run}）" if candidate else f"{label}（未检测到）", False, candidate is not None and name not in config.init_skip_commands, candidate is None)
 
 
+def _option_lines(options: list[Option], cursor: int, selected: set[str]) -> list[tuple[str, str]]:
+    lines = []
+    for index, option in enumerate(options):
+        focused = index == cursor
+        checked = option.key in selected
+        marker = ("(●)" if checked else "( )") if option.group else ("[x]" if checked else "[ ]")
+        lock = " · 由项目配置管理或当前不可用" if option.locked else ""
+        style = ("reverse " if focused else "") + ("fg:ansibrightblack" if option.locked else "")
+        lines.append((style, f"{'›' if focused else ' '} {marker} {option.label}{lock}"))
+        lines.append(("", "\n"))
+    return lines[:-1]
+
+
+def _toggle_option(options: list[Option], cursor: int, selected: set[str]) -> None:
+    option = options[cursor]
+    if option.locked:
+        return
+    if option.group:
+        selected.difference_update(item.key for item in options if item.group == option.group)
+        selected.add(option.key)
+    else:
+        selected.symmetric_difference_update((option.key,))
+
+
 def _choose(choices: list[tuple[str, list[Option]]], selected: set[str]) -> None:
     from prompt_toolkit.application import Application
     from prompt_toolkit.data_structures import Point
@@ -205,16 +229,7 @@ def _choose(choices: list[tuple[str, list[Option]]], selected: set[str]) -> None
         return f"仓库接入  {current + 1}/{len(choices)}  {choices[current][0]}"
 
     def options() -> FormattedText:
-        lines = []
-        for index, option in enumerate(choices[current][1]):
-            focused = index == cursors[current]
-            checked = option.key in selected
-            marker = ("(●)" if checked else "( )") if option.group else ("[x]" if checked else "[ ]")
-            lock = " · 由项目配置管理或当前不可用" if option.locked else ""
-            style = ("reverse " if focused else "") + ("fg:ansibrightblack" if option.locked else "")
-            lines.append((style, f"{'›' if focused else ' '} {marker} {option.label}{lock}"))
-            lines.append(("", "\n"))
-        return FormattedText(lines[:-1])
+        return FormattedText(_option_lines(choices[current][1], cursors[current], selected))
 
     def help_text() -> str:
         action = "下一页" if current + 1 < len(choices) else "确认"
@@ -229,14 +244,7 @@ def _choose(choices: list[tuple[str, list[Option]]], selected: set[str]) -> None
 
     @keys.add(" ")
     def toggle(event: KeyPressEvent) -> None:
-        option = choices[current][1][cursors[current]]
-        if option.locked:
-            return
-        if option.group:
-            selected.difference_update(item.key for item in choices[current][1] if item.group == option.group)
-            selected.add(option.key)
-        else:
-            selected.symmetric_difference_update((option.key,))
+        _toggle_option(choices[current][1], cursors[current], selected)
 
     @keys.add("enter")
     def advance(event: KeyPressEvent) -> None:
@@ -349,8 +357,7 @@ def _shell(text: str, config: Config, changes: dict[str, bool]) -> str:
     return text
 
 
-def _apply(text: str, config: Config, candidates: dict[str, detect.Candidate], changes: dict[str, bool]) -> str:
-    text = _shell(_ruff(text, config, changes), config, changes)
+def _apply_presets(text: str, config: Config, changes: dict[str, bool]) -> str:
     refs = list(config.extends)
     if SHARED_TEST in refs and (changes.get("python-tests") is False or changes.get("js-tests") is False):
         index = refs.index(SHARED_TEST)
@@ -362,6 +369,10 @@ def _apply(text: str, config: Config, candidates: dict[str, detect.Candidate], c
             refs = [item for item in refs if item != ref]
     if refs != list(config.extends):
         text = init_toml.set_key(text, "", "extends", refs)
+    return text
+
+
+def _apply_rule_options(text: str, changes: dict[str, bool]) -> str:
     for key in ("comment_ban", "no_suppression"):
         if key in changes:
             text = init_toml.set_key(text, "rules", key, changes[key])
@@ -370,10 +381,10 @@ def _apply(text: str, config: Config, candidates: dict[str, detect.Candidate], c
             text = init_toml.set_key(text, "rules", "docstrings", mode)
     if "cycles" in changes:
         text = init_toml.set_key(text, "rules", "import_cycles", "on" if changes["cycles"] else "off")
-    if "commit_msg" in changes:
-        text = init_toml.set_key(text, "init", "commit_msg", changes["commit_msg"])
-    if "mypy" in changes and ("mypy" in tomllib.loads(text) or not changes["mypy"]):
-        text = init_toml.set_key(text, "mypy", "enabled", changes["mypy"])
+    return text
+
+
+def _apply_commands(text: str, config: Config, candidates: dict[str, detect.Candidate], changes: dict[str, bool]) -> str:
     skipped = list(config.init_skip_commands)
     for name in COMMAND_OPTIONS:
         if changes.get(name) is True:
@@ -387,6 +398,19 @@ def _apply(text: str, config: Config, candidates: dict[str, detect.Candidate], c
                 text = init_toml.remove_command(text, command.name)
     if tuple(skipped) != config.init_skip_commands:
         text = init_toml.set_key(text, "init", "skip_commands", skipped)
+    return text
+
+
+def _apply(text: str, config: Config, candidates: dict[str, detect.Candidate], changes: dict[str, bool]) -> str:
+    text = _ruff(text, config, changes)
+    text = _shell(text, config, changes)
+    text = _apply_presets(text, config, changes)
+    text = _apply_rule_options(text, changes)
+    if "commit_msg" in changes:
+        text = init_toml.set_key(text, "init", "commit_msg", changes["commit_msg"])
+    if "mypy" in changes and ("mypy" in tomllib.loads(text) or not changes["mypy"]):
+        text = init_toml.set_key(text, "mypy", "enabled", changes["mypy"])
+    text = _apply_commands(text, config, candidates, changes)
     for option, section, key in (("docs", "docs", "enabled"), ("on_edit", "hook", "on_edit"),
                                  ("autofix", "hook", "autofix"), ("generate_ci", "init", "generate_ci")):
         if option in changes:

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
+
+import pytest
+from conftest import Repo
 
 from vibe_engine import agents, events, hook, scaffold
 from vibe_engine.cli import main
 from vibe_engine.config import load_config
+from vibe_engine.model import Violation
 from vibe_engine.runner import run_check, run_files
 
 CONFIG = (
@@ -52,11 +57,11 @@ FILES = {
 }
 
 
-def keys(violations):
+def keys(violations: Iterable[Violation]) -> list[tuple[str, str, int]]:
     return sorted((violation.rule, violation.path, violation.line) for violation in violations)
 
 
-def test_checking_one_file_finds_exactly_what_the_full_run_finds_in_it(repo):
+def test_checking_one_file_finds_exactly_what_the_full_run_finds_in_it(repo: Repo) -> None:
     repo.configure(CONFIG)
     for rel, text in FILES.items():
         repo.write(rel, text)
@@ -68,7 +73,7 @@ def test_checking_one_file_finds_exactly_what_the_full_run_finds_in_it(repo):
     assert keys(run_files(config, set(FILES)).violations) == keys(full.violations)
 
 
-def test_checking_one_file_never_writes_the_baseline(repo):
+def test_checking_one_file_never_writes_the_baseline(repo: Repo) -> None:
     repo.configure(CONFIG)
     repo.write("src/app/core.py", "x = 1  # old\n")
     main(["baseline", "--root", str(repo.root)])
@@ -78,7 +83,7 @@ def test_checking_one_file_never_writes_the_baseline(repo):
     assert (repo.root / ".engine/baseline.json").read_text(encoding="utf-8") == before
 
 
-def edit_payload(repo, rel, session="e1"):
+def edit_payload(repo: Repo, rel: str, session: str = "e1") -> str:
     return json.dumps(
         {
             "cwd": str(repo.root),
@@ -90,7 +95,7 @@ def edit_payload(repo, rel, session="e1"):
     )
 
 
-def baselined(repo):
+def baselined(repo: Repo) -> None:
     repo.configure(CONFIG)
     repo.write("src/app/core.py", "x = 1\n")
     repo.write("web/ok.ts", "export const ok = 1\n")
@@ -98,7 +103,10 @@ def baselined(repo):
     repo.commit_all()
 
 
-def test_edit_hook_blocks_a_new_violation_in_the_edited_file_only(repo, capsys):
+def test_edit_hook_blocks_a_new_violation_in_the_edited_file_only(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     baselined(repo)
     repo.write("src/app/core.py", "x = 1  # explain\n")
     repo.write("web/ok.ts", "// someone else\nexport const ok = 1\n")
@@ -107,7 +115,7 @@ def test_edit_hook_blocks_a_new_violation_in_the_edited_file_only(repo, capsys):
     assert "src/app/core.py:1" in err and "web/ok.ts" not in err
 
 
-def test_edit_hook_passes_a_clean_edit_and_ignores_other_files(repo, capsys):
+def test_edit_hook_passes_a_clean_edit_and_ignores_other_files(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     baselined(repo)
     repo.write("src/app/core.py", "x = 2\n")
     assert hook.edit(edit_payload(repo, "src/app/core.py")) == 0
@@ -117,7 +125,7 @@ def test_edit_hook_passes_a_clean_edit_and_ignores_other_files(repo, capsys):
     assert capsys.readouterr().err == ""
 
 
-def test_edit_hook_stays_quiet_without_a_baseline_and_when_switched_off(repo):
+def test_edit_hook_stays_quiet_without_a_baseline_and_when_switched_off(repo: Repo) -> None:
     repo.configure(CONFIG)
     repo.write("src/app/core.py", "x = 1  # note\n")
     assert hook.edit(edit_payload(repo, "src/app/core.py")) == 0
@@ -127,7 +135,7 @@ def test_edit_hook_stays_quiet_without_a_baseline_and_when_switched_off(repo):
     assert hook.edit(edit_payload(repo, "src/app/core.py")) == 0
 
 
-def test_edit_events_do_not_count_as_stop_hook_runs(repo):
+def test_edit_events_do_not_count_as_stop_hook_runs(repo: Repo) -> None:
     from vibe_engine import stats
 
     baselined(repo)
@@ -138,7 +146,7 @@ def test_edit_events_do_not_count_as_stop_hook_runs(repo):
     assert stats.summarize(recorded) is None
 
 
-def test_init_registers_the_edit_hook_for_claude_only(repo):
+def test_init_registers_the_edit_hook_for_claude_only(repo: Repo) -> None:
     scaffold.init(repo.root, agents=agents.AGENTS)
     assert agents.hook_state(repo.root / agents.HOOK_FILES[agents.CLAUDE], "PostToolUse").present
     assert not agents.hook_state(repo.root / agents.HOOK_FILES[agents.CODEX], "PostToolUse").present

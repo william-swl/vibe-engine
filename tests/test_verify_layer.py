@@ -4,7 +4,7 @@ import json
 import time
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import evidence, hook
 from vibe_engine.cli import main
@@ -22,15 +22,15 @@ verify = true
 """
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
-def payload(repo, session, event):
+def payload(repo: Repo, session: str, event: str) -> str:
     return json.dumps({"cwd": str(repo.root), "session_id": session, "hook_event_name": event})
 
 
-def project(repo, extra=SLOW):
+def project(repo: Repo, extra: str = SLOW) -> None:
     repo.configure(NO_RUFF + extra)
     repo.write("scripts/export.py", "print(1)\n")
     repo.write("src/report/a.py", "x = 1\n")
@@ -39,13 +39,16 @@ def project(repo, extra=SLOW):
     repo.commit_all()
 
 
-def test_verify_true_needs_files(repo):
+def test_verify_true_needs_files(repo: Repo) -> None:
     repo.configure(NO_RUFF + '[[command]]\nname = "a"\nrun = "true"\nverify = true\n')
     with pytest.raises(ConfigError):
         load_config(repo.root)
 
 
-def test_verify_writes_a_record_that_goes_stale_when_a_covered_file_changes(repo, capsys):
+def test_verify_writes_a_record_that_goes_stale_when_a_covered_file_changes(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     project(repo)
     config = load_config(repo.root)
     command = config.commands[0]
@@ -60,13 +63,13 @@ def test_verify_writes_a_record_that_goes_stale_when_a_covered_file_changes(repo
     assert evidence.is_fresh(config, command)
 
 
-def test_a_failing_verify_writes_no_record(repo):
+def test_a_failing_verify_writes_no_record(repo: Repo) -> None:
     project(repo, SLOW.replace("test -f out.txt", "false"))
     assert cli(repo, "verify", "export") == 1
     assert evidence.load(repo.root, "export") is None
 
 
-def test_the_record_is_ignored_by_git(repo):
+def test_the_record_is_ignored_by_git(repo: Repo) -> None:
     project(repo)
     cli(repo, "verify", "export")
     assert list((repo.root / ".engine/evidence").glob("export-*.json"))
@@ -74,7 +77,10 @@ def test_the_record_is_ignored_by_git(repo):
     assert ".engine/evidence" not in repo.git("status", "--porcelain")
 
 
-def test_stop_hook_blocks_covered_edits_until_verified_and_again_after_another_edit(repo, capsys):
+def test_stop_hook_blocks_covered_edits_until_verified_and_again_after_another_edit(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     project(repo)
     hook.prompt(payload(repo, "v1", "UserPromptSubmit"))
     repo.write("src/report/a.py", "x = 2\n")
@@ -88,7 +94,7 @@ def test_stop_hook_blocks_covered_edits_until_verified_and_again_after_another_e
     assert hook.stop(payload(repo, "v2", "Stop")) == hook.BLOCK
 
 
-def test_stop_hook_ignores_edits_outside_the_covered_files(repo, capsys):
+def test_stop_hook_ignores_edits_outside_the_covered_files(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     project(repo)
     hook.prompt(payload(repo, "v3", "UserPromptSubmit"))
     repo.write("docs/readme.md", "hi\n")
@@ -96,7 +102,10 @@ def test_stop_hook_ignores_edits_outside_the_covered_files(repo, capsys):
     assert hook.stop(payload(repo, "v3", "Stop")) == 0
 
 
-def test_fast_verify_commands_run_in_the_hook_and_leave_a_record(repo, capsys):
+def test_fast_verify_commands_run_in_the_hook_and_leave_a_record(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     project(repo, SLOW.replace('gates = ["commit", "ci"]', 'gates = ["hook", "commit", "ci"]'))
     hook.prompt(payload(repo, "v4", "UserPromptSubmit"))
     repo.write("src/report/a.py", "x = 9\n")
@@ -104,7 +113,7 @@ def test_fast_verify_commands_run_in_the_hook_and_leave_a_record(repo, capsys):
     assert evidence.is_fresh(load_config(repo.root), load_config(repo.root).commands[0])
 
 
-def test_verify_timeout_requires_current_evidence(repo, capsys):
+def test_verify_timeout_requires_current_evidence(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     command = SLOW.replace('gates = ["commit", "ci"]', 'gates = ["hook"]\ntimeout = 1')
     project(repo, command.replace("test -f out.txt", "sleep 5"))
     hook.prompt(payload(repo, "timeout", "UserPromptSubmit"))
@@ -113,13 +122,13 @@ def test_verify_timeout_requires_current_evidence(repo, capsys):
     assert "engine:unverified" in capsys.readouterr().err
 
 
-def test_ci_gate_runs_a_verify_command_even_without_the_ci_gate_listed(repo):
+def test_ci_gate_runs_a_verify_command_even_without_the_ci_gate_listed(repo: Repo) -> None:
     project(repo, SLOW.replace('gates = ["commit", "ci"]', 'gates = ["commit"]').replace("test -f out.txt", "false"))
     result = run_check(load_config(repo.root), "ci")
     assert not result.ok and result.commands[0].name == "export"
 
 
-def test_verify_add_runs_the_command_first_and_registers_it(repo, capsys):
+def test_verify_add_runs_the_command_first_and_registers_it(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(NO_RUFF)
     repo.write("tool.py", "print(1)\n")
     assert cli(repo, "verify", "tool", "--add", "--run", "false", "--files", "tool.py") == 1
@@ -131,7 +140,7 @@ def test_verify_add_runs_the_command_first_and_registers_it(repo, capsys):
     assert cli(repo, "verify", "tool", "--add", "--run", "true", "--files", "tool.py") == 2
 
 
-def test_verification_is_bound_to_content_not_time(repo):
+def test_verification_is_bound_to_content_not_time(repo: Repo) -> None:
     project(repo)
     cli(repo, "verify", "export")
     config = load_config(repo.root)
@@ -143,13 +152,13 @@ def test_verification_is_bound_to_content_not_time(repo):
     assert evidence.is_fresh(config, config.commands[0])
 
 
-def test_duplicate_command_names_are_rejected(repo):
+def test_duplicate_command_names_are_rejected(repo: Repo) -> None:
     repo.configure(NO_RUFF + SLOW + SLOW)
     with pytest.raises(ConfigError, match="名称重复：export"):
         load_config(repo.root)
 
 
-def test_verify_add_covers_config_and_accumulates_files(repo):
+def test_verify_add_covers_config_and_accumulates_files(repo: Repo) -> None:
     repo.configure(NO_RUFF)
     repo.write("tool.py", "print(1)\n")
     assert cli(repo, "verify", "tool", "--add", "--run", "true", "--files", "tool.py", "--files", "engine.toml") == 0
@@ -159,7 +168,7 @@ def test_verify_add_covers_config_and_accumulates_files(repo):
     assert evidence.is_fresh(config, command)
 
 
-def test_verify_add_restores_config_if_final_configuration_fails(repo):
+def test_verify_add_restores_config_if_final_configuration_fails(repo: Repo) -> None:
     repo.configure(NO_RUFF)
     target = repo.root / "engine.toml"
     original = target.read_bytes()

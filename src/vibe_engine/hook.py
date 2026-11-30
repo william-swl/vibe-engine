@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -216,7 +217,7 @@ def _advice(result: Result, has_baseline: bool, nothing_blocks: bool) -> str | N
     return " ".join(notes) if notes and nothing_blocks else None
 
 
-def _receipt(config, result: Result, changed, seconds: float) -> str | None:
+def _receipt(config: Config, result: Result, changed: set[str] | None, seconds: float) -> str | None:
     if config.hook_receipt == "never":
         return None
     if config.hook_receipt == "changes" and not changed:
@@ -241,7 +242,17 @@ def _released(result: Result, tamper: Tamper, unverified: int = 0) -> str:
     return f"vibe-engine：已连续拦截 {MAX_BLOCKS} 次仍未通过，本次放行。提交关卡和 CI 仍会拦住这些问题。{detail}"
 
 
-def _record(root: Path, agent: str, session: str, outcome: str, result: Result | None, touched, fixed: dict | None = None, started: float | None = None, gate: str = "hook") -> None:
+def _record(
+    root: Path,
+    agent: str,
+    session: str,
+    outcome: str,
+    result: Result | None,
+    touched: set[str] | None,
+    fixed: dict[str, int] | None = None,
+    started: float | None = None,
+    gate: str = "hook",
+) -> None:
     rules = dict(Counter(violation.rule for violation in result.new)) if result else {}
     events.record(
         root,
@@ -429,17 +440,32 @@ def skill(raw: str) -> int:
     return 0
 
 
-def _check_error(raw: str, agent: str, state_file: Path | None, state: dict, error: ConfigError, source: str) -> int:
-    blocks = int(state.get("blocks", 0)) + 1
+@dataclass
+class _StopSession:
+    raw: str
+    agent: str
+    root: Path
+    session: str
+    state_file: Path | None
+    state: dict
+    started: float
+
+    def record(self, outcome: str, result: Result | None, changed: set[str] | None, fixed: dict[str, int] | None = None) -> None:
+        _log(self.raw, self.agent, outcome)
+        _record(self.root, self.agent, self.session, outcome, result, changed, fixed, self.started)
+
+
+def _check_error(stop_session: _StopSession, error: ConfigError, source: str) -> int:
+    blocks = int(stop_session.state.get("blocks", 0)) + 1
     if blocks > MAX_BLOCKS:
-        _log(raw, agent, "config-released")
-        statefiles.remove(state_file)
+        _log(stop_session.raw, stop_session.agent, "config-released")
+        statefiles.remove(stop_session.state_file)
         notice = f"vibe-engine：{source} 一直无法加载，已连续拦截 {MAX_BLOCKS} 次，本次放行：{_short(str(error), 160)}"
         print(notice, file=sys.stderr)
         print(json.dumps({"systemMessage": notice}, ensure_ascii=False))
         return 0
-    _save_state(state_file, {"blocks": blocks, "rules": {}})
-    _log(raw, agent, f"config-error-{blocks}")
+    _save_state(stop_session.state_file, {"blocks": blocks, "rules": {}})
+    _log(stop_session.raw, stop_session.agent, f"config-error-{blocks}")
     print(f"vibe-engine：{error}", file=sys.stderr)
     return BLOCK
 
@@ -454,14 +480,84 @@ def _stop_root(start: Path, session: str) -> Path | None:
     return None
 
 
-def stop(raw: str) -> int:
-    started = time.monotonic()
+def _stop_payload(raw: str) -> dict:
     try:
         payload = json.loads(raw) if raw.strip() else {}
     except json.JSONDecodeError:
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _stop_policy(
+    root: Path, config: Config, before: Config | None, changed: set[str] | None
+) -> tuple[list[Violation], set[str], str]:
+    frozen_paths = changed if changed is not None else set(touch.dirty(root) or {})
+    linter_paths = sorted(path for path in frozen_paths if Path(path).name in LINTER_CONFIGS)
+    linter_note = (
+        f"本轮改了工具配置 {'、'.join(linter_paths)}，请评审其对检查范围和严格度的影响。"
+        if linter_paths else ""
+    )
+    frozen = freeze.violations(frozen_paths, *((before, config) if before is not None else (config,)))
+    misplaced_plans = development_plans.violations(loosening.plan_config(before, config), frozen_paths)
+    editable = (changed or set()) - {item.path for item in frozen}
+    return frozen + misplaced_plans, editable, linter_note
+
+
+def _run_stop_checks(config: Config, changed: set[str] | None, editable: set[str]) -> Result:
+    if config.hook_autofix and editable:
+        fixes = run_check(config, "hook", with_commands=False, only=editable, with_mypy=False).new
+        fixing.apply(config, fixes, paths=sorted(editable))
+    return run_check(config, "hook", only=changed)
+
+
+def _finish_stop(
+    stop_session: _StopSession,
+    config: Config,
+    result: Result,
+    tamper: Tamper,
+    changed: set[str] | None,
+    policy_violations: bool,
+    linter_note: str,
+) -> int:
+    unverified = evidence.stale(config, changed, {command.name for command in result.commands if command.ok})
+    current = dict(Counter(violation.rule for violation in result.new))
+    if tamper.blocking:
+        current["engine:loosening"] = tamper.count
+    if unverified:
+        current["engine:unverified"] = len(unverified)
+    failed = [command for command in result.commands if not command.ok and not command.timed_out]
+    has_baseline = result.has_baseline
+    blocking = bool((result.new and has_baseline) or policy_violations or failed or tamper.blocking or unverified)
+    if not blocking:
+        fixed = _fixed_since(stop_session.state.get("rules", {}), current)
+        advice = _advice(result, has_baseline, nothing_blocks=True)
+        outcome = "advisory" if advice else "pass"
+        stop_session.record(outcome, result, changed, fixed)
+        statefiles.remove(stop_session.state_file)
+        notes = (advice, tamper.note(), linter_note, _receipt(config, result, changed, time.monotonic() - stop_session.started))
+        note = " ".join(part for part in notes if part)
+        print(json.dumps({"systemMessage": note}, ensure_ascii=False) if note else "{}")
+        return 0
+    blocks = int(stop_session.state.get("blocks", 0)) + 1
+    if blocks > MAX_BLOCKS:
+        stop_session.record("released", result, changed)
+        statefiles.remove(stop_session.state_file)
+        notice = " ".join(filter(None, (_released(result, tamper, len(unverified)), linter_note)))
+        print(notice, file=sys.stderr)
+        print(json.dumps({"systemMessage": notice}, ensure_ascii=False))
+        return 0
+    fixed = _fixed_since(stop_session.state.get("rules", {}), current)
+    _save_state(stop_session.state_file, {"blocks": blocks, "rules": current})
+    stop_session.record(f"block-{blocks}", result, changed, fixed)
+    print(brief(result, tamper, stale_lines(unverified)), file=sys.stderr)
+    if linter_note:
+        print(linter_note, file=sys.stderr)
+    return BLOCK
+
+
+def stop(raw: str) -> int:
+    started = time.monotonic()
+    payload = _stop_payload(raw)
     agent = detect_agent(payload)
     if is_background(payload, agent):
         _log(raw, agent, "background")
@@ -478,12 +574,13 @@ def stop(raw: str) -> int:
     state = _load_state(state_file)
     if not state and payload.get("stop_hook_active") is True:
         state = {"blocks": MAX_BLOCKS}
+    stop_session = _StopSession(raw, agent, root, session, state_file, state, started)
     try:
         if not (root / CONFIG_NAME).is_file():
             raise ConfigError(f"{CONFIG_NAME} 已丢失，请恢复该文件。")
         config = load_config(root)
     except ConfigError as error:
-        return _check_error(raw, agent, state_file, state, error, CONFIG_NAME)
+        return _check_error(stop_session, error, CONFIG_NAME)
     changed = touch.touched(root, session)
     guarded = touch.guarded_before(root, session)
     before = loosening.config_from(_before_text(guarded, root, CONFIG_NAME), root, loosening.reader_at("HEAD", guarded))
@@ -492,63 +589,17 @@ def stop(raw: str) -> int:
             raise ConfigError(f"{BASELINE_NAME} 已丢失，请恢复该文件。")
         tamper = tampering(root, guarded, config, before)
     except ConfigError as error:
-        return _check_error(raw, agent, state_file, state, error, BASELINE_NAME)
+        return _check_error(stop_session, error, BASELINE_NAME)
     if changed is not None and not changed and not tamper.blocking and not evidence.stale(config, changed, set()):
-        _log(raw, agent, "idle")
-        _record(root, agent, session, "idle", None, changed, started=started)
+        stop_session.record("idle", None, changed)
         statefiles.remove(state_file)
         print("{}")
         return 0
-    frozen_paths = changed if changed is not None else set(touch.dirty(root) or {})
-    linter_paths = sorted(path for path in frozen_paths if Path(path).name in LINTER_CONFIGS)
-    linter_note = (
-        f"本轮改了工具配置 {'、'.join(linter_paths)}，请评审其对检查范围和严格度的影响。"
-        if linter_paths else ""
-    )
-    frozen = freeze.violations(frozen_paths, *((before, config) if before is not None else (config,)))
-    misplaced_plans = development_plans.violations(loosening.plan_config(before, config), frozen_paths)
-    editable = (changed or set()) - {item.path for item in frozen}
+    policy_violations, editable, linter_note = _stop_policy(root, config, before, changed)
     try:
-        if config.hook_autofix and editable:
-            fixing.apply(config, run_check(config, "hook", with_commands=False, only=editable, with_mypy=False).new, paths=sorted(editable))
-        result = run_check(config, "hook", only=changed)
+        result = _run_stop_checks(config, changed, editable)
     except ConfigError as error:
-        return _check_error(raw, agent, state_file, state, error, BASELINE_NAME)
-    result.violations += frozen + misplaced_plans
-    result.new += frozen + misplaced_plans
-    unverified = evidence.stale(config, changed, {command.name for command in result.commands if command.ok})
-    current = dict(Counter(violation.rule for violation in result.new))
-    if tamper.blocking:
-        current["engine:loosening"] = tamper.count
-    if unverified:
-        current["engine:unverified"] = len(unverified)
-    failed = [command for command in result.commands if not command.ok and not command.timed_out]
-    has_baseline = result.has_baseline
-    blocking = bool((result.new and has_baseline) or frozen or misplaced_plans or failed or tamper.blocking or unverified)
-    if not blocking:
-        fixed = _fixed_since(state.get("rules", {}), current)
-        advice = _advice(result, has_baseline, nothing_blocks=True)
-        outcome = "advisory" if advice else "pass"
-        _log(raw, agent, outcome)
-        _record(root, agent, session, outcome, result, changed, fixed, started)
-        statefiles.remove(state_file)
-        note = " ".join(part for part in (advice, tamper.note(), linter_note, _receipt(config, result, changed, time.monotonic() - started)) if part)
-        print(json.dumps({"systemMessage": note}, ensure_ascii=False) if note else "{}")
-        return 0
-    blocks = int(state.get("blocks", 0)) + 1
-    if blocks > MAX_BLOCKS:
-        _log(raw, agent, "released")
-        _record(root, agent, session, "released", result, changed, started=started)
-        statefiles.remove(state_file)
-        notice = " ".join(filter(None, (_released(result, tamper, len(unverified)), linter_note)))
-        print(notice, file=sys.stderr)
-        print(json.dumps({"systemMessage": notice}, ensure_ascii=False))
-        return 0
-    fixed = _fixed_since(state.get("rules", {}), current)
-    _save_state(state_file, {"blocks": blocks, "rules": current})
-    _log(raw, agent, f"block-{blocks}")
-    _record(root, agent, session, f"block-{blocks}", result, changed, fixed, started)
-    print(brief(result, tamper, stale_lines(unverified)), file=sys.stderr)
-    if linter_note:
-        print(linter_note, file=sys.stderr)
-    return BLOCK
+        return _check_error(stop_session, error, BASELINE_NAME)
+    result.violations += policy_violations
+    result.new += policy_violations
+    return _finish_stop(stop_session, config, result, tamper, changed, bool(policy_violations), linter_note)

@@ -33,6 +33,16 @@ def _show(root: Path, ref: str, name: str) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
+def _config_at(root: Path, commit: str) -> Config | None:
+    config_text = _show(root, commit, CONFIG_NAME)
+    if config_text is None:
+        return None
+    try:
+        return parse_config(config_text, root, loosening.reader_at(commit))
+    except ConfigError:
+        return None
+
+
 def _may_grow(rule: str, before: Config | None, after: Config, upgraded: set[str]) -> bool:
     if before is None:
         return False
@@ -48,6 +58,14 @@ def _may_grow(rule: str, before: Config | None, after: Config, upgraded: set[str
             for shared_rule in rules
         ):
             return True
+    if kind == "boundary":
+        return _boundary_expanded(name, before, after)
+    if kind in OWN_TOOLS:
+        return _tool_rule_tightened(kind, name, before, after)
+    return _engine_rule_tightened(rule, before, after)
+
+
+def _engine_rule_tightened(rule: str, before: Config, after: Config) -> bool:
     if rule in (LINK, ABSOLUTE):
         newly_enabled = not before.docs.enabled
         stricter = rule == ABSOLUTE and before.docs.absolute == "resolve" and after.docs.absolute == "ban"
@@ -63,16 +81,22 @@ def _may_grow(rule: str, before: Config | None, after: Config, upgraded: set[str
         return (after.comment_ban and not before.comment_ban) or bool(narrower)
     if rule == NO_SUPPRESSION:
         return after.no_suppression and not before.no_suppression
-    if kind == "boundary":
-        for boundary in after.boundaries:
-            if boundary.source != name:
-                continue
-            previous_targets = [
-                target for old in before.boundaries if (old.lang, old.source) == (boundary.lang, name) for target in old.forbidden
-            ]
-            if any(not any(matches(target, old) for old in previous_targets) for target in boundary.forbidden):
-                return True
-        return False
+    return False
+
+
+def _boundary_expanded(name: str, before: Config, after: Config) -> bool:
+    for boundary in after.boundaries:
+        if boundary.source != name:
+            continue
+        previous_targets = [
+            target for old in before.boundaries if (old.lang, old.source) == (boundary.lang, name) for target in old.forbidden
+        ]
+        if any(not any(matches(target, old) for old in previous_targets) for target in boundary.forbidden):
+            return True
+    return False
+
+
+def _tool_rule_tightened(kind: str, name: str, before: Config, after: Config) -> bool:
     if kind == "mypy":
         return after.mypy.enabled and not before.mypy.enabled
     if kind == "shellcheck":
@@ -123,6 +147,53 @@ def _totals(entries: Counter, scope: Config | None, *, after: Config | None = No
     return totals
 
 
+def _tool_upgrades(root: Path, base_text: str | None, before: Config | None, after: Config) -> tuple[set[str], list[str]]:
+    head_path = root / BASELINE_NAME
+    head_text = head_path.read_text(encoding="utf-8") if head_path.is_file() else None
+    was, now = baseline.recorded_tools(base_text), baseline.recorded_tools(head_text)
+    changed_tools = {tool for tool in TRACKED_TOOLS if now.get(tool) and was.get(tool) != now.get(tool)}
+    actual = baseline.tool_versions(after.languages) if changed_tools else {}
+    if "mypy" in changed_tools and after.mypy.enabled:
+        mypy_version = mypy.version(after)
+        if mypy_version is not None:
+            actual["mypy"] = mypy_version
+    upgraded = {tool for tool in changed_tools if now[tool] == actual.get(tool)}
+    mismatches = [
+        f"基线记录的 {tool} 版本 {now[tool]} 与当前工具不符（当前：{actual.get(tool) or '无法确定'}）。"
+        for tool in sorted(changed_tools - upgraded)
+    ]
+    previous_shared = dict(before.shared_digests) if before is not None else {}
+    for shared_ref, digest in after.shared_digests:
+        key = f"{baseline.SHARED_PREFIX}{shared_ref}"
+        if now.get(key) == digest and was.get(key) != digest and previous_shared.get(shared_ref) != digest:
+            upgraded.add(key)
+    return upgraded, mismatches
+
+
+def _baseline_growth(
+    base_text: str | None, base: Counter[tuple[str, str, str]], head: Counter[tuple[str, str, str]],
+    before: Config | None, after: Config, upgraded: set[str],
+) -> list[str]:
+    old = _totals(base, None)
+    grown = []
+    for (rule, fingerprint), amount in sorted(_totals(head, before, after=after).items()):
+        previous = old.get((rule, fingerprint), 0)
+        if base_text is not None and amount > previous and not _may_grow(rule, before, after, upgraded):
+            grown.append(f"[{rule}] {previous} → {amount} 处：{fingerprint}")
+    return grown
+
+
+def _unrecorded_loosening(base_text: str | None, before: Config | None, after: Config) -> list[str]:
+    items = loosening.diff(before, after) if before else []
+    gone = [
+        f"{name} 删除"
+        for names in baseline.recorded_shared_rules(base_text).values()
+        for name in names
+        if name not in after.active_rule_names and f"{name} 删除" not in items
+    ]
+    return loosening.unrecorded([*items, *gone], before, after) if before else []
+
+
 def run_guard(root: Path, ref: str) -> tuple[bool, list[str]]:
     resolved = git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}")
     if resolved.returncode == 127:
@@ -131,11 +202,7 @@ def run_guard(root: Path, ref: str) -> tuple[bool, list[str]]:
         return False, [f"找不到基准 {ref}。CI 里需要完整历史（checkout 时 fetch-depth: 0）。"]
     after = load_config(root)
     commit = resolved.stdout.strip()
-    config_text = _show(root, commit, CONFIG_NAME)
-    try:
-        before = parse_config(config_text, root, loosening.reader_at(commit)) if config_text is not None else None
-    except ConfigError:
-        before = None
+    before = _config_at(root, commit)
     configs = (before, after) if before is not None else (after,)
     lines: list[str] = []
     tracked = git(root, "diff", "--name-only", "--no-renames", "--relative", "-z", commit, "--", ".")
@@ -153,37 +220,10 @@ def run_guard(root: Path, ref: str) -> tuple[bool, list[str]]:
         return False, [*lines, f"{BASELINE_NAME} 相对 {ref} 已丢失，请恢复该文件。"]
     head = current or Counter()
     base = baseline.parse(base_text) if base_text is not None else Counter()
-    head_path = root / BASELINE_NAME
-    head_text = head_path.read_text(encoding="utf-8") if head_path.is_file() else None
-    was, now = baseline.recorded_tools(base_text), baseline.recorded_tools(head_text)
-    changed_tools = {tool for tool in TRACKED_TOOLS if now.get(tool) and was.get(tool) != now.get(tool)}
-    actual = baseline.tool_versions(after.languages) if changed_tools else {}
-    if "mypy" in changed_tools and after.mypy.enabled:
-        mypy_version = mypy.version(after)
-        if mypy_version is not None:
-            actual["mypy"] = mypy_version
-    upgraded = {tool for tool in changed_tools if now[tool] == actual.get(tool)}
-    for tool in sorted(changed_tools - upgraded):
-        lines.append(f"基线记录的 {tool} 版本 {now[tool]} 与当前工具不符（当前：{actual.get(tool) or '无法确定'}）。")
-    previous_shared = dict(before.shared_digests) if before is not None else {}
-    for shared_ref, digest in after.shared_digests:
-        key = f"{baseline.SHARED_PREFIX}{shared_ref}"
-        if now.get(key) == digest and was.get(key) != digest and previous_shared.get(shared_ref) != digest:
-            upgraded.add(key)
-    old = _totals(base, None)
-    grown = []
-    for (rule, fingerprint), amount in sorted(_totals(head, before, after=after).items()):
-        previous = old.get((rule, fingerprint), 0)
-        if base_text is not None and amount > previous and not _may_grow(rule, before, after, upgraded):
-            grown.append(f"[{rule}] {previous} → {amount} 处：{fingerprint}")
-    items = loosening.diff(before, after) if before else []
-    gone = [
-        f"{name} 删除"
-        for names in baseline.recorded_shared_rules(base_text).values()
-        for name in names
-        if name not in after.active_rule_names and f"{name} 删除" not in items
-    ]
-    slack = loosening.unrecorded([*items, *gone], before, after) if before else []
+    upgraded, mismatches = _tool_upgrades(root, base_text, before, after)
+    lines.extend(mismatches)
+    grown = _baseline_growth(base_text, base, head, before, after, upgraded)
+    slack = _unrecorded_loosening(base_text, before, after)
     if grown:
         lines += [f"基线相对 {ref} 增长了 {len(grown)} 项。基线只能收紧：修掉这些违规，不要把它们记进基线。", *grown]
     if slack:

@@ -187,15 +187,8 @@ def _prepare(root: Path, policy: GitWorkflow, session: str, deadline: float) -> 
     checkout = next((line for line in _run(root, "reflog", "show", "--format=%H %gs", "HEAD").splitlines()
                      if "checkout: moving from " in line), "")
     key = [session, branch, policy.mode, policy.remote, policy.base, birth, checkout]
-    if session and birth and receipt.is_file():
-        try:
-            previous = json.loads(receipt.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            previous = None
-        if isinstance(previous, dict) and previous.get("key") == key:
-            base = previous.get("base")
-            if isinstance(base, str) and _is_sha(base) and _sha(root, base) and _ancestor(root, base, head):
-                return
+    if session and birth and _prepared(root, receipt, key, head):
+        return
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise ConfigError("等待 Git 准备检查超时，请重试。")
@@ -204,6 +197,19 @@ def _prepare(root: Path, policy: GitWorkflow, session: str, deadline: float) -> 
         raise ConfigError(f"当前分支未包含 {policy.remote}/{policy.base}（{remote}）。请先集成基准或从它新建分支。")
     if session and birth:
         write_atomic(receipt, json.dumps({"key": key, "base": remote}), mode=0o600)
+
+
+def _prepared(root: Path, receipt: Path, key: list[str], head: str) -> bool:
+    if not receipt.is_file():
+        return False
+    try:
+        previous = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(previous, dict) or previous.get("key") != key:
+        return False
+    base = previous.get("base")
+    return isinstance(base, str) and _is_sha(base) and bool(_sha(root, base)) and _ancestor(root, base, head)
 
 
 def _is_sha(value: str) -> bool:
@@ -269,14 +275,18 @@ def _finish_local(root: Path, policy: GitWorkflow, feature: str, remote: str, pu
             _install(root, policy, local, candidate)
     print(f"本地 {policy.base} 已验证（{candidate}）。")
     if push and candidate != remote:
-        try:
-            _network(root, "git", "push", "--", policy.remote, f"{candidate}:{policy.base_ref}", timeout=600)
-        except ConfigError as error:
-            raise ConfigError(f"本地交付已完成（{candidate}），推送未确认：{error}。核对远端后，可重试 `vibe-engine git finish --push`。") from error
-        actual = _fetch(root, policy)
-        if actual != candidate:
-            raise ConfigError(f"推送后远程已变化：预期 {candidate}，实际 {actual}。")
-        print(f"远程 {policy.remote}/{policy.base} 已确认（{candidate}）。")
+        _push_local(root, policy, candidate)
+
+
+def _push_local(root: Path, policy: GitWorkflow, candidate: str) -> None:
+    try:
+        _network(root, "git", "push", "--", policy.remote, f"{candidate}:{policy.base_ref}", timeout=600)
+    except ConfigError as error:
+        raise ConfigError(f"本地交付已完成（{candidate}），推送未确认：{error}。核对远端后，可重试 `vibe-engine git finish --push`。") from error
+    actual = _fetch(root, policy)
+    if actual != candidate:
+        raise ConfigError(f"推送后远程已变化：预期 {candidate}，实际 {actual}。")
+    print(f"远程 {policy.remote}/{policy.base} 已确认（{candidate}）。")
 
 
 def _github_repo(url: str) -> tuple[str, str]:

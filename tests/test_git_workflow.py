@@ -10,23 +10,24 @@ from pathlib import Path
 
 import pytest
 from conftest import GIT_IDENTITY, Repo
+from vibe_engine.config import Config, GitWorkflow
 
 ENGINE = (sys.executable, "-m", "vibe_engine.cli")
 
 
-def run(repo, *args, input=None):
+def run(repo: Repo, *args: str, input: str | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(args, cwd=repo.root, input=input, capture_output=True, text=True, check=False,
                           env={**os.environ, **GIT_IDENTITY, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"})
 
 
-def engine(repo, *args, input=None, code=0):
+def engine(repo: Repo, *args: str, input: str | None = None, code: int = 0) -> str:
     result = run(repo, *ENGINE, *args, input=input)
     assert result.returncode == code, (result.stdout, result.stderr)
     return result.stdout + result.stderr
 
 
 @pytest.fixture
-def clones(tmp_path):
+def clones(tmp_path: Path) -> tuple[Repo, Repo, Repo]:
     remote = tmp_path / "remote.git"
     seed = Repo(tmp_path / "seed")
     seed.configure('[ruff]\nenabled = false\n[git_workflow]\nmode = "local"\n')
@@ -40,21 +41,21 @@ def clones(tmp_path):
     return seed, Repo(clone), Repo(remote)
 
 
-def advance(seed):
+def advance(seed: Repo) -> str:
     seed.write("upstream.txt", "remote change\n")
     seed.commit_all("upstream")
     seed.git("push", "origin", "main")
     return seed.git("rev-parse", "HEAD")
 
 
-def prepare(repo, target, *, code=0, session="test-session"):
+def prepare(repo: Repo, target: Path, *, code: int = 0, session: str = "test-session") -> str:
     return engine(repo, "hook", "prepare", code=code, input=json.dumps({
         "session_id": session, "cwd": str(repo.root), "hook_event_name": "PreToolUse", "tool_name": "Edit",
         "tool_input": {"file_path": str(target)},
     }))
 
 
-def test_start_refreshes_remote_and_fast_forwards_main(clones):
+def test_start_refreshes_remote_and_fast_forwards_main(clones: tuple[Repo, Repo, Repo]) -> None:
     seed, repo, _ = clones
     remote = advance(seed)
     assert repo.git("rev-parse", "main") != remote
@@ -64,7 +65,7 @@ def test_start_refreshes_remote_and_fast_forwards_main(clones):
     assert (repo.root / "upstream.txt").read_text() == "remote change\n"
 
 
-def test_sync_preserves_dirty_and_divergent_main(clones):
+def test_sync_preserves_dirty_and_divergent_main(clones: tuple[Repo, Repo, Repo]) -> None:
     seed, repo, _ = clones
     orig = repo.git("rev-parse", "HEAD")
     path = repo.write("example.txt", "local\n")
@@ -79,7 +80,10 @@ def test_sync_preserves_dirty_and_divergent_main(clones):
     assert repo.git("branch", "--show-current") == "main"
 
 
-def test_concurrent_prepare_refreshes_once_and_rechecks_the_cached_base(clones, monkeypatch):
+def test_concurrent_prepare_refreshes_once_and_rechecks_the_cached_base(
+    clones: tuple[Repo, Repo, Repo],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
     from vibe_engine import git_workflow as workflow
@@ -92,12 +96,12 @@ def test_concurrent_prepare_refreshes_once_and_rechecks_the_cached_base(clones, 
     layout, fetch = workflow._layout, workflow._fetch
     refreshed = []
 
-    def cold_start(config):
+    def cold_start(config: Config) -> tuple[Path, GitWorkflow]:
         result = layout(config)
         ready.wait(timeout=5)
         return result
 
-    def count(root, policy, **kwargs):
+    def count(root: Path, policy: GitWorkflow, **kwargs: float) -> str:
         refreshed.append(policy.base_ref)
         return fetch(root, policy, **kwargs)
 
@@ -110,7 +114,10 @@ def test_concurrent_prepare_refreshes_once_and_rechecks_the_cached_base(clones, 
     assert refreshed == ["refs/heads/main"]
 
 
-def test_prepare_times_out_when_another_operation_keeps_the_lock(clones, monkeypatch):
+def test_prepare_times_out_when_another_operation_keeps_the_lock(
+    clones: tuple[Repo, Repo, Repo],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from vibe_engine import git_workflow as workflow
     from vibe_engine.config import ConfigError, load_config
 
@@ -121,7 +128,7 @@ def test_prepare_times_out_when_another_operation_keeps_the_lock(clones, monkeyp
         workflow.prepare(load_config(repo.root), "edit-session")
 
 
-def test_prepare_checks_actual_worktree_before_editing(clones, tmp_path):
+def test_prepare_checks_actual_worktree_before_editing(clones: tuple[Repo, Repo, Repo], tmp_path: Path) -> None:
     seed, repo, _ = clones
     worktree = tmp_path / "desktop"
     repo.git("worktree", "add", "-b", "feat/desktop", str(worktree))
@@ -136,7 +143,7 @@ def test_prepare_checks_actual_worktree_before_editing(clones, tmp_path):
     assert repo.git("rev-parse", "main") == remote
 
 
-def test_finish_checks_candidate_before_updating_main(clones):
+def test_finish_checks_candidate_before_updating_main(clones: tuple[Repo, Repo, Repo]) -> None:
     _, repo, remote = clones
     base = repo.git("rev-parse", "main")
     engine(repo, "git", "start", "feat/broken")
@@ -149,7 +156,7 @@ def test_finish_checks_candidate_before_updating_main(clones):
     assert repo.git("worktree", "list").count("\n") == 0
 
 
-def test_finish_merges_and_retries_after_rejected_push(clones):
+def test_finish_merges_and_retries_after_rejected_push(clones: tuple[Repo, Repo, Repo]) -> None:
     seed, repo, remote = clones
     engine(repo, "git", "start", "feat/new")
     repo.write("feature.txt", "feature\n")
@@ -168,7 +175,7 @@ def test_finish_merges_and_retries_after_rejected_push(clones):
     assert remote.git("rev-parse", "main") == local
 
 
-def test_pre_push_uses_actual_refs_and_reads_mode_each_time(clones):
+def test_pre_push_uses_actual_refs_and_reads_mode_each_time(clones: tuple[Repo, Repo, Repo]) -> None:
     _, repo, remote = clones
     base = repo.git("rev-parse", "main")
     engine(repo, "init", "--yes", "--agents", "claude", "--no-baseline", "--no-commands")
@@ -195,7 +202,7 @@ def test_pre_push_uses_actual_refs_and_reads_mode_each_time(clones):
     assert not (repo.root / ".githooks/pre-push").exists()
 
 
-def test_pre_push_preserves_custom_hook(clones):
+def test_pre_push_preserves_custom_hook(clones: tuple[Repo, Repo, Repo]) -> None:
     _, repo, _ = clones
     repo.git("config", "core.hooksPath", ".githooks")
     ours = repo.write(".githooks/pre-push", "#!/bin/sh\nexit 0\n")
@@ -206,14 +213,14 @@ def test_pre_push_preserves_custom_hook(clones):
     assert ours.read_text() == "#!/bin/sh\nexit 0\n"
 
 
-def test_inactive_configuration_does_not_fetch(repo):
+def test_inactive_configuration_does_not_fetch(repo: Repo) -> None:
     repo.configure()
     repo.commit_all()
     prepare(repo, repo.root / "example.txt")
     assert "未启用" in engine(repo, "git", "start", "feat/new", code=2)
 
 
-def test_custom_base_drives_generated_workflow(repo):
+def test_custom_base_drives_generated_workflow(repo: Repo) -> None:
     repo.configure('[git_workflow]\nmode = "pr"\nbase = "release/next"\n')
     repo.commit_all()
     engine(repo, "init", "--yes", "--agents", "codex", "--no-baseline", "--no-commands")
@@ -222,7 +229,7 @@ def test_custom_base_drives_generated_workflow(repo):
     assert "BEFORE_SHA: ${{ github.event.before }}" in workflow
 
 
-def test_finish_updates_checked_out_base_worktree(clones, tmp_path):
+def test_finish_updates_checked_out_base_worktree(clones: tuple[Repo, Repo, Repo], tmp_path: Path) -> None:
     _, repo, remote = clones
     branch = tmp_path / "feature-worktree"
     repo.git("worktree", "add", "-b", "feat/linked", str(branch))
@@ -242,7 +249,11 @@ def test_finish_updates_checked_out_base_worktree(clones, tmp_path):
     assert remote.git("rev-parse", "main") == original
 
 
-def test_pr_uses_explicit_target_and_reuses_open_pr(clones, tmp_path, monkeypatch):
+def test_pr_uses_explicit_target_and_reuses_open_pr(
+    clones: tuple[Repo, Repo, Repo],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _, repo, remote = clones
     config = repo.root / "engine.toml"
     config.write_text(config.read_text().replace('mode = "local"', 'mode = "pr"'))

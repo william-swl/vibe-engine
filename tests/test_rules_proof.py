@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from conftest import NO_RUFF
+from conftest import NO_RUFF, Repo
 
 from vibe_engine import rules_table, rules_verify
 from vibe_engine.cli import main
@@ -9,7 +9,7 @@ from vibe_engine.config import ConfigError, load_config
 from vibe_engine.runner import run_check
 
 
-def cli(repo, *args):
+def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
 
 
@@ -24,13 +24,13 @@ good = "import time\\ntime.time()"
 """
 
 
-def test_a_working_rule_with_examples_passes(repo):
+def test_a_working_rule_with_examples_passes(repo: Repo) -> None:
     repo.configure(NO_RUFF + PY_BAN)
     assert rules_verify.verify(load_config(repo.root)) == []
     assert cli(repo, "rules", "verify") == 0
 
 
-def test_a_bad_example_that_is_not_caught_fails(repo, capsys):
+def test_a_bad_example_that_is_not_caught_fails(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(NO_RUFF + PY_BAN.replace("time.sleep(1)", "time.time()"))
     failures = rules_verify.verify(load_config(repo.root))
     assert [failure.rule for failure in failures] == ["banned:time.sleep"]
@@ -38,27 +38,27 @@ def test_a_bad_example_that_is_not_caught_fails(repo, capsys):
     assert cli(repo, "rules", "verify") == 1
 
 
-def test_a_good_example_that_is_caught_fails(repo):
+def test_a_good_example_that_is_caught_fails(repo: Repo) -> None:
     repo.configure(NO_RUFF + PY_BAN.replace("time.time()", "time.sleep(2)", 1).replace('good = "import time\\ntime.sleep(2)"', 'good = "import time\\ntime.sleep(2)"'))
     messages = [failure.message for failure in rules_verify.verify(load_config(repo.root))]
     assert any("good 示例被这条规则命中" in message for message in messages)
 
 
-def test_ci_gate_fails_when_a_rule_stops_matching_its_bad_example(repo):
+def test_ci_gate_fails_when_a_rule_stops_matching_its_bad_example(repo: Repo) -> None:
     repo.configure(NO_RUFF + PY_BAN.replace("time.sleep(1)", "pass"))
     result = run_check(load_config(repo.root), "ci", with_commands=False)
     assert not result.ok and any("规则自检失败 banned:time.sleep" in error for error in result.errors)
     assert run_check(load_config(repo.root), "hook", with_commands=False).ok
 
 
-def test_rules_without_examples_are_not_verified_and_are_listed_as_unproven(repo):
+def test_rules_without_examples_are_not_verified_and_are_listed_as_unproven(repo: Repo) -> None:
     repo.configure(NO_RUFF + PY_BAN.replace('bad = "import time\\ntime.sleep(1)"\n', "").replace('good = "import time\\ntime.time()"\n', ""))
     config = load_config(repo.root)
     assert rules_verify.verify(config) == []
     assert rules_verify.unproven(config) == ["banned:time.sleep"]
 
 
-def test_boundary_examples(repo):
+def test_boundary_examples(repo: Repo) -> None:
     repo.configure(
         NO_RUFF
         + """
@@ -76,7 +76,7 @@ good = "from app.services import load"
     assert [failure.rule for failure in rules_verify.verify(load_config(repo.root))] == ["boundary:app.ui"]
 
 
-def test_shell_and_js_rules_can_carry_examples(repo):
+def test_shell_and_js_rules_can_carry_examples(repo: Repo) -> None:
     repo.configure(
         'languages = ["python", "shell", "js"]\n'
         + NO_RUFF
@@ -102,7 +102,7 @@ good = "import { useState } from 'react'"
     assert rules_verify.verify(load_config(repo.root)) == []
 
 
-def test_rule_ban_cli_stores_examples_and_reports_current_hits(repo, capsys):
+def test_rule_ban_cli_stores_examples_and_reports_current_hits(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(NO_RUFF)
     repo.write("src/a.py", "import time\ntime.sleep(1)\n")
     assert cli(repo, "rule", "ban", "time.sleep", "--why", "slow", "--instead", "wait", "--path", "src") == 0
@@ -113,19 +113,22 @@ def test_rule_ban_cli_stores_examples_and_reports_current_hits(repo, capsys):
     assert 'bad = "import os\\nos.system(' in (repo.root / "engine.toml").read_text(encoding="utf-8")
 
 
-def test_a_rule_with_no_hits_and_no_example_is_flagged_as_unproven(repo, capsys):
+def test_a_rule_with_no_hits_and_no_example_is_flagged_as_unproven(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     repo.configure(NO_RUFF)
     assert cli(repo, "rule", "ban", "pickle", "--why", "unsafe", "--instead", "json") == 0
     assert "还没有被证明能命中" in capsys.readouterr().out
 
 
-def test_examples_must_be_strings(repo):
+def test_examples_must_be_strings(repo: Repo) -> None:
     repo.configure(NO_RUFF + '[[banned]]\napi = "x.y"\nwhy = "a"\ninstead = "b"\nbad = 1\n')
     with pytest.raises(ConfigError):
         load_config(repo.root)
 
 
-def test_rules_table_lists_enforcement_and_counts(repo):
+def test_rules_table_lists_enforcement_and_counts(repo: Repo) -> None:
     repo.configure(NO_RUFF + PY_BAN + '\n[[command]]\nname = "tests"\nrun = "true"\n')
     rows = {row.rule: row for row in rules_table.build(load_config(repo.root))}
     assert rows["banned:time.sleep"].example == "有"

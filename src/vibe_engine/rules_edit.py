@@ -6,7 +6,6 @@ from pathlib import Path
 
 from .config import (
     CONFIG_NAME,
-    tomllib,
     DEFAULT_LANG,
     PRESET_PREFIX,
     BannedApi,
@@ -16,6 +15,7 @@ from .config import (
     parse_config,
     parse_shared,
     shared_path,
+    tomllib,
 )
 from .files import write_atomic
 
@@ -91,6 +91,15 @@ def _next_steps(rule: str) -> str:
     )
 
 
+def _validate_banned_options(form: str, name: str | None, names: list[str] | None) -> None:
+    if form == "pattern" and not name:
+        raise ConfigError("--pattern 必须同时写 --name，作为规则名")
+    if form != "pattern" and name:
+        raise ConfigError("--name 只能和 --pattern 一起用")
+    if names and form != "import":
+        raise ConfigError("--names 只能和 --import 一起用")
+
+
 def add_banned(
     root: Path,
     api: str | None,
@@ -115,12 +124,7 @@ def add_banned(
     if len(chosen) != 1:
         raise ConfigError("要禁用的目标必须恰好写一种：API 名、--command、--pattern、--import 或 --call")
     form, value = chosen[0]
-    if form == "pattern" and not name:
-        raise ConfigError("--pattern 必须同时写 --name，作为规则名")
-    if form != "pattern" and name:
-        raise ConfigError("--name 只能和 --pattern 一起用")
-    if names and form != "import":
-        raise ConfigError("--names 只能和 --import 一起用")
+    _validate_banned_options(form, name, names)
     rule_name = name or value
     config = load_config(root)
     candidate = BannedApi(
