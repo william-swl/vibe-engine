@@ -46,6 +46,8 @@ def add(root: Path, name: str, run_text: str, files: list[str], feature: str) ->
         raise ConfigError("--files 至少写一个：说明改了哪些文件要重新验证")
     draft = Command(name=name, run=run_text, files=tuple(files), verify=True)
     before = evidence.digest(config, draft)
+    if not before:
+        return [f"没有加入：{evidence.no_coverage(draft)}"]
     started = time.monotonic()
     code, output, timed_out = _run_shell(run_text, root, VALIDATE_TIMEOUT)
     seconds = time.monotonic() - started

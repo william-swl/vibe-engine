@@ -62,10 +62,17 @@ def _content_hash(path: Path) -> str:
 
 
 def digest(config: Config, command: Command) -> str:
+    files = covered_files(config, command)
+    if not files:
+        return ""
     total = hashlib.sha1()
-    for rel in covered_files(config, command):
+    for rel in files:
         total.update(rel.encode("utf-8") + b"\0" + _content_hash(config.root / rel).encode("ascii") + b"\0")
     return total.hexdigest()
+
+
+def no_coverage(command: Command) -> str:
+    return f"验证 {command.name} 的 files 没有匹配到文件：{', '.join(command.files)}。请核对相对于仓库根目录的路径或 glob。"
 
 
 def _target(root: Path, name: str) -> Path:
@@ -78,7 +85,7 @@ CHANGED_DURING_RUN = "验证期间覆盖的文件变了，这次运行不算数�
 
 
 def write(
-    config: Config, command: Command, output: str, seconds: float, checked: str | None = None, record_to: Path | None = None
+    config: Config, command: Command, output: str, seconds: float, checked: str, record_to: Path | None = None
 ) -> None:
     home = record_to or config.root
     target = _target(home, command.name)
@@ -89,7 +96,7 @@ def write(
         "run": command.run,
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "head": touch.head(home),
-        "digest": checked if checked is not None else digest(config, command),
+        "digest": checked,
         "seconds": round(seconds, 1),
         "tail": output.strip().splitlines()[-TAIL:],
     }
@@ -111,6 +118,8 @@ def settle(
     if passed:
         if after != before:
             return CHANGED_DURING_RUN
+        if not before:
+            return no_coverage(command)
         write(config, command, output, seconds, before, home)
         return None
     if not timed_out:
@@ -130,7 +139,10 @@ def load(root: Path, name: str) -> dict | None:
 
 def is_fresh(config: Config, command: Command) -> bool:
     record = load(config.root, command.name)
-    return record is not None and record.get("digest") == digest(config, command) and record.get("run") == command.run
+    if not record or record.get("run") != command.run:
+        return False
+    current = digest(config, command)
+    return bool(current) and record.get("digest") == current
 
 
 def stale(config: Config, touched: set[str] | None, ran: set[str]) -> list[Command]:

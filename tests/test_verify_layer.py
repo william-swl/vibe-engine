@@ -140,6 +140,35 @@ def test_verify_add_runs_the_command_first_and_registers_it(repo: Repo, capsys: 
     assert cli(repo, "verify", "tool", "--add", "--run", "true", "--files", "tool.py") == 2
 
 
+def test_add_rejects_empty_coverage_before_running(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    target = repo.configure(NO_RUFF)
+    original = target.read_bytes()
+    repo.write("actual.txt", "input")
+    assert cli(repo, "verify", "tool", "--add", "--run", "touch ran", "--files", "actaul.txt") == 1
+    message = capsys.readouterr().out
+    assert "没有匹配到文件" in message and "actaul.txt" in message
+    assert target.read_bytes() == original
+    assert not (repo.root / "ran").exists()
+    assert evidence.load(repo.root, "tool") is None
+
+
+def test_coverage_requires_one_file_across_all_patterns(repo: Repo) -> None:
+    repo.configure(NO_RUFF)
+    repo.write("actual.txt", "")
+    assert cli(repo, "verify", "tool", "--add", "--run", "true", "--files", "future/**", "actual.txt") == 0
+    config = load_config(repo.root)
+    assert evidence.is_fresh(config, config.commands[0])
+    (repo.root / "actual.txt").unlink()
+    assert not evidence.is_fresh(config, config.commands[0])
+    assert cli(repo, "verify", "tool") == 1
+    result = run_check(config, "ci")
+    assert not result.ok and "没有匹配到文件" in result.commands[0].output
+    assert not evidence.is_fresh(config, config.commands[0])
+    repo.write("future/input.txt", "new")
+    assert cli(repo, "verify", "tool") == 0
+    assert evidence.is_fresh(config, config.commands[0])
+
+
 def test_verification_is_bound_to_content_not_time(repo: Repo) -> None:
     project(repo)
     cli(repo, "verify", "export")
