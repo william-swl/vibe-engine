@@ -73,13 +73,13 @@ def _has_async(root: Path, files: list[str]) -> bool:
 
 def pages(config: Config, candidates: dict[str, detect.Candidate], fresh: bool, explicit_mypy: bool) -> list[tuple[str, list[Option]]]:
     found = discover(config)
-    docstring_labels = ("允许", "仅允许公开接口", "全部禁止")
+    docstring_labels = {"allow": "允许", "public": "仅允许公开接口", "ban": "全部禁止"}
     result = [("通用约束", [
         Option("commit_msg", "校验 Git 提交标题（Conventional Commits）", config.init_commit_msg is True),
         Option("comment_ban", "禁止普通注释（comment_ban）", config.comment_ban),
         Option("no_suppression", "禁止就地屏蔽检查（no_suppression）", config.no_suppression),
-        *(Option(f"docstrings-{mode}", f"Docstring · {label}", config.docstrings == mode, group="docstrings")
-          for mode, label in zip(DOCSTRING_MODES, docstring_labels, strict=True)),
+        *(Option(f"docstrings-{mode}", f"Docstring · {docstring_labels[mode]}", config.docstrings == mode, group="docstrings")
+          for mode in DOCSTRING_MODES),
         Option("cycles", "检查循环导入（Python 和 JS / TS）", config.import_cycles),
     ])]
     pytest = "pytest" in candidates

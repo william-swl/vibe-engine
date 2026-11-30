@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import shlex
 import sys
 from contextlib import contextmanager
 
@@ -60,7 +62,9 @@ def test_init_uses_defaults_without_a_terminal_and_runs_the_full_setup(repo, cap
     ],
 )
 def test_init_generates_dependency_setup_for_enabled_mypy(repo, enabled, files, install):
-    repo.configure(f'[mypy]\nenabled = {str(enabled).lower()}\n')
+    fake_mypy = "import sys\nif '--version' in sys.argv:\n    print('mypy 2.4.1')\n"
+    command = shlex.join([sys.executable, "-c", fake_mypy])
+    repo.configure(f'[mypy]\nenabled = {str(enabled).lower()}\ncommand = {json.dumps(command)}\n')
     for name, content in files.items():
         repo.write(name, content)
 
