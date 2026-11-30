@@ -140,8 +140,9 @@ def _write_baseline(args: argparse.Namespace, root: Path) -> int:
         mypy.PREFIX.startswith(prefix) or prefix.startswith(mypy.PREFIX) for prefix in args.rule
     )
     mypy_version = mypy.version(config) if config.mypy.enabled and records_mypy else None
-    recorded = install_state.InstallState.load(root) if not (root / BASELINE_NAME).exists() else None
-    with recorded.track(BASELINE_NAME) if recorded else nullcontext():
+    recorded = install_state.InstallState.load(root)
+    track = recorded is not None and (BASELINE_NAME in recorded.changes or not (root / BASELINE_NAME).exists())
+    with recorded.track(BASELINE_NAME) if recorded and track else nullcontext():
         baseline.save(root, entries, config.languages, config.shared_digests, config.shared_rule_names, mypy_version=mypy_version)
     print(f"基线已写入 {BASELINE_NAME}：共 {sum(entries.values())} 处存量违规。")
     return 0

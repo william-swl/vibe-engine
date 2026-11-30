@@ -23,8 +23,6 @@ def _undo_ignore(current: state.Snapshot, change: state.Change) -> state.Snapsho
 
 
 def _undo(key: str, current: state.Snapshot | None, history: list[state.Change]) -> tuple[state.Snapshot | None, bool]:
-    if key in state.DATA and history[0].before is None:
-        return None, True
     for change in reversed(history):
         if current is None or current == change.before:
             continue

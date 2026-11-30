@@ -43,6 +43,31 @@ def test_uninstall_previews_then_removes_setup_and_purges_data(repo: Repo, capsy
     assert (repo.root / "a.py").read_text(encoding="utf-8") == "x = 1\n"
 
 
+def test_purge_preserves_edits_to_generated_data(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli(repo, "init", "--baseline") == 0
+    paths = [repo.root / key for key in install_state.DATA]
+    edited = {path: path.read_bytes() + b"\r\n" for path in paths}
+    for path, content in edited.items():
+        path.write_bytes(content)
+    for args in ((), ("--yes",), ("--yes",)):
+        assert cli(repo, "uninstall", "--purge", *args) == 0
+        output = capsys.readouterr().out
+        assert all(f"保留 {key}：接入之后有修改" in output for key in install_state.DATA)
+        assert {path: path.read_bytes() for path in paths} == edited
+
+
+def test_purge_restores_user_baseline_after_reset(repo: Repo) -> None:
+    assert cli(repo, "init", "--baseline") == 0
+    path = repo.root / ".engine/baseline.json"
+    edited = path.read_bytes() + b"\r\n"
+    path.write_bytes(edited)
+    assert cli(repo, "baseline", "--reset") == 0
+    assert path.read_bytes() != edited
+    for _ in range(2):
+        assert cli(repo, "uninstall", "--purge", "--yes") == 0
+        assert path.read_bytes() == edited
+
+
 def test_uninstall_preserves_unrelated_settings_and_restores_overwritten_files(repo: Repo) -> None:
     before = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "first"}]}], "SessionStart": []}}
     path = repo.write(".claude/settings.json", json.dumps(before))

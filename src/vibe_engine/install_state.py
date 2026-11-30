@@ -218,8 +218,6 @@ class InstallState:
                 history = self.changes.setdefault(key, [])
                 if history and history[-1].after == before[key]:
                     history[-1] = Change(history[-1].before, latest)
-                elif key in DATA and history and history[0].before is None:
-                    history[:] = [Change(None, latest)]
                 elif key in (*HOOKS, IGNORE) or not history:
                     history.append(Change(before[key], latest))
                 else:

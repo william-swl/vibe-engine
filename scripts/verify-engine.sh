@@ -232,6 +232,7 @@ uninstall_flow() {
 	printf 'x = 1\n' >a.py
 	"$CE" init --agents claude --baseline >"$WORK/out"
 	printf '\n[init]\ncommit_msg = true\n' >>engine.toml
+	cp engine.toml "$WORK/config-edited"
 	"$CE" init --agents claude >"$WORK/out"
 	test -x .githooks/commit-msg
 	workflow=.github/workflows/vibe-engine.yml
@@ -240,7 +241,7 @@ uninstall_flow() {
 	"$CE" uninstall --purge >"$WORK/out"
 	expect_text '项目卸载预览' "$WORK/out"
 	expect_text '删除 .github/workflows/vibe-engine.yml' "$WORK/out"
-	expect_text '删除 engine.toml' "$WORK/out"
+	expect_text '保留 engine.toml' "$WORK/out"
 	cmp .claude/settings.json "$WORK/settings-installed"
 	test -s "$workflow"
 	test "$(git config --get core.hooksPath)" = .githooks
@@ -255,7 +256,7 @@ uninstall_flow() {
 	test -s .engine/baseline.json
 	test -s docs/feature-map.md
 	"$CE" uninstall --yes --purge >"$WORK/out"
-	test ! -e engine.toml
+	cmp engine.toml "$WORK/config-edited"
 	test ! -e .engine/baseline.json
 	test ! -e docs/feature-map.md
 	cmp .claude/settings.json "$WORK/settings-before"
