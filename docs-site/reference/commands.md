@@ -25,14 +25,16 @@ flowchart TD
 | `--yes` | 跳过交互，使用新配置的推荐值或现有配置值 |
 | `--no-commands` | 跳过探测和执行仓库的 `[[command]]` 命令 |
 | `--profile minimal\|balanced\|strict` | 选规则的严格程度，见 [快速开始](../getting-started.md) |
-| `--agents claude,codex` | 为哪些 agent 接入钩子和 skill；不写则按仓里已有的 `.claude`、`.codex`、`AGENTS.md` 判断，都没有就两个都接 |
+| `--agents claude,codex` | 覆盖本次 Agent 钩子和 Skill 的安装范围。省略时先用已保存的选择，再根据项目文件自动探测 |
 | `--install-spec 来源` | 覆盖 CI 的 `pip install` 来源，默认固定为本机 `vibe-engine` 版本 |
 | `--force` | 覆盖已有的 CI 工作流 |
 | `--with-mypy` | 显式接入 Mypy，记录现有类型违规。已有 `uv.lock` 且项目环境找不到 Mypy 时，使用 `uv add --dev mypy` |
 | `--package 名称` | 指定安装 Mypy 的 uv 工作区成员 |
 | `--with-mypy --dry-run` | 预览配置和依赖安装命令 |
 
-终端先显示「通用约束」，可选择 Git 提交标题检查、禁止普通注释、禁止就地屏蔽检查、Docstring 模式和循环导入检查。随后显示适用于仓库的 Python、Shell 和 JS/TS 规则页。已有配置会显示当前勾选项。↑/↓ 移动，空格选择，Enter 下一页或确认，Esc 返回，Ctrl+C 取消。启用 ESLint 和 TypeScript 检查会复用仓库已有脚本，按命令的退出码判断结果。交互模式下，如果存在需要执行的仓库命令且未传 `--no-commands`，会在运行前列出命令清单并请求确认。
+「通用约束」包含提交标题、注释、Docstring、循环导入和 Markdown 链接检查。Python、Shell 和 JS/TS 页按项目内容显示，测试命令和测试完整性规则可分别勾选。「项目工作流」设置 Git 交付和开发计划。「Agent 检查」设置编辑后检查、收工前自动修复和回执。「安装范围」选择项目级 Agent 接入和 GitHub Actions 模板。
+
+↑/↓ 移动，空格选择，Enter 下一页或确认，Esc 返回，Ctrl+C 取消。已有配置会回显，工作流和安装范围的变更会在写入前预览。交互模式会列出即将执行的仓库命令并请求确认，已验证通过的候选才会写入 `[[command]]`。
 
 `init` 会创建或更新：
 

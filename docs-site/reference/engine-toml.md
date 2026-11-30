@@ -98,8 +98,10 @@ run = "npm run typecheck"
 
 ## `[init]`
 
-- `skip_commands` 保存交互中取消勾选的命令候选，例如 `skip_commands = ["eslint"]`。
+- `skip_commands` 保存交互中取消勾选的命令候选，例如 `skip_commands = ["pytest", "test"]`。`init` 和 `commands` 会跳过这些候选，`doctor` 也不会将其列为待接入。
 - `commit_msg` 保存「通用约束」页的提交标题检查选项。设为 `true` 时，`init` 会接入 Git `commit-msg` 钩子，新克隆也可用 `init --yes` 沿用该设置。设为 `false` 时，`init` 会撤销自己安装且仍保持原样的钩子。未设置时，新项目默认不勾选。
+- `agents` 保存要接入项目钩子和 Skill 的 Agent，例如 `agents = ["claude"]`。空列表表示跳过两个 Agent。省略时自动探测，命令行的 `--agents` 可覆盖本次安装范围。
+- `generate_ci` 控制是否生成 GitHub Actions 模板，默认 `true`。设为 `false` 时沿用已有 CI，保留现有工作流。
 
 ## `[hook]`
 
@@ -128,7 +130,7 @@ base = "main"
 
 ## `[development_plans]`
 
-加入此表即可启用开发计划约定。两个字段都可省略。
+加入此表即可启用开发计划约定。各字段均可省略。「项目工作流」页可切换保存策略并调整目录。
 
 ```toml
 [development_plans]
@@ -138,6 +140,7 @@ git_tracked = false
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
+| `enabled` | `true` | `false` 停用计划约定，保留目录设置及已有忽略规则。 |
 | `directory` | `"internal"` | 相对仓库根目录的路径，允许使用子目录。 |
 | `git_tracked` | `false` | `false` 自动将目录加入根目录 `.gitignore`。`true` 允许开发计划进入版本管理。 |
 

@@ -5,7 +5,7 @@ import os
 import re
 import shlex
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from . import __version__, baseline, codex_status, detect, development_plans, engine_dir, install_state, onboarding
@@ -171,9 +171,9 @@ def _pre_push_gate(state: install_state.InstallState) -> list[str]:
     return [f"推送关卡：已启用 {target}。"]
 
 
-def _remove_commit_message_gate(state: install_state.InstallState) -> list[str]:
+def _restore_generated(state: install_state.InstallState, keys: tuple[str, ...], label: str) -> list[str]:
     lines = []
-    for key in (install_state.SHARED_COMMIT_MSG, install_state.LOCAL_COMMIT_MSG):
+    for key in keys:
         history = state.changes.get(key)
         if not history:
             continue
@@ -181,19 +181,38 @@ def _remove_commit_message_gate(state: install_state.InstallState) -> list[str]:
             hook = install_state.target(state.root, key)
             current = install_state.snapshot(hook)
         except ConfigError as error:
-            lines.append(f"提交消息检查：{error}")
+            lines.append(f"{label}：{error}")
             continue
         if hook is None:
             continue
-        if current == history[-1].after:
-            install_state.replace(hook, history[0].before)
-            lines.append(f"提交消息检查：已撤销对 {hook} 的安装。")
-        elif current is not None and current != history[0].before:
-            lines.append(f"提交消息检查：保留安装后修改过的 {hook}，请手动核对。")
-            continue
-        del state.changes[key]
-        state.save()
+        desired = current
+        for change in reversed(history):
+            if desired is None or desired == change.before:
+                continue
+            if desired == change.after:
+                desired = change.before
+            elif key in install_state.HOOKS:
+                desired = install_state.undo_hooks(desired, change)
+            else:
+                break
+        else:
+            if desired != current:
+                install_state.replace(hook, desired)
+                lines.append(f"{label}：已撤销对 {hook} 的安装。")
+            if desired != current or current is None or current == history[0].before:
+                del state.changes[key]
+                state.save()
+                continue
+        lines.append(f"{label}：保留安装后修改过的 {hook}，请手动核对。")
     return lines
+
+
+def selected_agents(config: Config, override: tuple[str, ...] | None) -> tuple[str, ...]:
+    if override is not None:
+        return override
+    if config.init_agents is not None:
+        return config.init_agents
+    return agents_mod.detect_agents(config.root)
 
 
 def _active_hooks(root: Path) -> tuple[Path, list[str]] | None:
@@ -301,10 +320,10 @@ def init(
     if dry_run:
         config = load_config(root) if (root / CONFIG_NAME).exists() else parse_config(render_config(profile), root)
         return onboarding.configure_mypy(config, explicit=True, package=package, preview=True)
-    agents = agents or agents_mod.detect_agents(root)
     with installation(root) as state:
         lines = apply_init(state, install_spec, force, agents, profile, record_baseline, with_mypy=with_mypy, package=package)
         config = load_config(root)
+        agents = selected_agents(config, agents)
         tasks = onboarding.tasks(config, has_baseline=baseline.load(root) is not None, python_files=bool(discover(config).get("python")), include_ci=False)
         pending = [task.render() for task in tasks]
     if agents_mod.CODEX in agents and (task := codex_status.todo(codex_status.inspect(root))):
@@ -331,7 +350,6 @@ def apply_init(
     mypy_baseline: bool = True,
 ) -> list[str]:
     root = state.root
-    agents = agents or agents_mod.detect_agents(root)
     existed = (root / CONFIG_NAME).exists()
     with state.track(install_state.IGNORE):
         engine_dir.ensure_ignore(root, (*engine_dir.LOCAL_FILES, Path(install_state.STATE).name))
@@ -343,7 +361,8 @@ def apply_init(
         typed = python_files and (with_mypy or (detect.has_mypy_config(root) and bool(mypy.version(fresh))))
         pytest = python_files and any(item.name == "pytest" for item in detect.candidates(root))
         text = onboarding.profile_rules(text, typed=typed, pytest=pytest, strict=profile == "strict" and python_files)
-    with state.track(CONFIG_NAME, BASELINE_NAME):
+    update_ignore = development_plans.updating_ignore(parse_config(text, root)) if not existed else nullcontext()
+    with state.track(CONFIG_NAME, BASELINE_NAME), update_ignore:
         lines = ["已完成：", _create(root / CONFIG_NAME, text, root)]
         if with_mypy or auto_mypy and (not existed or config_text is not None):
             try:
@@ -354,21 +373,33 @@ def apply_init(
                 raise
     if existed and config_text is None:
         lines.append(f"（已有 {CONFIG_NAME}，所以 --profile {profile} 没有用上）")
-    with state.track(*[agents_mod.HOOK_FILES[agent] for agent in agents]):
-        lines += _agent_gates(root, agents)
+    config = load_config(root)
+    chosen = selected_agents(config, agents)
+    if agents is None and config.init_agents is not None:
+        for agent in agents_mod.AGENTS:
+            if agent not in chosen:
+                keys = (agents_mod.HOOK_FILES[agent], *(agents_mod.skill_path(agent, name) for name in agents_mod.SKILL_NAMES))
+                lines += _restore_generated(state, keys, "Agent 接入")
+    with state.track(*[agents_mod.HOOK_FILES[agent] for agent in chosen]):
+        lines += _agent_gates(root, chosen)
     with state.track(install_state.SHARED_HOOK):
         lines += _commit_gate(root, state)
-    config = load_config(root)
-    development_plans.sync_ignore(config)
+    if existed:
+        development_plans.sync_ignore(config)
     if config.init_commit_msg is True:
         lines += _commit_message_gate(state)
     elif config.init_commit_msg is False:
-        lines += _remove_commit_message_gate(state)
+        lines += _restore_generated(state, (install_state.SHARED_COMMIT_MSG, install_state.LOCAL_COMMIT_MSG), "提交消息检查")
     if config.git_workflow.mode != "off":
         lines += _pre_push_gate(state)
-    with state.track(install_state.WORKFLOW):
-        lines += _ci_gate(config, install_spec, force)
-    for agent in agents:
+    else:
+        lines += _restore_generated(state, (install_state.SHARED_PRE_PUSH, install_state.LOCAL_PRE_PUSH), "推送关卡")
+    if config.init_generate_ci:
+        with state.track(install_state.WORKFLOW):
+            lines += _ci_gate(config, install_spec, force)
+    else:
+        lines.append("CI 关卡：沿用已有 CI，跳过生成 GitHub Actions 模板。")
+    for agent in chosen:
         for name in agents_mod.SKILL_NAMES:
             skill = agents_mod.skill_path(agent, name)
             with state.track(skill):

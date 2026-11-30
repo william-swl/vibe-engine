@@ -87,7 +87,7 @@ def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci:
     found = []
     if not has_baseline:
         found.append(Task("记录存量违规，否则收工时只提示", "vibe-engine baseline"))
-    if include_ci and not github_workflows(root):
+    if include_ci and config.init_generate_ci and not github_workflows(root):
         found.append(Task("接入 GitHub Actions（可选）", "vibe-engine init"))
     candidates = detect.candidates(root)
     commands = {command.name for command in config.commands}

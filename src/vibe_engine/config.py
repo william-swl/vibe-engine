@@ -255,6 +255,8 @@ class Config:
     shellcheck_enable: tuple[str, ...] = ()
     init_skip_commands: tuple[str, ...] = ()
     init_commit_msg: bool | None = None
+    init_agents: tuple[str, ...] | None = None
+    init_generate_ci: bool = True
     import_cycles: bool = False
     frozen: tuple[Frozen, ...] = ()
     mypy: Mypy = Mypy()
@@ -638,15 +640,16 @@ def _git_workflow(table: dict) -> GitWorkflow:
     return GitWorkflow(mode, remote, base)
 
 
-def _development_plans(table: dict) -> DevelopmentPlans:
+def _development_plans(table: dict) -> DevelopmentPlans | None:
     where = "[development_plans]"
-    _known(table, {"directory", "git_tracked"}, where)
+    _known(table, {"enabled", "directory", "git_tracked"}, where)
     directory = _string(table, "directory", where) if "directory" in table else DevelopmentPlans().directory
     parts = directory.split("/")
     if any(part in (".", "..") or part.lower() == ".git" or part != part.strip()
            or not re.fullmatch(r"[\w .-]+", part) for part in parts):
         raise ConfigError(f"{where} directory 必须是仓库内的相对目录：{directory}")
-    return DevelopmentPlans(directory, _flag(table, "git_tracked", False, where))
+    tracked = _flag(table, "git_tracked", False, where)
+    return DevelopmentPlans(directory, tracked) if _flag(table, "enabled", True, where) else None
 
 
 def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> Config:
@@ -691,7 +694,10 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
     _known(ruff, {"enabled", "select", "extend_select"}, "[ruff]")
     _known(shellcheck, {"enabled", "severity", "enable"}, "[shellcheck]")
     init = _table(data, "init")
-    _known(init, {"skip_commands", "commit_msg"}, "[init]")
+    _known(init, {"skip_commands", "commit_msg", "agents", "generate_ci"}, "[init]")
+    init_agents = _strings(init, "agents", (), "[init]") if "agents" in init else None
+    if init_agents is not None and (set(init_agents) - {"claude", "codex"} or len(set(init_agents)) != len(init_agents)):
+        raise ConfigError('[init] agents 只能包含 claude 和 codex，且不能重复。')
     _known(hook, {"autofix", "receipt", "on_edit"}, "[hook]")
     receipt = hook.get("receipt", "changes")
     if receipt not in RECEIPT_MODES:
@@ -771,6 +777,8 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
         shellcheck_enable=_strings(shellcheck, "enable", (), "[shellcheck]"),
         init_skip_commands=_strings(init, "skip_commands", (), "[init]"),
         init_commit_msg=_flag(init, "commit_msg", False, "[init]") if "commit_msg" in init else None,
+        init_agents=init_agents,
+        init_generate_ci=_flag(init, "generate_ci", True, "[init]"),
         comment_exclude=_strings(rules, "comment_exclude", (), "[rules]"),
         hook_autofix=_flag(hook, "autofix", False, "[hook]"),
         hook_receipt=receipt,

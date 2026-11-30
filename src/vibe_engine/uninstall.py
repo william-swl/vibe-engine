@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import shlex
 from contextlib import suppress
@@ -10,63 +9,6 @@ from . import agents, engine_dir, scaffold
 from . import install_state as state
 from .config import CONFIG_NAME, ConfigError, load_config
 from .files import git
-
-
-def _groups(data: dict) -> dict:
-    value = data.get("hooks")
-    return value if isinstance(value, dict) else {}
-
-
-def _remove_group(groups: list, added: dict) -> None:
-    owned = added["hooks"][0]
-    metadata = {key: value for key, value in added.items() if key != "hooks"}
-    matches = [group for group in groups if isinstance(group, dict)
-               and {key: value for key, value in group.items() if key != "hooks"} == metadata
-               and isinstance(group.get("hooks"), list) and owned in group["hooks"]]
-    if len(matches) != 1 or matches[0]["hooks"].count(owned) != 1:
-        return
-    match = matches[0]
-    match["hooks"].remove(owned)
-    if not match["hooks"]:
-        groups.remove(match)
-
-
-def _remove_hooks(current: state.Snapshot, before: dict, added: dict, *, description: bool, keep_empty: bool = False) -> state.Snapshot | None:
-    data = state.object_from(current.text)
-    if data is None:
-        return current
-    previous = _groups(before)
-    hooks = _groups(data)
-    for event, groups in added.items():
-        active = hooks.get(event)
-        if not isinstance(active, list):
-            continue
-        for group in groups:
-            _remove_group(active, group)
-        if not active and event not in previous:
-            hooks.pop(event)
-    if not hooks and data.get("hooks") == {} and "hooks" not in before:
-        data.pop("hooks")
-    if description and data.get("description") == agents.CODEX_DESCRIPTION:
-        data.pop("description")
-    if data == state.object_from(current.text):
-        return current
-    if not data and not keep_empty:
-        return None
-    rendered = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8", "backslashreplace").decode("utf-8")
-    return state.Snapshot(rendered + "\n", current.mode)
-
-
-def _undo_hooks(current: state.Snapshot, change: state.Change) -> state.Snapshot | None:
-    before = (state.object_from(change.before.text) if change.before else None) or {}
-    after = state.object_from(change.after.text) or {}
-    added = {}
-    for event, groups in _groups(after).items():
-        existing = _groups(before).get(event, [])
-        if isinstance(groups, list) and isinstance(existing, list) and groups[:len(existing)] == existing:
-            added[event] = groups[len(existing):]
-    description = "description" not in before and after.get("description") == agents.CODEX_DESCRIPTION
-    return _remove_hooks(current, before, added, description=description, keep_empty=change.before is not None)
 
 
 def _undo_ignore(current: state.Snapshot, change: state.Change) -> state.Snapshot | None:
@@ -86,7 +28,7 @@ def _undo(key: str, current: state.Snapshot | None, history: list[state.Change])
         if current == change.after:
             current = change.before
         elif key in state.HOOKS:
-            current = _undo_hooks(current, change)
+            current = state.undo_hooks(current, change)
         elif key == state.IGNORE:
             current = _undo_ignore(current, change)
         else:
@@ -121,7 +63,7 @@ def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | N
         return None
     if key in state.HOOKS:
         agent = next(name for name, path in agents.HOOK_FILES.items() if path == key)
-        return _remove_hooks(current, {}, agents.project_groups(agent), description=False)
+        return state.remove_hooks(current, {}, agents.project_groups(agent), description=False)
     if key in (state.SHARED_HOOK, state.LOCAL_HOOK) and current.text == scaffold.GIT_HOOK:
         return None
     if key in (state.SHARED_PRE_PUSH, state.LOCAL_PRE_PUSH) and current.text == scaffold.PRE_PUSH_HOOK:

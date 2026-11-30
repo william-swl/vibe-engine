@@ -11,7 +11,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from vibe_engine import agents, baseline, detect, init_toml, rules_verify
+from vibe_engine import agents, baseline, detect, doctor, init_toml, rules_verify
 from vibe_engine.cli import main
 from vibe_engine.config import DEFAULT_RUFF_SELECT, load_config
 
@@ -100,14 +100,14 @@ def test_existing_wizard_preserves_unchanged_file_and_only_baselines_new_rules(r
     output = capsys.readouterr().out
     assert "首次检查" in output
 
-    with _keys(monkeypatch, ENTER * 4):
+    with _keys(monkeypatch, ENTER * 7):
         assert _init(repo, "--no-commands") == 0
     assert path.read_bytes() == original
     capsys.readouterr()
 
     repo.write("sample.py", "import os\nbreakpoint()\n")
     repo.write("sample.ts", "const value = input as any;\n")
-    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER + ESC + ENTER * 2 + UP + " " + ENTER):
+    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER + ESC + ENTER * 2 + UP * 2 + " " + ENTER * 4):
         assert _init(repo, "--no-commands") == 1
     config = load_config(repo.root)
     assert config.ruff_select == (*DEFAULT_RUFF_SELECT, "I001")
@@ -120,7 +120,7 @@ def test_existing_wizard_preserves_unchanged_file_and_only_baselines_new_rules(r
     assert "ruff:F401" in output
     assert rules_verify.verify(config) == []
 
-    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER * 3, "仓库已由调试器管理断点"):
+    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER * 6, "仓库已由调试器管理断点"):
         assert _init(repo, "--no-commands") == 1
     config = load_config(repo.root)
     assert config.ruff_extend_select == ()
@@ -166,7 +166,7 @@ def test_init_explains_how_to_exempt_tests_from_signature_checks(repo, capsys):
 
 def test_general_constraints_save_choices_and_toggle_the_commit_hook(repo, monkeypatch, capsys):
     repo.git("init", "-q")
-    with _keys(monkeypatch, " " + DOWN + " " + DOWN + " " + DOWN * 2 + " " + DOWN + " " + ENTER):
+    with _keys(monkeypatch, " " + DOWN + " " + DOWN + " " + DOWN * 2 + " " + DOWN + " " + ENTER * 4, "y"):
         assert _init(repo, "--no-commands") == 0
 
     config = load_config(repo.root)
@@ -180,7 +180,7 @@ def test_general_constraints_save_choices_and_toggle_the_commit_hook(repo, monke
 
     assert _init(repo, "--yes", "--no-commands") == 0
     assert hook.is_file()
-    with _keys(monkeypatch, " " + DOWN * 4 + " " + ENTER, "项目允许公开接口文档"):
+    with _keys(monkeypatch, " " + DOWN * 4 + " " + ENTER * 4, "项目允许公开接口文档", "y"):
         assert _init(repo, "--no-commands") == 0
     config = load_config(repo.root)
     assert config.init_commit_msg is False
@@ -207,7 +207,7 @@ def test_eslint_can_be_enrolled_removed_and_reenabled(repo, monkeypatch, capsys)
     assert [item.name for item in load_config(repo.root).commands] == ["eslint"]
     assert "命令 1/1 通过" in capsys.readouterr().out
 
-    with _keys(monkeypatch, ENTER + " " + ENTER, "项目暂时停用此命令"):
+    with _keys(monkeypatch, ENTER + " " + ENTER * 4, "项目暂时停用此命令"):
         assert _init(repo, "--no-commands") == 0
     config = load_config(repo.root)
     assert not config.commands
@@ -215,7 +215,7 @@ def test_eslint_can_be_enrolled_removed_and_reenabled(repo, monkeypatch, capsys)
     assert _init(repo, "--yes") == 0
     assert not load_config(repo.root).commands
 
-    with _keys(monkeypatch, ENTER + " " + ENTER, "y"):
+    with _keys(monkeypatch, ENTER + " " + ENTER * 4, "y"):
         assert _init(repo) == 0
     config = load_config(repo.root)
     assert [item.name for item in config.commands] == ["eslint"]
@@ -237,3 +237,98 @@ def test_ctrl_c_cancels_the_whole_wizard_before_writes(repo, monkeypatch, capsys
     assert not (repo.root / ".claude").exists()
     assert baseline.load(repo.root) is None
     assert "已取消接入" in capsys.readouterr().err
+
+
+def test_project_workflow_docs_and_installation_choices_roundtrip(repo, monkeypatch, capsys):
+    repo.git("init", "-q")
+    repo.git("remote", "add", "upstream", str(repo.root / "remote"))
+    repo.write("docs-site/index.md", "[Missing](missing.md)\n")
+    repo.write(".github/workflows/custom.yml", "jobs: {}\n")
+    other_workflow = repo.root / ".github/workflows/custom.yml"
+    keys = (
+        DOWN * 7 + " " + DOWN + " " + ENTER
+        + DOWN * 2 + " " + DOWN + " " + DOWN * 2 + " " + DOWN * 2 + " " + ENTER
+        + " " + DOWN + " " + DOWN * 3 + " " + ENTER
+        + DOWN + " " + DOWN + " " + ENTER
+    )
+    with _keys(monkeypatch, keys, "docs-site", "upstream", "release/next", "notes/plans", "y"):
+        assert main(["init", "--root", str(repo.root), "--no-commands"]) == 0
+    config = load_config(repo.root)
+    assert (config.git_workflow.mode, config.git_workflow.remote, config.git_workflow.base) == ("pr", "upstream", "release/next")
+    assert config.development_plans and config.development_plans.directory == "notes/plans"
+    assert not config.development_plans.git_tracked
+    assert config.docs.enabled and config.docs.paths == ("docs-site",)
+    stored = baseline.load(repo.root)
+    assert stored is not None and {key[0] for key in stored} == {"docs:link"}
+    assert not config.hook_on_edit and config.hook_autofix and config.hook_receipt == "never"
+    assert config.init_agents == ("claude",) and not config.init_generate_ci
+    assert (repo.root / ".claude/settings.json").is_file()
+    assert not (repo.root / ".codex/hooks.json").exists()
+    assert not (repo.root / ".github/workflows/vibe-engine.yml").exists()
+    assert other_workflow.read_text() == "jobs: {}\n"
+    assert doctor.diagnose(config)["gates"]["ci"]["status"] == "skipped"
+    push = repo.root / ".githooks/pre-push"
+    assert push.is_file()
+    ignore = repo.root / ".gitignore"
+    assert "/notes/plans/" in ignore.read_text()
+    output = capsys.readouterr().out
+    assert "upstream/release/next" in output and ".gitignore 将加入忽略规则 /notes/plans/" in output
+
+    assert main(["init", "--root", str(repo.root), "--yes", "--no-commands"]) == 0
+    assert load_config(repo.root) == config
+    settings = repo.root / ".claude/settings.json"
+    data = json.loads(settings.read_text())
+    data["env"] = {"EXISTING_SETTING": "preserved"}
+    settings.write_text(json.dumps(data))
+    keys = ENTER + " " + DOWN * 4 + " " + ENTER * 2 + " " + ENTER
+    with _keys(monkeypatch, keys, "y"):
+        assert main(["init", "--root", str(repo.root), "--no-commands"]) == 0
+    config = load_config(repo.root)
+    assert config.git_workflow.mode == "off" and config.development_plans is None
+    assert config.init_agents == () and not push.exists()
+    assert "/notes/plans/" in ignore.read_text()
+    assert json.loads(settings.read_text()) == {"env": {"EXISTING_SETTING": "preserved"}}
+
+
+def test_test_command_selection_is_independent_of_integrity_rules(repo, monkeypatch, capsys):
+    repo.write("sample.py", "value = 1\n")
+    repo.write("sample.js", "const value = 1;\n")
+    python_tests = detect.Candidate("pytest", "touch pytest-ran", detect.PYTHON_FILES, "pytest tests")
+    js_tests = detect.Candidate("test", "touch js-tests-ran", detect.JS_FILES, "package test script")
+    monkeypatch.setattr(detect, "candidates", lambda _: [python_tests, js_tests])
+    with _keys(monkeypatch, ENTER * 2 + UP + " " + ENTER * 4, "y"):
+        assert _init(repo) == 0
+    config = load_config(repo.root)
+    assert [item.name for item in config.commands] == ["pytest"]
+    assert config.init_skip_commands == ("test",)
+    assert {"preset:python-test-integrity", "preset:js-test-integrity"} <= set(config.extends)
+    assert (repo.root / "pytest-ran").is_file()
+    assert not (repo.root / "js-tests-ran").exists()
+    capsys.readouterr()
+    assert _init(repo, "--yes") == 0
+    assert not (repo.root / "js-tests-ran").exists()
+    assert all("检查并接入已有测试" not in task for task in doctor.diagnose(config)["tasks"])
+    assert "touch js-tests-ran" not in capsys.readouterr().out
+
+    with _keys(monkeypatch, ENTER + UP + " " + ENTER + UP + " " + ENTER * 4, "逐项调整测试关卡", "y"):
+        assert _init(repo) == 0
+    config = load_config(repo.root)
+    assert [item.name for item in config.commands] == ["test"]
+    assert config.init_skip_commands == ("pytest",)
+    assert (repo.root / "js-tests-ran").is_file()
+    assert config.loosened[0].what == "command:pytest 删除"
+
+
+def test_conflicting_plan_tracking_leaves_the_existing_choices_in_place(repo, monkeypatch, capsys):
+    repo.git("init", "-q")
+    config = repo.configure("[development_plans]\n")
+    assert _init(repo, "--yes", "--no-commands") == 0
+    capsys.readouterr()
+    ignore = repo.root / ".gitignore"
+    ignore.write_text(ignore.read_text() + "/internal/**\n")
+    original_config, original_ignore = config.read_bytes(), ignore.read_bytes()
+
+    with _keys(monkeypatch, ENTER + DOWN * 6 + " " + ENTER * 3, "y"):
+        assert _init(repo, "--no-commands") == 2
+    assert "Git 忽略规则与 git_tracked 冲突" in capsys.readouterr().err
+    assert config.read_bytes() == original_config and ignore.read_bytes() == original_ignore

@@ -166,13 +166,15 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
         recorded = events.load(config.root)
     stored = baseline.load(config.root)
     hooks = hook_checks(config)
-    agent_notes = _agent_notes(hooks)
+    expected = config.init_agents
+    active_hooks = [row for row in hooks if expected is None or row["agent"] in expected]
+    agent_notes = _agent_notes(active_hooks) if expected != () else []
     seen = {agent: max((str(row.get("at", "")) for row in recorded if row.get("agent") == agent and row.get("gate", "hook") == "hook"), default="") for agent in agents.AGENTS}
     codex = codex_status.inspect(config.root)
     codex_notes = []
-    if task := codex_status.todo(codex):
+    if (expected is None or agents.CODEX in expected) and (task := codex_status.todo(codex)):
         codex_notes.append(_item("warning", task))
-    if any(row["agent"] == agents.CODEX and row["event"] == "Stop" and row["present"] for row in hooks) and not seen[agents.CODEX]:
+    if any(row["agent"] == agents.CODEX and row["event"] == "Stop" and row["present"] for row in active_hooks) and not seen[agents.CODEX]:
         codex_notes.append(_item("warning", "本机保留的事件中没有 Codex 收工钩子的运行记录。"))
     skills = skill_checks(config)
     warnings = [*missing_references(config), *feature_map_problems(config), *shared_warnings(config), *expired_freezes(config), *_stale_skill_notes(skills)]
@@ -195,7 +197,10 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     workflows, direct = onboarding.github_actions(config.root)
     ci_status = "configured" if direct else "unknown" if workflows else "missing"
     ci_detail = f"在 {direct} 发现检查步骤。" if direct else "未确认工作流接入。" if workflows else "未发现 GitHub Actions 工作流。"
-    has_stop = any(row["event"] == "Stop" and row["present"] for row in hooks)
+    if not direct and not config.init_generate_ci:
+        ci_status, ci_detail = "skipped", "项目选择沿用已有 CI。"
+    has_stop = any(row["event"] == "Stop" and row["present"] for row in active_hooks)
+    hook_status = "skipped" if expected == () else "configured" if has_stop else "missing"
     items = [*(_item("serious", f"缺失必需工具 · {tool['name']}", tool["detail"]) for tool in missing)]
     if commit["status"] != "active":
         items.append(_item("serious" if commit["status"] == "inactive" else "warning", "本地提交关卡", commit["detail"], commit["command"]))
@@ -210,7 +215,7 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
         "codex": codex, "codex_notes": codex_notes, "agent_notes": agent_notes,
         "tools": tools, "hooks": hooks, "skills": skills, "last_hook": seen,
         "gates": {
-            "hook": {"status": "configured" if has_stop else "missing", "detail": "按 Agent 显示配置及本机运行记录。"},
+            "hook": {"status": hook_status, "detail": "按 Agent 显示配置及本机运行记录。"},
             "commit": {key: _redact_home(value) if key == "detail" else value for key, value in commit.items()},
             "ci": {"status": ci_status, "detail": ci_detail + " 仅检查本地配置。"},
         },
@@ -382,7 +387,8 @@ def report(config: Config, *, data: dict | None = None) -> tuple[list[str], bool
     if codex := _codex_lines(data["codex"], data["codex_notes"]):
         lines += ["", *codex]
     lines += ["", f"📦 基线：{baseline_text}", "", "三道关卡"]
-    statuses = {"active": "已接入", "inactive": "需要处理", "configured": "已配置", "missing": "未配置", "unknown": "无法确认"}
+    statuses = {"active": "已接入", "inactive": "需要处理", "configured": "已配置", "missing": "未配置",
+                "unknown": "无法确认", "skipped": "已跳过"}
     for key, label in (("hook", "Agent 收工"), ("commit", "本地提交"), ("ci", "CI")):
         gate = data["gates"][key]
         lines.append(f"  {label} · {statuses[gate['status']]} · {gate['detail']}")

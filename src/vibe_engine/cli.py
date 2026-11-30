@@ -13,6 +13,7 @@ from . import (
     agents,
     baseline,
     detect,
+    development_plans,
     doctor,
     events,
     export,
@@ -321,6 +322,31 @@ def _init(args: argparse.Namespace) -> int:
         return 130
 
 
+def _confirm_installation(before: Config, after: Config, names: tuple[str, ...] | None, force: bool) -> bool:
+    notes = []
+    if before.git_workflow != after.git_workflow:
+        policy = after.git_workflow
+        if policy.mode == "off":
+            notes.append("Git 工作流：关闭。撤销仍由引擎管理的 pre-push 钩子。")
+        else:
+            notes.append(f"Git 工作流：{init_wizard.GIT_MODES[policy.mode]} · {policy.remote}/{policy.base}。接入 pre-push 钩子。")
+    if before.init_commit_msg != after.init_commit_msg:
+        action = "接入" if after.init_commit_msg else "撤销仍由引擎管理的"
+        notes.append(f"提交标题校验：{action} commit-msg 钩子。")
+    if before.development_plans != after.development_plans:
+        notes.append("开发计划：" + development_plans.preview_ignore(after) + "。")
+    if before.init_agents != after.init_agents:
+        selected = ", ".join(scaffold.selected_agents(after, names)) or "无"
+        notes.append(f"接入项目钩子和 Skill 的 Agent：{selected}。")
+    if before.init_generate_ci != after.init_generate_ci or force:
+        ci_action = "生成或覆盖模板" if force else "缺少时生成模板"
+        notes.append("CI：" + (ci_action if after.init_generate_ci else "沿用已有 CI") + "。")
+    if not notes:
+        return True
+    print("\n安装变更", *(f"\n  {line}" for line in notes), sep="")
+    return input("应用以上安装变更？[y/N] ").strip().lower() in ("y", "yes")
+
+
 def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | None) -> int:
     path = root / CONFIG_NAME
     fresh = not path.is_file()
@@ -328,14 +354,17 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
     interactive = not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
     config = parse_config(text, root)
     candidates = {item.name: item for item in detect.candidates(root)}
-    updated, auto_mypy, skip, notes = init_wizard.select(
-        text, config, candidates, fresh=fresh, interactive=interactive, explicit_mypy=args.with_mypy,
+    updated, auto_mypy, notes = init_wizard.select(
+        text, config, candidates, fresh=fresh, interactive=interactive, explicit_mypy=args.with_mypy, agent_override=names,
     )
     if not fresh and updated != text:
         updated = init_wizard.record_loosening(updated, config)
     planned = parse_config(updated, root)
+    if interactive and not _confirm_installation(config, planned, names, args.force):
+        print("已取消接入。")
+        return 130
     run_commands = not args.no_commands
-    pending = [item.run for item in candidates.values() if item.name not in (*skip, "mypy")
+    pending = [item.run for item in candidates.values() if item.name not in (*planned.init_skip_commands, "mypy")
                and detect.configured_command(planned, item) is None]
     runs = list(dict.fromkeys([*(item.run for item in planned.commands), *pending]))
     if interactive and run_commands and runs:
@@ -346,7 +375,8 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
         if (original is not None if fresh else original is None or original.text != text):
             raise ConfigError("engine.toml 在交互期间已被其他进程修改，请重新运行 init。")
         if not fresh and updated != text:
-            with state.track(CONFIG_NAME, BASELINE_NAME):
+            update_ignore = development_plans.updating_ignore(planned) if config.development_plans != planned.development_plans else nullcontext()
+            with state.track(CONFIG_NAME, BASELINE_NAME), update_ignore:
                 notes += init_wizard.save_changes(path, text, updated, config, planned, args.baseline)
         lines = scaffold.apply_init(
             state, args.install_spec, args.force, names, args.profile,
@@ -357,7 +387,7 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
         if run_commands:
             print("\n接入仓库命令", flush=True)
             with state.track(CONFIG_NAME):
-                print("\n".join(detect.run(load_config(root), apply=True, skip=skip)))
+                print("\n".join(detect.run(load_config(root), apply=True)))
         else:
             print("\n跳过探测和执行仓库命令。")
         if args.baseline:
@@ -372,7 +402,7 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
         with state.track(BASELINE_NAME):
             result = run_check(config, with_commands=run_commands)
     print("\n首次检查\n" + render(result))
-    gates_ready = all(gate["status"] in {"active", "configured"} for gate in diagnostics["gates"].values())
+    gates_ready = all(gate["status"] in {"active", "configured", "skipped"} for gate in diagnostics["gates"].values())
     if result.ok and diagnostics["status"] == "ok" and not diagnostics["tasks"] and gates_ready:
         print("接入完整。")
     return 0 if result.ok else 1
@@ -556,8 +586,8 @@ def build_parser() -> argparse.ArgumentParser:
     base.add_argument("--baseline", action="store_true", default=True, help="接入后记录存量基线（默认，兼容旧用法）")
     base.add_argument("--no-baseline", dest="baseline", action="store_false", help="跳过接入时记录存量基线")
     init.add_argument("--no-commands", action="store_true", help="跳过探测和执行仓库命令")
-    init.add_argument("--yes", action="store_true", help="跳过交互，首次按推荐值接入，已有规则沿用当前配置")
-    init.add_argument("--agents", help="为哪些 agent 接入钩子和 skill，逗号分隔：claude、codex（默认按仓里已有的 .claude、.codex、AGENTS.md 判断，都没有就两个都接）")
+    init.add_argument("--yes", action="store_true", help="跳过交互，首次使用推荐值，重跑沿用已保存的选择")
+    init.add_argument("--agents", help="覆盖本次接入的 Agent，逗号分隔：claude、codex（省略时使用已保存的选择或自动探测）")
     init.add_argument("--with-mypy", action="store_true", help="接入 Mypy 并记录已有类型违规，必要时用 uv 添加开发依赖")
     init.add_argument("--package", help="把 Mypy 添加到指定的 uv 工作区成员")
     init.add_argument("--dry-run", action="store_true", help="预览 --with-mypy 的变更")

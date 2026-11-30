@@ -195,11 +195,11 @@ def render_block(checked: Checked) -> list[str]:
     ]
 
 
-def run(config: Config, apply: bool = False, *, skip: tuple[str, ...] = ()) -> list[str]:
+def run(config: Config, apply: bool = False) -> list[str]:
     root = config.root
     lines = []
     additions: list[Checked] = []
-    found = [candidate for candidate in candidates(root) if candidate.name not in skip]
+    found = [candidate for candidate in candidates(root) if candidate.name not in config.init_skip_commands]
     if not config.docs.enabled and any(path.lower().endswith(".md") for path in all_files(root)):
         lines.append("检测到 Markdown。可在 engine.toml 启用 [docs]，用 `vibe-engine baseline --rule docs:` 记录已有链接问题。")
     if not found:

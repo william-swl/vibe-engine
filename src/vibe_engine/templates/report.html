@@ -597,7 +597,7 @@ function viewVerify() {
 const LEVELS = { serious: ["需要处理", "!"], warning: ["提醒", "△"], info: ["可选", "·"] };
 const TRUST = { trusted: "已信任", untrusted: "未信任", unknown: "无法确认", unreviewed: "未审查", disabled: "已停用", mismatch: "定义不匹配或版本不兼容" };
 const TOOL_STATES = { ready: "正常", missing: "缺失", stale: "与模板不同", unused: "无需安装" };
-const GATE_STATES = { active: ["已接入", "good"], configured: ["已配置", ""], inactive: ["需要处理", "serious"], unknown: ["无法确认", "warning"], missing: ["未配置", "warning"] };
+const GATE_STATES = { active: ["已接入", "good"], configured: ["已配置", ""], inactive: ["需要处理", "serious"], unknown: ["无法确认", "warning"], missing: ["未配置", "warning"], skipped: ["已跳过", ""] };
 function badge(text, kind) { return h("span", { class: "state-tag " + (kind || ""), text }); }
 function empty(text) { return h("div", { class: "empty", text }); }
 function section(title, detail, ...kids) {

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import install_state
@@ -58,11 +60,7 @@ def _tracked(root: Path, relative: str) -> bool:
     return bool(result.stdout)
 
 
-def sync_ignore(config: Config) -> None:
-    plans = config.development_plans
-    if plans is None:
-        return
-    root = config.root.resolve()
+def _ignore_update(root: Path, plans: DevelopmentPlans) -> tuple[Path, str, str]:
     _directory(root, plans)
     has_git = in_work_tree(root)
     if has_git and not plans.git_tracked and _tracked(root, f"{plans.directory}/"):
@@ -80,10 +78,48 @@ def sync_ignore(config: Config) -> None:
         if updated and not updated.endswith("\n"):
             updated += "\n"
         updated += managed_rule
+    return path, original, updated
+
+
+def preview_ignore(config: Config) -> str:
+    plans = config.development_plans
+    if plans is None:
+        return "保留已有 .gitignore 规则"
+    _, original, updated = _ignore_update(config.root, plans)
+    if original == updated:
+        return "保持 .gitignore 现有内容"
+    action = "移除引擎添加的规则" if plans.git_tracked else "加入忽略规则"
+    return f".gitignore 将{action} /{plans.directory}/"
+
+
+@contextmanager
+def updating_ignore(config: Config) -> Iterator[None]:
+    plans = config.development_plans
+    if plans is None:
+        yield
+        return
+    root = config.root.resolve()
+    path, original, updated = _ignore_update(root, plans)
+    existed = path.exists()
+    encoded = updated.encode("utf-8", errors="surrogateescape")
     if updated != original:
-        write_atomic(path, updated.encode("utf-8", errors="surrogateescape"))
-    if has_git and _ignored(root, f"{plans.directory}/vibe-engine-plan-ignore-probe.md") == plans.git_tracked:
-        raise ConfigError(f"{plans.directory}/ 的 Git 忽略规则与 git_tracked 冲突，请检查现有忽略规则。")
+        write_atomic(path, encoded)
+    try:
+        if in_work_tree(root) and _ignored(root, f"{plans.directory}/vibe-engine-plan-ignore-probe.md") == plans.git_tracked:
+            raise ConfigError(f"{plans.directory}/ 的 Git 忽略规则与 git_tracked 冲突，请检查现有忽略规则。")
+        yield
+    except (ConfigError, OSError, KeyboardInterrupt):
+        if updated != original and not path.is_symlink() and path.is_file() and path.read_bytes() == encoded:
+            if existed:
+                write_atomic(path, original.encode("utf-8", errors="surrogateescape"))
+            else:
+                path.unlink(missing_ok=True)
+        raise
+
+
+def sync_ignore(config: Config) -> None:
+    with updating_ignore(config):
+        pass
 
 
 def validate_path(config: Config, path: Path, plans: DevelopmentPlans) -> None:
