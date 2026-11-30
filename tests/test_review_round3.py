@@ -543,12 +543,18 @@ def test_nested_commit_warns_about_untracked_workspace_package_files(repo, capsy
     assert "packages/lib（经 node_modules/lib）" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("reference", ["../../outside.toml", "../shared.toml", "absolute", "inside.toml"])
+@pytest.mark.parametrize("reference", ["../../outside.toml", "../shared.toml", "absolute", "alias", "alias_retargeted", "inside.toml"])
 def test_commit_resolves_shared_rules_against_the_original_git_boundary(repo, capsys, reference):
     git_repo = type(repo)(repo.root / "git")
     project = type(repo)(git_repo.root / "nested")
+    retargeted = reference == "alias_retargeted"
     if reference == "absolute":
         reference = str(git_repo.root / "shared.toml")
+    elif reference in ("alias", "alias_retargeted"):
+        git_repo.root.mkdir()
+        alias = repo.root / "alias"
+        alias.symlink_to(git_repo.root, target_is_directory=True)
+        reference = str(alias / "shared.toml")
     shared = (project.root / reference).resolve()
     shared.parent.mkdir(parents=True, exist_ok=True)
     base = banned("time.sleep")
@@ -557,7 +563,11 @@ def test_commit_resolves_shared_rules_against_the_original_git_boundary(repo, ca
     project.write("app.py", "import time\ntime.monotonic()\n")
     assert cli(project, "baseline") == 0
     git_repo.commit_all()
-    if shared.is_relative_to(git_repo.root):
+    if retargeted:
+        alternative = git_repo.write("next.toml", banned("time.monotonic"))
+        shared.unlink()
+        shared.symlink_to(alternative)
+    elif shared.is_relative_to(git_repo.root):
         shared.write_text(banned("time.monotonic"), encoding="utf-8")
     project.write("scratch.txt", "untracked\n")
     capsys.readouterr()

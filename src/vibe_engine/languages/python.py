@@ -37,8 +37,7 @@ class PythonLanguage(Language):
         banned_rules = [item for item in config.banned_for(self.name) if item.form == "api"]
         pattern_rules = [item for item in config.banned_for(self.name) if item.form == "pattern"]
         boundary_rules = config.boundaries_for(self.name)
-        for rel in files:
-            text = (config.root / rel).read_text(encoding="utf-8", errors="replace")
+        for rel, text in outcome.read_sources(config.root, files):
             lines = text.split("\n")
             sources[rel] = lines
             outcome.violations += comments.check(rel, text, lines, config)
@@ -55,9 +54,9 @@ class PythonLanguage(Language):
             if scoped:
                 outcome.violations += banned.check(rel, tree, lines, package, scoped, text)
             outcome.violations += boundaries.check(rel, tree, lines, module, package, boundary_rules)
-        if pattern_rules and files:
+        if pattern_rules and sources:
             rules, index = astgrep.banned_rules(pattern_rules, ("python",))
-            matches, errors = astgrep.scan(config.root, rules, files)
+            matches, errors = astgrep.scan(config.root, rules, list(sources))
             outcome.errors += errors
             outcome.violations += astgrep.banned_violations(matches, index, sources)
         if config.ruff_enabled:

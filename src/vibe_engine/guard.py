@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
-from . import baseline, freeze, loosening
+from . import baseline, development_plans, freeze, loosening
 from .checks import mypy
 from .checks.doclinks import ABSOLUTE, LINK
 from .checks.shared import COMMENT_BAN, DOCSTRING_BAN, NO_SUPPRESSION
@@ -145,6 +145,8 @@ def run_guard(root: Path, ref: str) -> tuple[bool, list[str]]:
     paths = {path for path in (*tracked.stdout.split("\0"), *untracked.stdout.split("\0")) if path}
     if any(freeze.active(config) for config in configs):
         lines.extend(f"[{row.rule}] {row.path} 相对 {ref} 有改动。{row.message}" for row in freeze.violations(paths, *configs))
+    plans = development_plans.violations(loosening.plan_config(before, after), paths)
+    lines.extend(f"[{row.rule}] {row.path}：{row.message}" for row in plans)
     base_text = _show(root, commit, BASELINE_NAME)
     current = baseline.load(root)
     if base_text is not None and current is None:

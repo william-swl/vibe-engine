@@ -123,9 +123,28 @@ def test_uninstall_without_receipt_removes_only_recognizable_setup(repo, tmp_pat
         "Stop": [{"hooks": [{"type": "command", "command": "echo vibe-engine hook stop"}]}],
     }
     assert global_hooks.read_bytes() == original
+    assert not (repo.root / agents.HOOK_FILES[agents.CODEX]).exists()
     assert unrelated.read_text(encoding="utf-8") == "name: ci\n"
     assert not (repo.root / install_state.WORKFLOW).exists()
     assert repo.git("config", "core.hooksPath") == ".githooks"
+
+
+@pytest.mark.parametrize("local_generated", [True, False])
+def test_legacy_uninstall_previews_generated_commit_msg_and_preserves_custom_data(repo, capsys, local_generated):
+    repo.git("init", "-q")
+    generated = scaffold._template("commit-msg")
+    shared = repo.write(install_state.SHARED_COMMIT_MSG, "my hook\n" if local_generated else generated)
+    local = repo.write(".git/hooks/commit-msg", generated if local_generated else "my hook\n")
+    owned, custom = (local, shared) if local_generated else (shared, local)
+    value = {"description": "custom text", "other": 1, "hooks": agents.project_groups(agents.CODEX)}
+    settings = repo.write(agents.HOOK_FILES[agents.CODEX], json.dumps(value))
+    assert cli(repo, "uninstall") == 0
+    label = str(local) if local_generated else install_state.SHARED_COMMIT_MSG
+    assert f"删除 {label}" in capsys.readouterr().out
+    assert owned.read_text() == generated and json.loads(settings.read_text()) == value
+    assert cli(repo, "uninstall", "--yes") == 0
+    assert not owned.exists() and custom.read_text() == "my hook\n"
+    assert json.loads(settings.read_text()) == {"description": "custom text", "other": 1}
 
 
 def test_uninstall_does_not_follow_linked_workflow(repo):

@@ -10,6 +10,7 @@ from .config import (
     DEFAULT_LANG,
     PRESET_PREFIX,
     BannedApi,
+    Boundary,
     ConfigError,
     load_config,
     parse_config,
@@ -170,8 +171,8 @@ def add_boundary(
     shared: str | None = None,
 ) -> str:
     config = load_config(root)
-    scope = (lang, source, tuple(forbidden))
-    if any(item.scope == scope for item in config.boundaries):
+    candidate = Boundary(source, tuple(forbidden), why, instead, lang=lang)
+    if any(item.scope == candidate.scope for item in config.boundaries):
         return f"规则已存在：boundary:{source}"
     block = [
         "[[boundary]]",

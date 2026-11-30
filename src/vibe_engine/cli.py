@@ -118,7 +118,7 @@ def _write_baseline(args: argparse.Namespace, root: Path) -> int:
             print(f"检查器出错：{error}", file=sys.stderr)
         return 1
     current = baseline.count(violations)
-    existing = baseline.load(config.root) if not args.reset or args.rule else None
+    existing = None if args.reset else baseline.load(config.root)
 
     def chosen(rule: str) -> bool:
         return any(rule.startswith(prefix) for prefix in args.rule)
@@ -258,11 +258,17 @@ def _report(args: argparse.Namespace) -> int:
 def _fix(args: argparse.Namespace) -> int:
     config = load_config(_root(args))
     before = run_check(config, "ci", with_commands=False, check_rules=False, with_mypy=False)
+    if before.errors:
+        print(render(before), file=sys.stderr)
+        return 1
     report = fixing.apply(config, before.violations, args.rule, args.path, args.dry_run)
     print("\n".join(report.lines))
     if args.dry_run or not report.attempted:
         return 0
     after = run_check(config, None, with_commands=False, with_mypy=False)
+    if after.errors:
+        print(render(after), file=sys.stderr)
+        return 1
     before_fixes = baseline.count(fixing.selected_fixes(before.violations, args.rule, args.path))
     after_fixes = baseline.count(fixing.selected_fixes(after.violations, args.rule, args.path))
     remaining = sum((before_fixes & after_fixes).values())
@@ -444,7 +450,7 @@ def _hook_skill(args: argparse.Namespace) -> int:
 
 
 def _hook_prepare(args: argparse.Namespace) -> int:
-    return hook.prepare(sys.stdin.read())
+    return hook.prepare("" if sys.stdin.isatty() else sys.stdin.read())
 
 
 def _git_sync(args: argparse.Namespace) -> int:
@@ -487,8 +493,8 @@ def _stats(args: argparse.Namespace) -> int:
 def _feedback(args: argparse.Namespace) -> int:
     root = _root(args)
     config = load_config(root)
-    known = {f"banned:{item.api}" for item in config.banned} | {f"boundary:{item.source}" for item in config.boundaries}
-    if not (args.rule in known or args.rule.startswith(("engine:", "ruff:", "shellcheck:", "command:", "mypy:", "docs:", "frozen:"))):
+    declared = rules_verify.diagnostic_ids(config)
+    if not (any(args.rule in ids for ids in declared.values()) or args.rule.startswith(("engine:", "ruff:", "shellcheck:", "command:", "mypy:", "docs:", "frozen:"))):
         raise ConfigError(f"不认识的规则：{args.rule}。运行 `vibe-engine rules` 看现有规则。")
     events.record(root, {"kind": stats.FEEDBACK, "rule": args.rule, "false_positive": args.false_positive, "note": args.note})
     print(f"已记录对 {args.rule} 的反馈" + ("（误拦）。" if args.false_positive else "。"))
@@ -511,8 +517,9 @@ def build_parser() -> argparse.ArgumentParser:
     check.set_defaults(handler=_check)
 
     record = commands.add_parser("baseline", parents=[shared], help="把存量违规记入基线")
-    record.add_argument("--rule", action="append", default=[], help="只为这个规则前缀记录存量，可重复")
-    record.add_argument("--reset", action="store_true", help="整体重建基线")
+    scope = record.add_mutually_exclusive_group()
+    scope.add_argument("--rule", action="append", default=[], help="只为这个规则前缀记录存量，可重复")
+    scope.add_argument("--reset", action="store_true", help="整体重建基线")
     record.set_defaults(handler=_baseline)
 
     graph = commands.add_parser("graph", parents=[shared], help="将仓内导入图输出为 Mermaid")

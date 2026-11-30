@@ -73,9 +73,9 @@ class JsLanguage(Language):
         self, config: Config, files: list[str], graph: ImportGraph | None = None, *, resolver: Resolver | None = None,
     ) -> Outcome:
         outcome = Outcome()
-        if not files:
+        sources = {rel: text.split("\n") for rel, text in outcome.read_sources(config.root, files)}
+        if not sources:
             return outcome
-        sources = {rel: (config.root / rel).read_text(encoding="utf-8", errors="replace").split("\n") for rel in files}
         banned = list(config.banned_for(self.name))
         by_source = [item for item in banned if item.form == "import" and not item.names]
         by_syntax = [item for item in banned if item not in by_source]
@@ -84,7 +84,7 @@ class JsLanguage(Language):
         if by_source or boundaries or graph is not None:
             rules += _source_rules(graph is not None)
         syntax_rules, index = astgrep.banned_rules(by_syntax, AST_LANGUAGES)
-        matches, errors = astgrep.scan(config.root, rules + syntax_rules, files)
+        matches, errors = astgrep.scan(config.root, rules + syntax_rules, list(sources))
         outcome.errors += errors
         comments: dict[str, list[astgrep.Match]] = {}
         exported: dict[str, set[int]] = {}

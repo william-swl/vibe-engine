@@ -79,6 +79,48 @@ def test_sync_preserves_dirty_and_divergent_main(clones):
     assert repo.git("branch", "--show-current") == "main"
 
 
+def test_concurrent_prepare_refreshes_once_and_rechecks_the_cached_base(clones, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from vibe_engine import git_workflow as workflow
+    from vibe_engine.config import load_config
+
+    _, repo, _ = clones
+    repo.git("switch", "-c", "feat/parallel")
+    config = load_config(repo.root)
+    ready = Barrier(2)
+    layout, fetch = workflow._layout, workflow._fetch
+    refreshed = []
+
+    def cold_start(config):
+        result = layout(config)
+        ready.wait(timeout=5)
+        return result
+
+    def count(root, policy, **kwargs):
+        refreshed.append(policy.base_ref)
+        return fetch(root, policy, **kwargs)
+
+    monkeypatch.setattr(workflow, "_layout", cold_start)
+    monkeypatch.setattr(workflow, "_fetch", count)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(workflow.prepare, config, "edit-session") for _ in range(2)]
+        for job in jobs:
+            job.result(timeout=10)
+    assert refreshed == ["refs/heads/main"]
+
+
+def test_prepare_times_out_when_another_operation_keeps_the_lock(clones, monkeypatch):
+    from vibe_engine import git_workflow as workflow
+    from vibe_engine.config import ConfigError, load_config
+
+    _, repo, _ = clones
+    repo.git("switch", "-c", "feat/contended")
+    monkeypatch.setattr(workflow, "PREPARE_BUDGET", 0.2)
+    with workflow._operation(repo.root), pytest.raises(ConfigError, match="另一个项目操作"):
+        workflow.prepare(load_config(repo.root), "edit-session")
+
+
 def test_prepare_checks_actual_worktree_before_editing(clones, tmp_path):
     seed, repo, _ = clones
     worktree = tmp_path / "desktop"

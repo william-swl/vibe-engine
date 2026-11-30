@@ -105,6 +105,15 @@ def _added(before: tuple[str, ...], after: tuple[str, ...], label: str) -> list[
     return [f"{label} 增加 {value}" for value in after if value not in before]
 
 
+PLANS_DISABLED = "development_plans.enabled 关闭"
+
+
+def plan_config(before: Config | None, after: Config) -> Config:
+    if before and before.development_plans and not after.development_plans and unrecorded([PLANS_DISABLED], before, after):
+        return before
+    return after
+
+
 def _flags(before: Config, after: Config) -> list[str]:
     found = []
     for label, was, now in (
@@ -114,10 +123,17 @@ def _flags(before: Config, after: Config) -> list[str]:
         ("ruff.enabled", before.ruff_enabled, after.ruff_enabled),
         ("mypy.enabled", before.mypy.enabled, after.mypy.enabled),
         ("docs.enabled", before.docs.enabled, after.docs.enabled),
+        ("hook.on_edit", before.hook_on_edit, after.hook_on_edit),
+        ("git_workflow", before.git_workflow.mode != "off", after.git_workflow.mode != "off"),
         ("shellcheck.enabled", before.shellcheck_enabled, after.shellcheck_enabled),
     ):
         if was and not now:
             found.append(f"{label} 关闭")
+    if before.development_plans:
+        if not after.development_plans:
+            found.append(PLANS_DISABLED)
+        elif after.development_plans.git_tracked and not before.development_plans.git_tracked:
+            found.append("development_plans.git_tracked 允许跟踪")
     if DOCSTRING_MODES.index(after.docstrings) < DOCSTRING_MODES.index(before.docstrings):
         found.append(f"rules.docstrings 放宽为 {after.docstrings}")
     if SHELLCHECK_SEVERITIES.index(after.shellcheck_severity) < SHELLCHECK_SEVERITIES.index(before.shellcheck_severity):

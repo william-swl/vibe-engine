@@ -36,16 +36,20 @@ def in_work_tree(root: Path) -> bool:
     return ignored.returncode == 1
 
 
-def _source_files(config: Config, extensions: tuple[str, ...]) -> list[str] | None:
-    root = config.root
-    if config.staged_paths is not None:
-        return [name for name in config.staged_paths if name.endswith(extensions) and (root / name).is_file()]
+def _git_files(root: Path, *patterns: str) -> list[str] | None:
     if not in_work_tree(root):
         return None
-    listing = git(root, "ls-files", "-co", "--exclude-standard", "-z", "--", *(f"*{ext}" for ext in extensions))
-    if listing.returncode != 0:
+    listing = git(root, "ls-files", "-co", "--exclude-standard", "-z", "--", *patterns)
+    if listing.returncode:
         return None
-    return [name for name in listing.stdout.split("\0") if name and (root / name).is_file()]
+    return sorted({name for name in listing.stdout.split("\0") if name})
+
+
+def _source_files(config: Config, extensions: tuple[str, ...]) -> list[str] | None:
+    if config.staged_paths is not None:
+        return [name for name in config.staged_paths if name.endswith(extensions) and (config.root / name).is_file()]
+    listed = _git_files(config.root, *(f"*{ext}" for ext in extensions))
+    return None if listed is None else [name for name in listed if (config.root / name).is_file()]
 
 
 def _walk(root: Path, extensions: tuple[str, ...]) -> list[str]:
@@ -73,23 +77,20 @@ def discover(config: Config) -> dict[str, list[str]]:
     return found
 
 
-def python_stubs(config: Config) -> list[str]:
-    listed = _source_files(config, (".pyi",))
+def python_inputs(config: Config, extensions: tuple[str, ...] = (".py", ".pyi")) -> list[str]:
+    listed = _source_files(config, extensions)
     if listed is None:
-        listed = _walk(config.root, (".pyi",))
-    return [
-        rel for rel in listed
-        if config.in_paths(rel)
-        and not any(_skipped(part) for part in rel.split("/")[:-1])
-    ]
+        listed = _walk(config.root, extensions)
+    return [rel for rel in listed if not any(_skipped(part) for part in rel.split("/")[:-1])]
+
+
+def python_stubs(config: Config) -> list[str]:
+    return [rel for rel in python_inputs(config, (".pyi",)) if config.in_paths(rel)]
 
 
 def find_named(config: Config, names: tuple[str, ...], *, js: bool = False) -> list[str]:
     patterns = tuple(pattern for name in names for pattern in (name, f"*/{name}"))
-    listed = list(config.staged_paths) if config.staged_paths is not None else None
-    if listed is None and in_work_tree(config.root):
-        listing = git(config.root, "ls-files", "-co", "--exclude-standard", "-z", "--", *patterns)
-        listed = listing.stdout.split("\0") if listing.returncode == 0 else None
+    listed = list(config.staged_paths) if config.staged_paths is not None else _git_files(config.root, *patterns)
     if listed is None:
         listed = []
         for folder, folders, filenames in os.walk(config.root):
@@ -105,9 +106,9 @@ def find_named(config: Config, names: tuple[str, ...], *, js: bool = False) -> l
 def all_files(root: Path, staged_paths: tuple[str, ...] | None = None) -> list[str]:
     if staged_paths is not None:
         return [name for name in staged_paths if (root / name).is_file()]
-    listing = git(root, "ls-files", "-co", "--exclude-standard", "-z") if in_work_tree(root) else None
-    if listing is not None and listing.returncode == 0:
-        return sorted(name for name in listing.stdout.split("\0") if name and (root / name).is_file())
+    listed = _git_files(root)
+    if listed is not None:
+        return [name for name in listed if (root / name).is_file()]
     return sorted(_walk(root, ("",)))
 
 

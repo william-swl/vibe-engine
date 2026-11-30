@@ -22,9 +22,10 @@ class ShellLanguage(Language):
 
     def check(self, config: Config, files: list[str], graph: ImportGraph | None = None) -> Outcome:
         outcome = Outcome()
+        sources = {rel: text.split("\n") for rel, text in outcome.read_sources(config.root, files)}
+        files = list(sources)
         if not files:
             return outcome
-        sources = {rel: (config.root / rel).read_text(encoding="utf-8", errors="replace").split("\n") for rel in files}
         rules = []
         if config.comment_ban or config.no_suppression or config.docstrings == "ban":
             rules.append(COMMENT_RULE)

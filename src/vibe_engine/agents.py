@@ -47,7 +47,7 @@ TRUST_NOTE = "Codex 只在受信任的项目里读 .codex/hooks.json，并且要
 
 @dataclass(frozen=True)
 class HookState:
-    present: bool
+    present: bool | None
     command: str = ""
 
 
@@ -87,7 +87,10 @@ def command_source() -> str:
 def absolute_command(event: str = "stop") -> str:
     stable = Path.home() / ".local" / "bin" / "vibe-engine"
     found = shutil.which("vibe-engine")
-    executable = str(stable) if stable.exists() else found
+    try:
+        executable = str(stable) if stable.exists() else found
+    except OSError:
+        executable = found
     if executable:
         return f"{shlex.quote(executable)} hook {event}"
     return f"{shlex.quote(sys.executable)} -m vibe_engine.cli hook {event}"
@@ -99,17 +102,20 @@ def _is_ours(command: object, event: str = "Stop", command_word: str | None = No
 
 
 def _load(path: Path) -> dict | None:
-    if not path.exists():
-        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
 
 
 def hook_entries(path: Path, event: str, command_word: str | None = None, matcher: str | None = None) -> list[tuple[int, int, dict, dict]]:
-    data = _load(path) or {}
+    return _entries(_load(path) or {}, event, command_word, matcher)
+
+
+def _entries(data: dict, event: str, command_word: str | None = None, matcher: str | None = None) -> list[tuple[int, int, dict, dict]]:
     hooks = data.get("hooks")
     groups = hooks.get(event) if isinstance(hooks, dict) else None
     found = []
@@ -124,7 +130,10 @@ def hook_entries(path: Path, event: str, command_word: str | None = None, matche
 
 
 def hook_state(path: Path, event: str = "Stop") -> HookState:
-    entries = hook_entries(path, event)
+    data = _load(path)
+    if data is None:
+        return HookState(None)
+    entries = _entries(data, event)
     return HookState(True, entries[0][3]["command"]) if entries else HookState(False)
 
 
@@ -156,10 +165,10 @@ def ensure_hook(path: Path, agent: str, command: str, event: str = "Stop", dry_r
     data = _load(path)
     label = str(path)
     name = event
-    manual = f"{label} 无法解析或结构不对，没有修改；请手动加入 {name} 钩子：{command}"
+    manual = f"{label} 无法读取、无法解析或结构不对，没有修改；请手动加入 {name} 钩子：{command}"
     if data is None:
         return manual
-    entries = hook_entries(path, event, command_word, matcher if command_word else None)
+    entries = _entries(data, event, command_word, matcher if command_word else None)
     if entries:
         existing = entries[0][3]["command"]
         same = "已接入" if existing == command else f"已接入（命令是 {existing}，没有改）"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import codecs
 import io
 import re
 import tokenize
@@ -53,8 +54,23 @@ _DIRECTIVE = re.compile(
 )
 _FUNCTIONAL = re.compile(r"#\s*%%(?:\s.*)?|#\s*(?:end)?region\b.*|#:.*", re.IGNORECASE)
 _TYPE_COMMENT = re.compile(r"#\s*type:\s*(.+)")
-_ENCODING = re.compile(r"#.*coding[:=]")
+_ENCODING = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", re.ASCII)
 _NOT_CODE = (ast.Global, ast.Nonlocal)
+
+
+def _encoding_row(lines: list[str]) -> int | None:
+    for row, line in enumerate(lines[:2], 1):
+        cookie = _ENCODING.match(line)
+        if cookie:
+            try:
+                codecs.lookup(cookie.group(1))
+            except LookupError:
+                return None
+            return row
+        content = line.strip(" \t\f\r")
+        if content and not content.startswith("#"):
+            break
+    return None
 
 
 def _parses(text: str, mode: str) -> bool:
@@ -98,13 +114,11 @@ def comment_message(comment: str) -> str:
     return message_for(comment.lstrip("#").strip(), _is_dead_code)
 
 
-def _classify(comment: str, line: int, allowed: list) -> str | None:
-    if line == 1 and comment.startswith("#!"):
-        return None
-    if line <= 2 and _ENCODING.match(comment):
-        return None
-    if _SUPPRESSION.search(comment) or _TYPE_SUPPRESSION.match(comment):
+def _classify(comment: str, header: bool, allowed: list) -> str | None:
+    if _SUPPRESSION.search(comment) or _TYPE_SUPPRESSION.search(comment):
         return NO_SUPPRESSION
+    if header:
+        return None
     if _FUNCTIONAL.fullmatch(comment) or _is_directive(comment) or any(pattern.search(comment) for pattern in allowed):
         return None
     return COMMENT_BAN
@@ -115,13 +129,15 @@ def check(rel: str, text: str, lines: list[str], config: Config) -> list[Violati
     if not any(enabled.values()):
         return []
     allowed = [re.compile(pattern) for pattern in config.allow_comment_patterns]
+    encoding_row = _encoding_row(lines)
     found = []
     try:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
             if token.type != tokenize.COMMENT:
                 continue
             row = token.start[0]
-            rule = _classify(token.string, row, allowed)
+            header = row == encoding_row or (token.start == (1, 0) and token.string.startswith("#!"))
+            rule = _classify(token.string, header, allowed)
             if not rule or not enabled[rule]:
                 continue
             message = SUPPRESSION_MESSAGE if rule == NO_SUPPRESSION else comment_message(token.string)

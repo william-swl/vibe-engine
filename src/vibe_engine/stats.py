@@ -118,12 +118,11 @@ def attention(config, events: list[dict], *, by_agent: bool = False) -> dict:
 
     runs = [event for event in events if event.get("outcome") and event.get("gate", "hook") == "hook"]
     metrics, blocked = _attention_metrics(runs)
-    declared = [f"banned:{item.api}" for item in config.banned] + [f"boundary:{item.source}" for item in config.boundaries]
     stored = baseline.load(config.root)
-    carrying = {rule for (rule, _, _) in (stored or {})}
+    active = blocked | {rule for (rule, _, _) in (stored or {})}
     span = _days_between(runs[0].get("at", ""), runs[-1].get("at", "")) if runs else 0.0
     quiet = [] if span < STALE_DAYS else [
-        rule for rule in declared if rule not in blocked and not any(name == rule or name.startswith(rule + ".") for name in carrying)
+        name for name, ids in rules_verify.diagnostic_ids(config).items() if ids.isdisjoint(active)
     ]
     found = {**metrics, "quiet": quiet, "unproven": rules_verify.unproven(config), "span_days": round(span)}
     if by_agent:

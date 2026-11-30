@@ -164,7 +164,7 @@ vibe-engine fix [--rule 规则] [--path 路径] [--dry-run]
 
 - 调用 ruff 时一律加 `--no-unsafe-fixes`，目标仓开了 `unsafe-fixes` 也不会执行不安全的修复。
 - `--rule`、`--path` 限定范围；shellcheck 也只修选中的规则，并遵守配置的最低严重度。
-- `--dry-run` 只显示会运行什么。
+- `--dry-run` 只显示会运行什么。初次检查有工具错误时，试运行和正式修复都会报告错误、返回非零，并且不改文件。
 
 ## 基线
 
@@ -175,7 +175,7 @@ vibe-engine fix [--rule 规则] [--path 路径] [--dry-run]
 | `vibe-engine baseline --reset` | 整体重建，CI 的 `guard` 会拦住没有理由的增长 |
 | `vibe-engine guard --base origin/main` | CI 用：检查基线增长、未记录的放宽以及冻结路径改动 |
 
-原理见[基线只减不增](../concepts/baseline.md)。
+`--rule` 可以重复指定，但不能与 `--reset` 同用。原理见[基线只减不增](../concepts/baseline.md)。
 
 ## 规则
 

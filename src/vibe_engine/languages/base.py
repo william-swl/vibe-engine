@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..config import Config
@@ -15,6 +17,15 @@ class Outcome:
     violations: list[Violation] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
+
+    def read_sources(self, root: Path, files: list[str]) -> Iterator[tuple[str, str]]:
+        for relative in files:
+            try:
+                text = (root / relative).read_text(encoding="utf-8", errors="replace")
+            except OSError as error:
+                self.errors.append(f"无法读取源文件 {relative}：{error}")
+                continue
+            yield relative, text
 
 
 class Language:

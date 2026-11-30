@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from dataclasses import replace
 
 import pytest
@@ -7,7 +8,8 @@ from conftest import NO_RUFF
 
 from vibe_engine import baseline, languages
 from vibe_engine.config import KNOWN_LANGUAGES, LANGUAGE_EXTENSIONS, ConfigError, language_of, load_config
-from vibe_engine.files import discover, python_stubs
+from vibe_engine.files import all_files, discover, find_named, python_stubs
+from vibe_engine.runner import run_check
 
 RULE = '[[banned]]\napi = "print"\nwhy = "not collected"\ninstead = "use logging"\n'
 
@@ -59,6 +61,35 @@ def test_language_of_and_scope_follow_the_extension(repo):
     assert config.in_scope("src/a.py")
     assert not config.in_scope("src/a.rb")
     assert not config.in_scope("README.md")
+
+
+def test_unmerged_index_counts_each_working_file_once(repo):
+    repo.configure(NO_RUFF + RULE)
+    names = ("a.py", "a.pyi", "package.json")
+    for name in names:
+        repo.write(name, "1\n")
+    repo.commit_all()
+    repo.git("checkout", "-qb", "other")
+    for name in names:
+        repo.write(name, "2\n")
+    repo.commit_all("other changes")
+    repo.git("checkout", "-q", "main")
+    for name in names:
+        repo.write(name, "3\n")
+    repo.commit_all("main changes")
+    with pytest.raises(subprocess.CalledProcessError):
+        repo.git("merge", "other")
+    assert len(repo.git("ls-files", "--unmerged").splitlines()) == 9
+    repo.write("a.py", "print(1)\n")
+    config = load_config(repo.root)
+    assert discover(config)["python"] == ["a.py"]
+    assert python_stubs(config) == ["a.pyi"]
+    assert find_named(config, ("package.json",)) == ["package.json"]
+    assert all_files(repo.root) == ["a.py", "a.pyi", "engine.toml", "package.json"]
+    initial = run_check(config)
+    assert [item.rule for item in initial.new] == ["banned:print"]
+    baseline.save(repo.root, baseline.count(initial.new))
+    assert run_check(config).ok
 
 
 def test_discover_groups_files_by_language(repo):

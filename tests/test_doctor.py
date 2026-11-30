@@ -171,6 +171,20 @@ def test_commit_gate_distinguishes_shared_hook_from_active_hook(repo):
     assert not doctor.commit_gate(repo.root)["active"]
 
 
+@pytest.mark.parametrize(("command", "active"), [
+    ("exec sh scripts/vibe-engine.sh check --gate commit", True),
+    ("python -m vibe_engine.cli check --gate=commit", True),
+    ("# exec sh scripts/vibe-engine.sh check --gate commit", False),
+    ("exec sh scripts/vibe-engine.sh check --gate ci", False),
+    ("echo python -m vibe_engine.cli check --gate commit", False),
+])
+def test_commit_gate_recognizes_supported_entry_points(repo, command, active):
+    repo.git("init", "-q")
+    path = repo.write(".git/hooks/pre-commit", "#!/bin/sh\n" + command + "\n")
+    path.chmod(0o755)
+    assert doctor.commit_gate(repo.root)["active"] is active
+
+
 def test_commit_gate_detects_installed_pre_commit_framework(repo):
     from vibe_engine.scaffold import PRE_COMMIT_SNIPPET
 

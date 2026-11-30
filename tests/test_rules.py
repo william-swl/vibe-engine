@@ -47,6 +47,21 @@ def test_suppressions_are_reported_as_their_own_rule(repo):
     assert found(repo) == [("engine:no-suppression", "a.py", 1), ("engine:no-suppression", "a.py", 2)]
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("# coding: utf-8\n", []),
+    ("#!/usr/bin/env python\n# -*- coding: utf-8 -*-\n", []),
+    ("\n# vim: set fileencoding=utf-8 :\n", []),
+    ("value = 1\n# coding: utf-8\n", [(comments.COMMENT_BAN, "a.py", 2)]),
+    ("# decoding: 说明\n", [(comments.COMMENT_BAN, "a.py", 1)]),
+    ("# coding: utf-8 # noqa\n", [(comments.NO_SUPPRESSION, "a.py", 1)]),
+    ("x = 1  # coding: utf-8\n", [(comments.COMMENT_BAN, "a.py", 1)]),
+])
+def test_encoding_header_is_limited_to_valid_declarations(repo, text, expected):
+    repo.configure()
+    repo.write("a.py", text)
+    assert found(repo) == expected
+
+
 def test_allow_patterns_and_toggles(repo):
     repo.write("a.py", "# Copyright Example Corp\nx = 1  # stray\ny = 2  # noqa\n")
     repo.configure('[rules]\nallow_comment_patterns = ["Copyright"]\n' + NO_RUFF)

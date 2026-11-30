@@ -75,6 +75,40 @@ def test_init_keeps_other_hooks_is_repeatable_and_leaves_broken_files_alone(repo
     assert any("无法解析" in line for line in lines)
 
 
+def test_inaccessible_user_hooks_remain_unknown_and_unchanged(repo, homes, monkeypatch):
+    path = agents.user_hook_file(agents.CODEX)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"private")
+    monkeypatch.setattr(agents.shutil, "which", lambda *args, **kwargs: "/tools/vibe-engine")
+    read_text = Path.read_text
+    stat = Path.stat
+
+    def guarded_read(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError("protected hooks")
+        return read_text(self, *args, **kwargs)
+
+    def guarded_stat(self, *args, **kwargs):
+        if self in (path, homes / ".local/bin/vibe-engine"):
+            raise PermissionError("protected path")
+        return stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", guarded_read)
+    monkeypatch.setattr(Path, "stat", guarded_stat)
+    assert agents.absolute_command() == "/tools/vibe-engine hook stop"
+    assert agents.hook_state(path).present is None
+    assert any("无法读取" in line for line in agents.install_user((agents.CODEX,)))
+    assert path.read_bytes() == b"private"
+    assert codex_status.inspect(repo.root)["hooks"] == []
+    repo.configure(OFF)
+    config = load_config(repo.root)
+    lines = "\n".join(doctor.agent_lines(config))
+    assert "无法确认 codex 的用户级钩子" in lines and "没有任何钩子" not in lines
+    assert doctor.diagnose(config)["gates"]["hook"]["status"] == "unknown"
+    scaffold.init(repo.root, agents=(agents.CODEX,))
+    assert agents.hook_state(repo.root / agents.HOOK_FILES[agents.CODEX]).present
+
+
 def test_install_hooks_writes_user_level_files_with_an_absolute_command(repo, homes):
     stable = homes / ".local" / "bin" / "vibe-engine"
     stable.parent.mkdir(parents=True)

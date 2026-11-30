@@ -189,6 +189,7 @@ class Mypy:
     targets: tuple[str, ...] = ()
     gates: tuple[str, ...] = DEFAULT_COMMAND_GATES
     timeout: int = 300
+    targets_from_paths: bool = False
 
     def covers(self, path: str) -> bool:
         return any(under(path, target) for target in self.targets)
@@ -535,7 +536,10 @@ class Shared:
 
 def shared_path(ref: str, root: Path) -> Path:
     if ref.startswith(PRESET_PREFIX):
-        return PRESET_DIR / f"{ref[len(PRESET_PREFIX):]}.toml"
+        name = ref[len(PRESET_PREFIX):]
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+            raise ConfigError(f"无效的内置预设名称：{ref}")
+        return PRESET_DIR / f"{name}.toml"
     path = Path(ref).expanduser()
     return path if path.is_absolute() else root / path
 
@@ -607,7 +611,7 @@ def _mypy(table: dict, paths: tuple[str, ...], languages: tuple[str, ...]) -> My
     timeout = table.get("timeout", 300)
     if type(timeout) is not int or timeout < 1:
         raise ConfigError("[mypy] timeout 必须是正整数秒数")
-    return Mypy(enabled, command, tuple(Path(value).as_posix() for value in targets), gates, timeout)
+    return Mypy(enabled, command, tuple(Path(value).as_posix() for value in targets), gates, timeout, targets_from_paths="targets" not in table)
 
 
 def _docs(table: dict) -> Docs:
@@ -734,12 +738,14 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
     shared = [_shared(ref, root, languages, reader) for ref in extends]
     banned_by_scope: dict[tuple, BannedApi] = {}
     boundaries_by_scope: dict[tuple, Boundary] = {}
+    guidance_by_rule: dict[str, Guidance] = {}
     for part in shared:
         for item in part.banned:
             banned_by_scope.setdefault(item.scope, item)
         for item in part.boundaries:
             boundaries_by_scope.setdefault(item.scope, item)
-    guidance_by_rule = {item.rule: item for part in shared for item in part.guidance}
+        for guide in part.guidance:
+            guidance_by_rule.setdefault(guide.rule, guide)
     own_banned = {item.scope for item in banned}
     own_boundaries = {item.scope for item in boundaries}
     own_guidance = {item.rule for item in guidance}

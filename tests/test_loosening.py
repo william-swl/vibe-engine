@@ -93,6 +93,19 @@ def test_tightening_is_not_loosening():
     assert changed(BASE, stricter) == []
 
 
+@pytest.mark.parametrize("old,new,label", [
+    ('[git_workflow]\nmode="pr"', '', 'git_workflow 关闭'),
+    ('[git_workflow]\nmode="pr"', '[git_workflow]\nmode="local"', None),
+    ('[development_plans]', '[development_plans]\nenabled=false', 'development_plans.enabled 关闭'),
+    ('[development_plans]', '', 'development_plans.enabled 关闭'),
+    ('[development_plans]', '[development_plans]\ngit_tracked=true', 'development_plans.git_tracked 允许跟踪'),
+    ('[development_plans]', '[development_plans]\ndirectory="new"', None),
+    ('', '[hook]\non_edit=false', 'hook.on_edit 关闭'),
+])
+def test_workflow_transitions(old, new, label):
+    assert changed(old, new) == ([label] if label else [])
+
+
 def test_a_new_loosened_record_covers_the_item():
     before = cfg(BASE)
     after = cfg(BASE.replace("comment_ban = true", "comment_ban = false") + '\n[[loosened]]\nwhat = "rules.comment_ban 关闭"\nwhy = "tests"\ndate = "2026-12-01"\n')

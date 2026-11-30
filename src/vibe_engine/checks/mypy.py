@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from ..config import Config, under
+from ..files import python_inputs
 from ..model import Violation
 
 PREFIX = "mypy:"
@@ -73,9 +74,10 @@ def _run(config: Config, env: dict[str, str], argv: list[str]) -> subprocess.Com
 def check(
     config: Config, files: set[str], env: dict[str, str], snapshot: bool,
 ) -> tuple[list[Violation], str | None, list[str]]:
-    if not files:
+    sources = files if config.mypy.targets_from_paths else python_inputs(config)
+    targets = [name for name in config.mypy.targets if any(under(path, name) for path in sources)]
+    if not targets:
         return [], None, []
-    targets = [name for name in config.mypy.targets if any(under(path, name) for path in files)]
     argv = list(command(config))
     if snapshot:
         argv += ["--cache-dir", os.devnull]

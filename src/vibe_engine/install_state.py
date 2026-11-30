@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import stat
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -137,15 +138,20 @@ def target(root: Path, key: str) -> Path | None:
 
 
 @contextmanager
-def locked(root: Path) -> Iterator[None]:
+def locked(root: Path, *, deadline: float = 0) -> Iterator[None]:
     if not root.is_dir():
         raise ConfigError(f"找不到项目目录：{root}")
     handle = os.open(root, os.O_RDONLY)
     try:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ConfigError("项目接入、卸载或基线记录正在进行，请稍后重试。") from exc
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ConfigError("另一个项目操作正在进行，请稍后重试。") from exc
+                time.sleep(min(0.05, remaining))
         yield
     finally:
         os.close(handle)

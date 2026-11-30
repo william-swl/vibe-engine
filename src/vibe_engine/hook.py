@@ -149,7 +149,7 @@ def tampering(root: Path, guarded: dict | None, config: Config, before: Config |
             was = _totals(baseline.parse(base_text), None)
         except ConfigError:
             was = Counter()
-        for (rule, fingerprint), amount in sorted(_totals(now, before).items()):
+        for (rule, fingerprint), amount in sorted(_totals(now, before, after=config).items()):
             previous = was.get((rule, fingerprint), 0)
             if amount > previous and not _may_grow(rule, before, config, set()):
                 grown.append(f"[{rule}] {previous} → {amount} 处：{fingerprint}")
@@ -506,7 +506,7 @@ def stop(raw: str) -> int:
         if linter_paths else ""
     )
     frozen = freeze.violations(frozen_paths, *((before, config) if before is not None else (config,)))
-    misplaced_plans = development_plans.violations(config, frozen_paths)
+    misplaced_plans = development_plans.violations(loosening.plan_config(before, config), frozen_paths)
     editable = (changed or set()) - {item.path for item in frozen}
     try:
         if config.hook_autofix and editable:

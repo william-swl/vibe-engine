@@ -102,6 +102,7 @@ def test_guard_allows_the_backlog_of_a_newly_added_rule(repo):
     cli(repo, "rule", "ban", "print", "--why", "stdout is not collected", "--instead", "use logging")
     cli(repo, "baseline", "--rule", "banned:print")
     assert run_guard(repo.root, "main")[0]
+    assert hook.stop(_stop(repo.root)) == 0
     repo.commit_all("adopt rule")
     repo.write("b.py", 'print("more")\n')
     cli(repo, "baseline", "--reset")
@@ -120,12 +121,14 @@ def test_guard_allows_baseline_growth_only_in_the_new_scope_of_a_ban(repo):
     assert cli(repo, "baseline", "--rule", "banned:print") == 0
     assert cli(repo, "check", "--gate", "ci") == 0
     assert run_guard(repo.root, "main")[0]
+    assert hook.stop(_stop(repo.root)) == 0
 
     repo.write("b/new.py", 'print("legacy")\n')
     assert cli(repo, "baseline", "--rule", "banned:print") == 0
     ok, lines = run_guard(repo.root, "main")
     assert not ok
     assert any('0 → 1 处：print("legacy")' in line for line in lines)
+    assert hook.stop(_stop(repo.root)) == hook.BLOCK
 
 
 def test_guard_blocks_ruff_growth_unless_ruff_itself_was_upgraded(repo):

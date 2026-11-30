@@ -111,6 +111,8 @@ run = "npm run typecheck"
 | `on_edit` | 改完单文件立即检查（仅 Claude Code） | `true` |
 | `receipt` | 通过时的回执输出：`"changes"`、`"always"`、`"never"` | `"changes"` |
 
+从开启切换为关闭 `on_edit` 时需要一条 `[[loosened]]` 记录；收工检查仍会运行。
+
 ## `[git_workflow]`
 
 ```toml
@@ -125,6 +127,8 @@ base = "main"
 | `mode` | `off` | `local` 先验证并合入本地基准。`pr` 交付功能分支并通过 GitHub PR 合并。`off` 关闭工作流限制。 |
 | `remote` | `origin` | 已配置的 Git 远程名。 |
 | `base` | `main` | 基准分支名，如 `release/next`。 |
+
+已启用工作流切换为 `off` 时须用 `[[loosened]]` 记录原因；在 `pr` 和 `local` 两种交付方式间切换不要求此记录。
 
 首次启用时运行 `vibe-engine init` 接入当前克隆。已安装的钩子会读取最新模式。更改基准分支后，还需核对已有 GitHub Actions 的 push 触发分支。`init` 保留已有工作流。见 [Git 工作流命令](commands.md#git-工作流)。
 
@@ -145,6 +149,8 @@ git_tracked = false
 | `git_tracked` | `false` | `false` 自动将目录加入根目录 `.gitignore`。`true` 允许开发计划进入版本管理。 |
 
 Agent 在会话开始时收到约定，并根据内容判断要写的文件是否属于开发计划。保存计划时，第一行使用 `<!-- vibe-engine: development-plan -->`。Claude Code 的受支持写入工具会在落盘前拦截放错位置的带标记文件。收工钩子也会检查本轮 Git 可见的带标记文件。文件名可自由选择。识别依赖 Agent 加上标记，且钩子只检查它能观察到的文件。
+
+停用已有约定（含移除配置表）或将私有计划改为允许跟踪，需要 `[[loosened]]` 说明原因。停用未留痕时，收工和 CI `guard` 仍按原约定检查本轮 Git 可见的计划；已记录的停用即时生效。变更目录不需留痕，检查采用新目录，不要求计划同时位于新旧两处。
 
 运行 `vibe-engine init` 安装钩子并同步 Git 忽略设置。更改目录或切换到 `git_tracked = true` 后，再运行一次 `init` 同步忽略规则。更换目录时保留旧目录的忽略规则，以保护留在原处的计划。切换到 `true` 时只移除 Vibe Engine 为当前目录添加的规则。已有的用户规则会保留，冲突时会报告。将目录改为不跟踪时，需要先处理已经跟踪的文件及其历史。
 

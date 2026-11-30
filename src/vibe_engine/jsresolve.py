@@ -53,6 +53,10 @@ def _join(folder: str, target: str) -> str:
     return posixpath.normpath(posixpath.join(folder, target))
 
 
+def _in_repo(path: str) -> bool:
+    return not posixpath.isabs(path) and path != ".." and not path.startswith("../")
+
+
 def _export_entries(value: object) -> list[str]:
     if isinstance(value, str):
         return [value]
@@ -82,10 +86,8 @@ class Resolver:
                 folder = posixpath.dirname(rel) or "."
                 self.packages[name] = folder
                 entries = (*_export_entries(manifest.get("exports")), manifest.get("module"), manifest.get("main"))
-                self.package_entries[folder] = tuple(
-                    _join(folder, entry) for entry in entries
-                    if isinstance(entry, str) and entry and not entry.startswith("/") and under(_join(folder, entry), folder)
-                )
+                paths = (_join(folder, entry) for entry in entries if isinstance(entry, str) and entry)
+                self.package_entries[folder] = tuple(path for path in paths if _in_repo(path) and under(path, folder))
 
     def graph_targets(self, spec: str, rel: str) -> list[str]:
         targets = self.targets(spec, rel)
@@ -146,7 +148,8 @@ class Resolver:
 
     def targets(self, spec: str, rel: str) -> list[str]:
         if spec.startswith("."):
-            return [_join(posixpath.dirname(rel) or ".", spec)]
+            path = _join(posixpath.dirname(rel) or ".", spec)
+            return [path] if _in_repo(path) else []
         found: list[str] = []
         aliases = self.aliases(rel)
         if aliases is not None:
@@ -162,17 +165,19 @@ class Resolver:
                 captured = spec[len(prefix) : len(spec) - len(suffix)] if "*" in pattern else ""
                 base = aliases.base if aliases.base is not None else aliases.paths_dir
                 found += [_join(base, target.replace("*", captured)) for target in aliases.paths[pattern]]
-            elif aliases.base is not None and self._exists(_join(aliases.base, spec)):
-                found.append(_join(aliases.base, spec))
+            elif aliases.base is not None:
+                path = _join(aliases.base, spec)
+                if _in_repo(path) and self._exists(path):
+                    found.append(path)
         for name in sorted(self.packages, key=len, reverse=True):
             if spec == name or spec.startswith(name + "/"):
                 found.append(_join(self.packages[name], spec[len(name) + 1 :] or "."))
                 break
-        return [path for path in found if not path.startswith("..")]
+        return [path for path in found if _in_repo(path)]
 
 
 def crosses(resolver: Resolver, spec: str, rel: str, forbidden: str) -> bool:
-    if spec == forbidden or spec.startswith(forbidden + "/"):
+    if not spec.startswith(".") and (spec == forbidden or spec.startswith(forbidden + "/")):
         return True
     folder = resolver.directory(forbidden)
     return any(under(path, folder) for path in resolver.targets(spec, rel))

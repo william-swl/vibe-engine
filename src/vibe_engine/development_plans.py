@@ -24,7 +24,7 @@ def instructions(plans: DevelopmentPlans) -> str:
 
 
 def _marked(text: object) -> bool:
-    return isinstance(text, str) and text.removeprefix("﻿").lstrip().partition("\n")[0].rstrip() == MARKER
+    return isinstance(text, str) and text.removeprefix("\ufeff").lstrip().partition("\n")[0].rstrip() == MARKER
 
 
 def is_plan(path: Path, fields: dict, root: Path) -> bool:

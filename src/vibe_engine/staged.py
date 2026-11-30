@@ -128,6 +128,16 @@ def workspace_warnings(root: Path) -> list[str]:
     return [warning]
 
 
+def _index_relative(path: Path, git_root: Path) -> Path | None:
+    if path.is_relative_to(git_root):
+        return path.relative_to(git_root)
+    for ancestor in (*reversed(path.parents), path):
+        resolved = ancestor.resolve()
+        if resolved.is_relative_to(git_root):
+            return resolved.relative_to(git_root) / path.relative_to(ancestor)
+    return None
+
+
 @contextmanager
 def snapshot(root: Path, config: Config | None) -> Iterator[Exported]:
     found = Exported()
@@ -164,10 +174,12 @@ def snapshot(root: Path, config: Config | None) -> Iterator[Exported]:
             shutil.copyfile(root / BASELINE_NAME, ledger)
 
         def read_shared(ref: str, _: Path) -> str | None:
-            original = Path(os.path.abspath(shared_path(ref, root)))
-            if ref.startswith(PRESET_PREFIX) or not original.is_relative_to(git_root):
+            if ref.startswith(PRESET_PREFIX):
                 return _read_shared(ref, root)
-            exported_path = folder / original.relative_to(git_root)
+            relative = _index_relative(Path(os.path.abspath(shared_path(ref, root))), git_root)
+            if relative is None:
+                return _read_shared(ref, root)
+            exported_path = folder / relative
             return exported_path.read_text(encoding="utf-8") if exported_path.is_file() else None
 
         if (inner / CONFIG_NAME).is_file():

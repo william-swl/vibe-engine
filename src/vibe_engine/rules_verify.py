@@ -120,6 +120,19 @@ def verify(config: Config) -> list[Failure]:
     return found
 
 
+def diagnostic_ids(config: Config) -> dict[str, set[str]]:
+    ids: dict[str, set[str]] = {}
+    for ban in config.banned:
+        name = _name(ban)
+        members = ids.setdefault(name, {name})
+        if ban.form == "import":
+            members.update(f"{name}.{member}" for member in ban.names)
+    for boundary in config.boundaries:
+        name = _name(boundary)
+        ids[name] = {name}
+    return ids
+
+
 def unproven(config: Config) -> list[str]:
     rules: tuple[BannedApi | Boundary, ...] = (*config.banned, *config.boundaries)
     return [_name(item) for item in rules if not item.bad]

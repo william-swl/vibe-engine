@@ -74,6 +74,39 @@ def test_rule_ban_shared_writes_the_shared_file_and_wires_extends(repo, capsys):
     assert cli(repo, "rule", "ban", "x.y", "--why", "a", "--instead", "b", "--shared", "preset:test-integrity") == 2
 
 
+def test_boundary_cli_recognizes_existing_scopes_across_sources(repo):
+    path = repo.configure()
+    args = ("rule", "boundary", "app.ui", "--why", "layers", "--instead", "service")
+    assert cli(repo, *args, "--forbid", "app.db", "--forbid", "app.io", "--shared", "rules.toml") == 0
+    before = path.read_bytes()
+    assert cli(repo, *args, "--forbid", "app.io", "--forbid", "app.db") == 0
+    assert path.read_bytes() == before
+    assert cli(repo, *args, "--forbid", "app.io") == 0
+    after = path.read_bytes()
+    assert cli(repo, *args, "--forbid", "app.io") == 0
+    assert path.read_bytes() == after
+    assert len(load_config(repo.root).boundaries) == 2
+
+
+def test_shared_guidance_respects_source_order_and_local_overrides(repo):
+    guidance = '[[guidance]]\nrule = "ruff:F401"\ninstead = "{}"\n'
+    for name in ("first", "second"):
+        repo.write(f"{name}.toml", guidance.format(name))
+    for first, second in (("first", "second"), ("second", "first")):
+        text = f'extends = ["{first}.toml", "{second}.toml"]\n'
+        repo.configure(text)
+        assert [item.instead for item in load_config(repo.root).guidance] == [first]
+        repo.configure(text + guidance.format("local"))
+        assert [item.instead for item in load_config(repo.root).guidance] == ["local"]
+
+
+@pytest.mark.parametrize("name", ["", "nested/manifest", "test integrity"])
+def test_preset_reference_requires_a_packaged_name(repo, name):
+    repo.configure(f'extends = ["preset:{name}"]\n')
+    with pytest.raises(ConfigError, match="内置预设名称"):
+        load_config(repo.root)
+
+
 def test_the_rules_table_shows_where_a_rule_comes_from(repo):
     repo.configure('extends = ["preset:test-integrity"]\n' + NO_RUFF)
     rows = {row.rule: row for row in rules_table.build(load_config(repo.root))}

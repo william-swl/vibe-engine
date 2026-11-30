@@ -92,6 +92,37 @@ def test_stop_hook_catches_a_marked_plan_written_without_a_file_tool(repo, monke
     assert "engine:development-plan" in capsys.readouterr().err
 
 
+def test_gate_uses_the_new_plan_directory_on_migration(repo, monkeypatch):
+    from vibe_engine.guard import run_guard
+
+    repo.configure('development_plans = { directory = "old", git_tracked = true }')
+    repo.write("old/notes.md", PLAN)
+    repo.commit_all()
+    assert hook(repo, monkeypatch, "UserPromptSubmit", "prompt") == 0
+    repo.configure('development_plans = { directory = "new", git_tracked = true }')
+    (repo.root / "old").rename(repo.root / "new")
+    assert hook(repo, monkeypatch, "Stop", "stop") == 0
+    assert run_guard(repo.root, "HEAD")[0]
+
+
+def test_removing_plan_policy_requires_a_new_record(repo, monkeypatch, capsys):
+    from vibe_engine.guard import run_guard
+
+    repo.configure('[development_plans]')
+    repo.commit_all()
+    assert hook(repo, monkeypatch, "UserPromptSubmit", "prompt") == 0
+    repo.configure('')
+    repo.write("docs/notes.md", PLAN)
+    assert hook(repo, monkeypatch, "Stop", "stop") == 2
+    error = capsys.readouterr().err
+    assert 'development_plans.enabled 关闭' in error and 'engine:development-plan' in error
+    valid, lines = run_guard(repo.root, "HEAD")
+    assert not valid and any('engine:development-plan' in line for line in lines)
+    repo.configure('[[loosened]]\nwhat="development_plans.enabled 关闭"\nwhy="计划已迁移至共享文档"\ndate="2026-11-30"\n')
+    assert run_guard(repo.root, "HEAD")[0]
+    assert hook(repo, monkeypatch, "Stop", "stop") == 0
+
+
 @pytest.mark.parametrize("directory", ["../private", "/private", ".git/notes", "docs/*", "docs//notes"])
 def test_rejects_unsafe_directory_settings(repo, directory):
     repo.configure(f"[development_plans]\ndirectory = {json.dumps(directory)}\n")
@@ -105,6 +136,10 @@ def test_repo_root_alias_still_requires_the_configured_directory(repo, monkeypat
     (repo.root / "docs").symlink_to(repo.root / "internal", target_is_directory=True)
     alias = repo.root.with_name(repo.root.name + "-alias")
     alias.symlink_to(repo.root, target_is_directory=True)
+    (repo.root / "old.md").write_bytes(PLAN.encode("utf-8-sig"))
+    assert hook(repo, monkeypatch, "PreToolUse", "prepare", cwd=str(alias), tool_input={
+        "file_path": "old.md", "old_string": "Checkout", "new_string": "Release",
+    }) == 2
     assert hook(repo, monkeypatch, "PreToolUse", "prepare", cwd=str(alias), tool_input={
         "file_path": "internal/notes.md", "content": PLAN,
     }) == 0

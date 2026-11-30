@@ -63,8 +63,10 @@ def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | N
         return None
     if key in state.HOOKS:
         agent = next(name for name, path in agents.HOOK_FILES.items() if path == key)
-        return state.remove_hooks(current, {}, agents.project_groups(agent), description=False)
+        return state.remove_hooks(current, {}, agents.project_groups(agent), description=agent == agents.CODEX)
     if key in (state.SHARED_HOOK, state.LOCAL_HOOK) and current.text == scaffold.GIT_HOOK:
+        return None
+    if key in (state.SHARED_COMMIT_MSG, state.LOCAL_COMMIT_MSG) and current.text == scaffold._template("commit-msg"):
         return None
     if key in (state.SHARED_PRE_PUSH, state.LOCAL_PRE_PUSH) and current.text == scaffold.PRE_PUSH_HOOK:
         return None

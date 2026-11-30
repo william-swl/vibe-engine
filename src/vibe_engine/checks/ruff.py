@@ -27,7 +27,9 @@ def check(config: Config, sources: dict[str, list[str]]) -> tuple[list[Violation
 
 def _check(config: Config, sources: dict[str, list[str]], paths: list[str]) -> tuple[list[Violation], str | None]:
     command = [sys.executable, "-m", "ruff", "check", "--output-format", "json", "--exit-zero", "--force-exclude", "--no-fix"]
-    if config.ruff_select is not None:
+    if config.ruff_select == ():
+        command += ["--config", "lint.select=[]"]
+    elif config.ruff_select is not None:
         command += ["--select", ",".join(config.ruff_select)]
     if config.ruff_extend_select:
         command += ["--extend-select", ",".join(config.ruff_extend_select)]

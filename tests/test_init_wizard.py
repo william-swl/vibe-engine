@@ -281,10 +281,11 @@ def test_project_workflow_docs_and_installation_choices_roundtrip(repo, monkeypa
     data["env"] = {"EXISTING_SETTING": "preserved"}
     settings.write_text(json.dumps(data))
     keys = ENTER + " " + DOWN * 4 + " " + ENTER * 2 + " " + ENTER
-    with _keys(monkeypatch, keys, "y"):
+    with _keys(monkeypatch, keys, "本仓交由团队流程管理", "y"):
         assert main(["init", "--root", str(repo.root), "--no-commands"]) == 0
     config = load_config(repo.root)
     assert config.git_workflow.mode == "off" and config.development_plans is None
+    assert {item.what for item in config.loosened} >= {"git_workflow 关闭", "development_plans.enabled 关闭"}
     assert config.init_agents == () and not push.exists()
     assert "/notes/plans/" in ignore.read_text()
     assert json.loads(settings.read_text()) == {"env": {"EXISTING_SETTING": "preserved"}}
@@ -328,7 +329,7 @@ def test_conflicting_plan_tracking_leaves_the_existing_choices_in_place(repo, mo
     ignore.write_text(ignore.read_text() + "/internal/**\n")
     original_config, original_ignore = config.read_bytes(), ignore.read_bytes()
 
-    with _keys(monkeypatch, ENTER + DOWN * 6 + " " + ENTER * 3, "y"):
+    with _keys(monkeypatch, ENTER + DOWN * 6 + " " + ENTER * 3, "团队共享计划", "y"):
         assert _init(repo, "--no-commands") == 2
     assert "Git 忽略规则与 git_tracked 冲突" in capsys.readouterr().err
     assert config.read_bytes() == original_config and ignore.read_bytes() == original_ignore

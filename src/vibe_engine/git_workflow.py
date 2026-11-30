@@ -4,12 +4,14 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
+from .agents import PREPARE_TIMEOUT
 from .config import Config, ConfigError, GitWorkflow, load_config
 from .files import git, write_atomic
 from .guard import run_guard
@@ -18,6 +20,7 @@ from .report import render
 from .runner import command_env, run_check
 
 NETWORK_TIMEOUT = 30
+PREPARE_BUDGET = PREPARE_TIMEOUT - 5
 
 
 def _run(root: Path, *args: str) -> str:
@@ -27,7 +30,7 @@ def _run(root: Path, *args: str) -> str:
     return result.stdout.rstrip("\n")
 
 
-def _network(root: Path, *args: str, timeout: int = NETWORK_TIMEOUT) -> str:
+def _network(root: Path, *args: str, timeout: float = NETWORK_TIMEOUT) -> str:
     try:
         result = subprocess.run(args, cwd=root, env=command_env({"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}),
                                 capture_output=True, text=True, errors="replace", timeout=timeout, check=False)
@@ -68,9 +71,9 @@ def _ancestor(root: Path, older: str, newer: str) -> bool:
     return result.returncode == 0
 
 
-def _fetch(root: Path, policy: GitWorkflow) -> str:
+def _fetch(root: Path, policy: GitWorkflow, *, timeout: float = NETWORK_TIMEOUT) -> str:
     _network(root, "git", "fetch", "--no-tags", "--no-write-fetch-head", "--", policy.remote,
-             f"+{policy.base_ref}:{policy.remote_ref}")
+             f"+{policy.base_ref}:{policy.remote_ref}", timeout=timeout)
     commit = _sha(root, policy.remote_ref)
     if commit is None:
         raise ConfigError(f"没有取得 {policy.remote}/{policy.base}。")
@@ -127,9 +130,9 @@ def _sync_base(root: Path, policy: GitWorkflow, remote: str, *, other_worktree: 
 
 
 @contextmanager
-def _operation(root: Path) -> Iterator[None]:
+def _operation(root: Path, *, deadline: float = 0) -> Iterator[None]:
     common = Path(_run(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    with locked(common):
+    with locked(common, deadline=deadline):
         yield
 
 
@@ -160,7 +163,13 @@ def start(config: Config, name: str) -> int:
 
 
 def prepare(config: Config, session: str) -> None:
+    deadline = time.monotonic() + PREPARE_BUDGET
     root, policy = _layout(config)
+    with _operation(root, deadline=deadline):
+        _prepare(root, policy, session, deadline)
+
+
+def _prepare(root: Path, policy: GitWorkflow, session: str, deadline: float) -> None:
     _idle(root)
     branch = _branch(root)
     if branch == policy.base_ref:
@@ -187,7 +196,10 @@ def prepare(config: Config, session: str) -> None:
             base = previous.get("base")
             if isinstance(base, str) and _is_sha(base) and _sha(root, base) and _ancestor(root, base, head):
                 return
-    remote = _fetch(root, policy)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ConfigError("等待 Git 准备检查超时，请重试。")
+    remote = _fetch(root, policy, timeout=min(NETWORK_TIMEOUT, remaining))
     if not _ancestor(root, remote, head):
         raise ConfigError(f"当前分支未包含 {policy.remote}/{policy.base}（{remote}）。请先集成基准或从它新建分支。")
     if session and birth:

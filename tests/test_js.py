@@ -16,6 +16,17 @@ from vibe_engine.runner import collect, run_check
 JS = 'languages = ["js"]\n'
 
 
+def test_root_package_entries_and_relative_imports_use_repository_paths(repo):
+    repo.configure(JS)
+    repo.write("package.json", json.dumps({"name": "workspace", "module": "../other/index.js", "main": "./index.js"}))
+    resolver = jsresolve.Resolver(load_config(repo.root))
+    assert resolver.graph_targets("workspace", "src/app.ts") == ["index.js", "index"]
+    assert resolver.targets("../common.ts", "src/app.ts") == ["common.ts"]
+    assert resolver.targets("./..", "app.ts") == []
+    assert not jsresolve.crosses(resolver, "../other", "app.ts", "workspace")
+    assert not jsresolve.crosses(resolver, "./../other", "app.ts", ".")
+
+
 def violations_in(repo):
     violations, errors, _ = collect(load_config(repo.root))
     assert errors == []

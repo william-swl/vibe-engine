@@ -185,6 +185,58 @@ def test_mypy_stubs_and_diagnostics_outside_scope(repo):
     assert not result.errors
 
 
+@pytest.mark.parametrize("targets", [["scripts"], ["src", "scripts/tool.pyi"]])
+def test_mypy_runs_explicit_targets_independently_of_diagnostic_scope(repo, targets, monkeypatch):
+    repo.configure('paths = ["src"]\n[ruff]\nenabled = false\n[mypy]\nenabled = true\n'
+                   + f'targets = {json.dumps(targets)}\n')
+    repo.write("src/app.py", GOOD)
+    repo.write("scripts/tool.pyi", GOOD)
+    calls = []
+
+    def run(config, env, argv):
+        calls.append(argv[argv.index("--") + 1:])
+        report = json.dumps(dict(file="scripts/tool.pyi", line=1, severity="error", message="type", code="misc"))
+        return subprocess.CompletedProcess(argv, 1, report, "")
+
+    monkeypatch.setattr(mypy, "_run", run)
+    result = run_check(load_config(repo.root), "ci")
+    assert result.ok and calls == [targets]
+
+
+@pytest.mark.parametrize("targets", ["", 'targets = ["src", "web"]\n'])
+def test_mypy_empty_targets_skip_non_python_directories(repo, monkeypatch, targets):
+    repo.configure('paths = ["src", "web"]\n[ruff]\nenabled = false\n[mypy]\nenabled = true\n' + targets)
+    repo.write("web/app.js", "const app = 1;\n")
+    calls = []
+
+    def run(config, env, argv):
+        calls.append(argv[argv.index("--") + 1:])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(mypy, "_run", run)
+    assert run_check(load_config(repo.root), "ci").ok and calls == []
+    repo.write("src/app.py", GOOD)
+    assert run_check(load_config(repo.root), "ci").ok and calls == [["src"]]
+
+
+def test_mypy_uses_indexed_inputs_for_explicit_targets_in_partial_commits(repo, monkeypatch):
+    repo.configure('paths = ["src"]\n[ruff]\nenabled = false\n[mypy]\nenabled = true\ntargets = ["scripts"]\n')
+    repo.write("src/app.py", GOOD)
+    repo.commit_all()
+    stub = repo.write("scripts/library.pyi", GOOD)
+    calls = []
+
+    def run(config, env, argv):
+        calls.append((argv[argv.index("--") + 1:], (config.root / "scripts/library.pyi").read_text()))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(mypy, "_run", run)
+    assert cli(repo, "check", "--gate", "commit") == 0 and calls == []
+    repo.git("add", "scripts/library.pyi")
+    stub.unlink()
+    assert cli(repo, "check", "--gate", "commit") == 0 and calls == [(["scripts"], GOOD)]
+
+
 def test_mypy_json_output_can_include_an_unused_config_note(repo):
     configure(repo, fake(repo, 'print("mypy.ini: note: unused section(s): [mypy-missing.*]")\n'), 'targets = ["a.py"]')
     repo.write("a.py", GOOD)

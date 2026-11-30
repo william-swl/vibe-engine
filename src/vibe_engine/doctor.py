@@ -62,7 +62,13 @@ def _item(level: str, title: str, detail: str = "", command: str = "") -> dict[s
     return {"level": level, "title": title, "detail": detail, "command": command}
 
 
-_COMMIT_CHECK = re.compile(r"(?:exec[ \t]+)?(?:[^ \t]*/)?vibe-engine[ \t]+check[ \t]+--gate(?:[ \t]+|=)commit(?:[ \t]+#.*)?")
+_COMMIT_CHECK = re.compile(
+    r"(?:exec[ \t]+)?(?:"
+    r"(?:[^# \t]*/)?vibe-engine|"
+    r"(?:sh[ \t]+)?(?:\./)?scripts/vibe-engine\.sh|"
+    r"(?:[^# \t]*/)?python(?:3(?:\.\d+)?)?[ \t]+-m[ \t]+vibe_engine\.cli"
+    r")[ \t]+check[ \t]+--gate(?:[ \t]+|=)commit(?:[ \t]+#.*)?"
+)
 
 
 def _direct_commit(text: str) -> bool:
@@ -123,6 +129,10 @@ def commit_gate(root: Path) -> dict:
 def _agent_notes(hooks: list[dict]) -> list[dict[str, str]]:
     found = []
     for agent in agents.AGENTS:
+        for row in hooks:
+            if row["agent"] == agent and row["event"] == "Stop" and row["present"] is None:
+                scope = "用户" if row["scope"] == "user" else "项目"
+                found.append(_item("warning", f"无法确认 {agent} 的{scope}级钩子", "请检查钩子文件的读取权限和 JSON 格式。"))
         present = [row for row in hooks if row["agent"] == agent and row["present"]]
         stops = [row for row in present if row["event"] == "Stop"]
         if not stops:
@@ -134,7 +144,7 @@ def _agent_notes(hooks: list[dict]) -> list[dict[str, str]]:
             found.append(_item("warning", f"{agent} 缺 SessionStart 钩子", "开工时无法看到规则摘要，可重新运行 init 或 install-hooks 补上。"))
         if len(stops) > 1:
             found.append(_item("warning", f"{agent} 的项目级和用户级钩子都在，收工时会各运行一次，留一个就够"))
-    if not any(row["event"] == "Stop" and row["present"] for row in hooks):
+    if all(row["present"] is False for row in hooks if row["event"] == "Stop"):
         found.append(_item("warning", "没有任何钩子", "Agent 收工时不会自动检查，可用 init 接入本仓，或用 install-hooks 接入所有仓。"))
     if any(row["bare"] for row in hooks) and not agents.bare_command_findable():
         found.append(_item("warning", "钩子通过 PATH 查找 `vibe-engine`，桌面应用可能找不到它。若钩子实际运行正常，无需处理。",
@@ -200,7 +210,8 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     if not direct and not config.init_generate_ci:
         ci_status, ci_detail = "skipped", "项目选择沿用已有 CI。"
     has_stop = any(row["event"] == "Stop" and row["present"] for row in active_hooks)
-    hook_status = "skipped" if expected == () else "configured" if has_stop else "missing"
+    unknown_stop = any(row["event"] == "Stop" and row["present"] is None for row in active_hooks)
+    hook_status = "skipped" if expected == () else "configured" if has_stop else "unknown" if unknown_stop else "missing"
     items = [*(_item("serious", f"缺失必需工具 · {tool['name']}", tool["detail"]) for tool in missing)]
     if commit["status"] != "active":
         items.append(_item("serious" if commit["status"] == "inactive" else "warning", "本地提交关卡", commit["detail"], commit["command"]))
@@ -233,9 +244,13 @@ def health(config: Config, counts: dict[str, int], recorded: list[dict]) -> dict
 def _agent_lines(hooks: list[dict], notes: list[dict[str, str]]) -> list[str]:
     lines = ["🪝 Agent 钩子 · 收工时自动检查"]
     for agent in agents.AGENTS:
-        scopes = {row["scope"] for row in hooks if row["agent"] == agent and row["event"] == "Stop" and row["present"]}
+        stops = [row for row in hooks if row["agent"] == agent and row["event"] == "Stop"]
+        scopes = {row["scope"] for row in stops if row["present"]}
         where = [label for scope, label in (("project", "项目"), ("user", "用户")) if scope in scopes]
-        lines.append(_line(bool(where), f"{agent}：" + ("、".join(where) + "级已接入" if where else "没有接入")))
+        if not where and any(row["present"] is None for row in stops):
+            lines.append(f"  未知  {agent}：无法确认是否接入")
+        else:
+            lines.append(_line(bool(where), f"{agent}：" + ("、".join(where) + "级已接入" if where else "没有接入")))
     return [*lines, *("        " + _item_text(item) for item in notes)]
 
 

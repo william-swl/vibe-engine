@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import io
+import json
+import sys
+
+import pytest
+
+from vibe_engine import events, init_wizard, rules_table, stats
+from vibe_engine.checks import shellcheck
+from vibe_engine.cli import main
+from vibe_engine.config import BASELINE_NAME, load_config
+
+
+def cli(repo, *args):
+    return main([*args, "--root", str(repo.root)])
+
+
+def test_wizard_empty_selection_survives_check_and_can_be_reenabled(repo, monkeypatch, capsys):
+    repo.configure('[ruff]\nselect = ["F", "E9", "B", "PLE"]\n')
+    repo.write("a.py", "import sys\nbreakpoint()\n")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "adjust lint policy")
+    monkeypatch.setattr(init_wizard, "_choose", lambda pages, selected: selected.discard("python-basics"))
+    assert cli(repo, "init", "--no-commands", "--no-baseline") == 0
+    assert load_config(repo.root).ruff_select == ()
+    assert cli(repo, "check") == 0
+    capsys.readouterr()
+    monkeypatch.setattr(init_wizard, "_choose", lambda pages, selected: selected.add("python-debug"))
+    assert cli(repo, "init", "--no-commands", "--no-baseline") == 1
+    out = capsys.readouterr().out
+    assert "ruff:T100" in out and "ruff:F401" not in out
+    monkeypatch.setattr(init_wizard, "_choose", lambda pages, selected: selected.add("python-basics"))
+    assert cli(repo, "init", "--no-commands", "--no-baseline") == 1
+    out = capsys.readouterr().out
+    assert "ruff:T100" in out and "ruff:F401" in out
+
+
+@pytest.mark.parametrize("args", [(), ("--dry-run",)])
+@pytest.mark.parametrize("python_text", ["import sys\n", "value = 1\n"])
+def test_fix_aborts_before_writing_when_a_checker_fails(repo, monkeypatch, capsys, args, python_text):
+    repo.configure('languages = ["shell", "python"]\n')
+    path = repo.write("a.py", python_text)
+    repo.write("test.sh", "printf testing\n")
+    monkeypatch.setattr(shellcheck, "check", lambda *args: ([], ["shellcheck unavailable"]))
+    assert cli(repo, "fix", *args) == 1
+    assert "shellcheck unavailable" in capsys.readouterr().err
+    assert path.read_text() == python_text
+
+
+def test_fix_reports_checker_errors_during_recheck(repo, monkeypatch, capsys):
+    repo.configure('languages = ["python", "shell"]\n')
+    repo.write("a.py", "import sys\n")
+    repo.write("test.sh", "printf testing\n")
+    results = iter([([], []), ([], ["recheck unavailable"])])
+    monkeypatch.setattr(shellcheck, "check", lambda *args: next(results))
+    assert cli(repo, "fix") == 1
+    assert "recheck unavailable" in capsys.readouterr().err
+
+
+def test_named_import_feedback_and_quiet_rules_use_the_declared_members(repo):
+    repo.configure('languages = ["js"]\n[[banned]]\nlang="js"\nimport="react"\nnames=["useEffect", "useState"]\nwhy="test"\ninstead="custom hook"\n')
+    config = load_config(repo.root)
+    for name in ("react", "react.useEffect", "react.useState"):
+        assert cli(repo, "feedback", f"banned:{name}") == 0
+        assert events.load(repo.root)[-1]["rule"] == f"banned:{name}"
+    assert cli(repo, "feedback", "banned:react.useRef") == 2
+    first = {"outcome": "pass", "at": "2026-01-01"}
+    last = {"outcome": "block-1", "at": "2026-04-01", "rules": {"banned:react.useState": 1}}
+    assert stats.attention(config, [first, last])["quiet"] == []
+    last["rules"] = {}
+    assert stats.attention(config, [first, last])["quiet"] == ["banned:react"]
+    repo.write("a.ts", 'import {useEffect} from "react";\n')
+    assert cli(repo, "baseline") == 0
+    assert stats.attention(config, [first, last])["quiet"] == []
+
+
+def test_examples_are_scoped_to_individual_rule_declarations(repo):
+    ban = '[[banned]]\napi="print"\nwhy="stdout"\ninstead="log"\n'
+    bound = '[[boundary]]\nsource="app"\nwhy="layer"\ninstead="service"\n'
+    repo.configure(ban + 'paths=["a"]\nbad="print(1)"\n' + ban + 'paths=["b"]\n' + bound + 'forbidden=["db"]\nbad="import db"\n' + bound + 'forbidden=["ui"]\n')
+    rows = rules_table.build(load_config(repo.root))
+    for name in ("banned:print", "boundary:app"):
+        assert sorted(row.example for row in rows if row.rule == name) == ["有", "没有"]
+
+
+def test_reset_and_rule_options_are_mutually_exclusive(repo):
+    repo.configure()
+    assert cli(repo, "baseline") == 0
+    stored = repo.root / BASELINE_NAME
+    before = stored.read_bytes()
+    with pytest.raises(SystemExit) as error:
+        cli(repo, "baseline", "--reset", "--rule", "banned:")
+    assert error.value.code == 2
+    assert stored.read_bytes() == before
+
+
+def test_prepare_reads_a_pipe_but_not_an_interactive_terminal(monkeypatch):
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+        def read(self):
+            pytest.fail("unexpected terminal read")
+
+    received = []
+    monkeypatch.setattr("vibe_engine.cli.hook.prepare", lambda raw: received.append(raw) or 0)
+    payload = json.dumps({"hook_event_name": "PreToolUse"})
+    for stream in (Terminal(), io.StringIO(payload)):
+        monkeypatch.setattr(sys, "stdin", stream)
+        assert main(["hook", "prepare"]) == 0
+    assert received == ["", payload]

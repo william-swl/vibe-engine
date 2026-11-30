@@ -4,7 +4,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass
 
-from . import baseline, events, freeze, rules_verify
+from . import baseline, events, freeze
 from .checks import doclinks
 from .checks.shared import COMMENT_BAN, DOCSTRING_BAN, NO_SUPPRESSION
 from .config import GATES, IMPORT_CYCLE, Config
@@ -48,17 +48,16 @@ def _builtin(config: Config) -> list[Row]:
 
 
 def _declared(config: Config) -> list[Row]:
-    proven = set(rules_verify.unproven(config))
     rows = []
     for item in config.banned:
         name = f"banned:{item.api}"
         rows.append(
-            Row(name, "引擎（ast-grep 或语法树）", item.why, item.instead, example="有" if name not in proven else "没有", origin=item.origin and f"共享：{item.origin}" or "本仓")
+            Row(name, "引擎（ast-grep 或语法树）", item.why, item.instead, example="有" if item.bad else "没有", origin=item.origin and f"共享：{item.origin}" or "本仓")
         )
     for boundary in config.boundaries:
         name = f"boundary:{boundary.source}"
         rows.append(
-            Row(name, "引擎（依赖方向）", boundary.why, boundary.instead, example="有" if name not in proven else "没有", origin=f"共享：{boundary.origin}" if boundary.origin else "本仓")
+            Row(name, "引擎（依赖方向）", boundary.why, boundary.instead, example="有" if boundary.bad else "没有", origin=f"共享：{boundary.origin}" if boundary.origin else "本仓")
         )
     for frozen in freeze.active(config):
         rows.extend(Row(f"frozen:{path}", "引擎（收工、guard）", frozen.why, frozen.instead, gates=("hook", "ci")) for path in frozen.paths)
