@@ -7,7 +7,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from vibe_engine import baseline, detect, init_toml, rules_verify
+from vibe_engine import agents, baseline, detect, init_toml, rules_verify
 from vibe_engine.cli import main
 from vibe_engine.config import DEFAULT_RUFF_SELECT, load_config
 
@@ -99,6 +99,28 @@ def test_init_can_skip_baseline_and_commands(repo, capsys):
     assert baseline.load(repo.root) is None
     assert not (repo.root / "executed").exists()
     assert "ruff:F401" in capsys.readouterr().out
+
+
+def test_init_confirms_complete_setup_after_the_first_check(repo, monkeypatch, capsys):
+    monkeypatch.setattr(agents, "bare_command_findable", lambda: True)
+    monkeypatch.setattr(agents, "user_hook_file", lambda agent: repo.root / "global-hooks" / agent)
+    repo.git("init", "-q")
+    repo.write("sample.js", "const value = 1;\n")
+    assert _init(repo, "--yes", "--no-commands") == 0
+    output = capsys.readouterr().out
+    assert "接入完整。" in output, output
+    assert output.index("首次检查") < output.index("接入完整。")
+    assert "per-file-ignores" not in output
+
+
+def test_init_explains_how_to_exempt_tests_from_signature_checks(repo, capsys):
+    repo.configure('[ruff]\nextend_select = ["ANN001", "ANN201"]\n')
+    repo.write("sample.py", "def identity(value: int) -> int:\n    return value\n")
+    assert _init(repo, "--yes", "--no-commands", "--no-baseline") == 0
+    output = capsys.readouterr().out
+    assert 'per-file-ignores' in output and '"tests/**"' in output
+    assert '"ANN001", "ANN201"' in output
+    assert "接入完整。" not in output
 
 
 def test_roundtrip_edits_only_the_selected_key():

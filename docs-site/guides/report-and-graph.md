@@ -20,6 +20,8 @@ vibe-engine report
 | 环境诊断 | `doctor` 的工具状态、三道关卡接入、基线、Agent 钩子矩阵、Codex 审查和 Skill 副本。CI 只看本地工作流，不表示已在远端执行，也不代表启用了分支保护。 |
 | 拦截统计 | 本机收工检查、拦截和同会话改好比例、每日结果与数据表、试用对照、重复触发规则，以及按关卡和执行环境分组的记录。没有记录时，不把缺少分母的比例显示为 0%。 |
 
+拦截统计页上方的「值得看一眼的规则」会列出连拦后放行、同会话连续出现、跨会话反复触发等情况。规则的 `instead` 显示为「改用」，匹配的 `[[guidance]]` 显示为「本仓做法」。两者都存在时会同时显示。
+
 可以用 `#doctor`、`#stats` 等链接直接打开对应页面。窄屏时导航可以横向滚动，顶栏可以切换深浅色。
 
 报告以 CI 规则扫描当前工作区，不会修改基线，也不会运行 `[[command]]` 或规则自证。**扫描通过不等于本次提交或完整 CI 可以通过。** 拦截统计来自当前克隆本机保留的 `.engine/events.jsonl`，不汇总远端 CI 或其他克隆。
@@ -43,8 +45,11 @@ vibe-engine check --format json --context 3 --trend
 vibe-engine stats                 # 汇总拦截次数、同会话内修好的比例、耗时
 vibe-engine stats --attention     # 找出在多个会话里反复被拦、AI 老改不对的规则
 vibe-engine stats --by-agent      # 按本地关卡、Agent 环境与 Skill 触发情况分类汇总
+vibe-engine stats --attention --by-agent
 vibe-engine stats --trial         # 对照试用健康度标准，结合误报记录计算误拦率
 ```
+
+同时使用 `--attention` 和 `--by-agent` 时，统计会保留全局结果，并按 Agent 分别列出连拦后放行、同一会话内最长连续触发次数，以及跨会话反复被拦的规则。缺少 Agent 标识的历史记录归入 `unknown`。
 
 如果你发现某条规则拦截错了，随手记一笔误报，方便后续优化规则：
 

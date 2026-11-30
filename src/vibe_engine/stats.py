@@ -97,37 +97,45 @@ def feedback(events: list[dict]) -> list[dict]:
     return [event for event in events if event.get("kind") == FEEDBACK]
 
 
-def attention(config, events: list[dict]) -> dict:
-    from . import baseline, rules_verify
-
-    runs = [event for event in events if event.get("outcome") and event.get("gate", "hook") == "hook"]
-    released: dict[str, int] = defaultdict(int)
-    sessions: dict[str, set] = defaultdict(set)
+def _attention_metrics(runs: list[dict]) -> tuple[dict, set[str]]:
+    released: Counter[str] = Counter()
+    sessions: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for event in runs:
         for rule, count in (event.get("rules") or {}).items():
             if event["outcome"] == "released":
                 released[rule] += int(count)
             if str(event["outcome"]).startswith("block"):
-                sessions[rule].add((str(event.get("agent", "")), str(event.get("session", ""))))
+                sessions[rule].add((str(event.get("agent") or "unknown"), str(event.get("session", ""))))
+    return {
+        "released": dict(released),
+        "repeated": {rule: len(found) for rule, found in sessions.items() if len(found) >= SESSION_SPREAD},
+        "longest": consecutive(runs),
+    }, set(sessions)
+
+
+def attention(config, events: list[dict], *, by_agent: bool = False) -> dict:
+    from . import baseline, rules_verify
+
+    runs = [event for event in events if event.get("outcome") and event.get("gate", "hook") == "hook"]
+    metrics, blocked = _attention_metrics(runs)
     declared = [f"banned:{item.api}" for item in config.banned] + [f"boundary:{item.source}" for item in config.boundaries]
     stored = baseline.load(config.root)
     carrying = {rule for (rule, _, _) in (stored or {})}
     span = _days_between(runs[0].get("at", ""), runs[-1].get("at", "")) if runs else 0.0
     quiet = [] if span < STALE_DAYS else [
-        rule for rule in declared if rule not in sessions and not any(name == rule or name.startswith(rule + ".") for name in carrying)
+        rule for rule in declared if rule not in blocked and not any(name == rule or name.startswith(rule + ".") for name in carrying)
     ]
-    return {
-        "released": dict(released),
-        "repeated": {rule: len(found) for rule, found in sessions.items() if len(found) >= SESSION_SPREAD},
-        "longest": consecutive(runs),
-        "quiet": quiet,
-        "unproven": rules_verify.unproven(config),
-        "span_days": round(span),
-    }
+    found = {**metrics, "quiet": quiet, "unproven": rules_verify.unproven(config), "span_days": round(span)}
+    if by_agent:
+        grouped: dict[str, list[dict]] = defaultdict(list)
+        for event in runs:
+            grouped[str(event.get("agent") or "unknown")].append(event)
+        found["by_agent"] = {agent: _attention_metrics(group)[0] for agent, group in sorted(grouped.items())}
+    return found
 
 
-def render_attention(found: dict) -> str:
-    lines = ["值得看一眼的规则："]
+def _render_attention_metrics(found: dict) -> list[str]:
+    lines = []
     if found["released"]:
         lines.append("  连拦 3 次仍被放行（规则的“改用”可能没讲清楚，或规则本身有问题）：")
         lines += [f"    {rule}（{count} 处）" for rule, count in found["released"].items()]
@@ -137,6 +145,14 @@ def render_attention(found: dict) -> str:
     if found["longest"]:
         lines.append("  同一会话连续出现：")
         lines += [f"    {rule}（{count} 次检查）" for rule, count in found["longest"].items()]
+    return lines
+
+
+def render_attention(found: dict) -> str:
+    lines = ["值得看一眼的规则：", *_render_attention_metrics(found)]
+    for agent, metrics in found.get("by_agent", {}).items():
+        lines.append(f"  {agent}：")
+        lines.extend(f"  {line}" for line in (_render_attention_metrics(metrics) or ["  暂时没有。"]))
     if found["quiet"]:
         lines.append(f"  记录跨度 {found['span_days']} 天，一次没拦过、也没有存量（可以考虑删掉）：")
         lines += [f"    {rule}" for rule in found["quiet"]]
@@ -220,7 +236,7 @@ def consecutive(runs: list[dict]) -> dict[str, int]:
         session = str(event.get("session") or "")
         if not session:
             continue
-        key = (str(event.get("agent", "")), session)
+        key = (str(event.get("agent") or "unknown"), session)
         before = previous.get(key, {})
         outcome = str(event.get("outcome", ""))
         names = (event.get("rules") or {}) if outcome.startswith("block") or outcome == "released" else {}

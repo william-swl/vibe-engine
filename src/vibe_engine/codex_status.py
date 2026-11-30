@@ -44,9 +44,13 @@ def inspect(root: Path) -> dict:
     flag = _table(data, "features").get("hooks", True) if user is not None else None
     flag = flag if isinstance(flag, bool) else None
     projects = _table(data, "projects")
-    project = _table(projects, str(root.resolve())).get("trust_level")
-    if project not in ("trusted", "untrusted"):
-        project = "unknown"
+    resolved = root.resolve()
+    project = "unknown"
+    for directory in (resolved, *resolved.parents):
+        trust = _table(projects, str(directory)).get("trust_level")
+        if trust in ("trusted", "untrusted"):
+            project = trust
+            break
     state = _table(_table(data, "hooks"), "state")
     rows = []
     for scope, path in (("project", root / agents.HOOK_FILES[agents.CODEX]), ("user", agents.user_hook_file(agents.CODEX))):

@@ -82,7 +82,7 @@ vibe-engine uninstall --yes
 检查环境，并给出能直接照做的提示：
 
 - 引擎用的 Python 版本、各语言的文件数；
-- 需要的工具（ruff、ast-grep、shellcheck，以及启用时的 Mypy）装了没有；
+- 需要的工具（ruff、ast-grep、shellcheck，以及启用时的 Mypy）是否可用，当前 Mypy 版本是否与基线记录一致；
 - Agent 钩子的配置与本机运行记录、Codex 审查状态、Git 提交钩子、CI 工作流配置和基线状态；
 - “改用”里写的路径是否存在；
 - 功能地图和配置是否对得上；
@@ -187,7 +187,7 @@ vibe-engine fix [--rule 规则] [--path 路径] [--dry-run]
 | 命令 | 作用 |
 | --- | --- |
 | `vibe-engine report` | 生成离线只读网页 `.engine/report.html`，包含总览、违规问题、功能验证、环境诊断和拦截统计。以 CI 规则扫描工作区，不运行配置的命令。见 [问题浏览器、统计与依赖图](../guides/report-and-graph.md) |
-| `vibe-engine stats` | 收工钩子拦了什么、被拦的会话有多少在同一会话内改好；`--attention` 列出反复触犯的规则，`--by-agent` 按本地关卡及执行环境汇总，并列出 skill 触发和命令次数，`--trial` 对照试用标准，`--json` 输出 JSON |
+| `vibe-engine stats` | 收工钩子拦了什么、被拦的会话有多少在同一会话内改好；`--attention` 列出反复触犯的规则，`--by-agent` 按本地关卡及执行环境汇总，并列出 skill 触发和命令次数。与 `--attention` 同用时按 Agent 拆分反复违规。`--trial` 对照试用标准，`--json` 输出 JSON |
 | `vibe-engine feedback 规则 --false-positive --note …` | 记下“这次拦错了”，`stats --trial` 据此算误拦比例 |
 
 ## 供 agent 调用

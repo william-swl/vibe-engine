@@ -21,6 +21,7 @@ from . import (
     init_toml,
     init_wizard,
     install_state,
+    onboarding,
     rules_edit,
     rules_table,
     rules_verify,
@@ -362,11 +363,17 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
             with state.track(BASELINE_NAME):
                 print(scaffold.record_existing_baseline(root))
         config = load_config(root)
-        lines, _ = doctor.report(config)
+        diagnostics = doctor.diagnose(config)
+        lines, _ = doctor.report(config, data=diagnostics)
         print("\n环境诊断\n" + "\n".join(lines), flush=True)
+        if onboarding.signature_checks_enabled(config):
+            print('如需豁免测试目录的签名注解检查，可在 Ruff 的 per-file-ignores 中为 "tests/**" 配置 ["ANN001", "ANN201"]。')
         with state.track(BASELINE_NAME):
             result = run_check(config, with_commands=run_commands)
     print("\n首次检查\n" + render(result))
+    gates_ready = all(gate["status"] in {"active", "configured"} for gate in diagnostics["gates"].values())
+    if result.ok and diagnostics["status"] == "ok" and not diagnostics["tasks"] and gates_ready:
+        print("接入完整。")
     return 0 if result.ok else 1
 
 
@@ -408,13 +415,13 @@ def _hook_skill(args: argparse.Namespace) -> int:
 def _stats(args: argparse.Namespace) -> int:
     root = _root(args)
     recorded = events.load(root)
+    if args.attention:
+        found = stats.attention(load_config(root), recorded, by_agent=args.by_agent)
+        print(json.dumps(found, ensure_ascii=False, indent=2) if args.json else stats.render_attention(found))
+        return 0
     if args.by_agent:
         found = stats.activity(recorded)
         print(json.dumps(found, ensure_ascii=False, indent=2) if args.json else stats.render_activity(found))
-        return 0
-    if args.attention:
-        found = stats.attention(load_config(root), recorded)
-        print(json.dumps(found, ensure_ascii=False, indent=2) if args.json else stats.render_attention(found))
         return 0
     if args.trial:
         found = stats.trial(load_config(root), recorded)
@@ -580,7 +587,7 @@ def build_parser() -> argparse.ArgumentParser:
     summary = commands.add_parser("stats", parents=[shared], help="收工钩子拦了什么、修好了多少")
     summary.add_argument("--json", action="store_true", help="输出 JSON")
     summary.add_argument("--attention", action="store_true", help="列出值得看一眼的规则：被放行过的、反复被拦的、从没拦过的、没有示例的")
-    summary.add_argument("--by-agent", action="store_true", help="按关卡和执行环境汇总规则触犯记录")
+    summary.add_argument("--by-agent", action="store_true", help="按关卡和执行环境汇总规则触犯记录；与 --attention 同用时按 Agent 拆分反复违规")
     summary.add_argument("--trial", action="store_true", help="对照两周试用的标准给出是否达标（误拦比例、连拦 3 次放行、同一会话内改好的比例）")
     summary.set_defaults(handler=_stats)
     return parser

@@ -133,6 +133,35 @@ def test_stats_flags_print_through_the_cli(repo, capsys):
     assert json.loads(capsys.readouterr().out)["blocks"] == 1
 
 
+def test_attention_can_split_repeated_violations_by_agent(repo, capsys):
+    repo.git("init", "-q")
+    repo.configure(RULES)
+    rule = {"banned:time.sleep": 1}
+    history = [
+        *[event("block-1", session, rule, agent="claude") for session in ("shared", "second", "third")],
+        event("block-2", "shared", rule, agent="claude"),
+        event("released", "shared", rule, agent="claude"),
+        event("block-1", "shared", rule, agent="codex"),
+        event("block-2", "shared", rule, agent="codex"),
+        event("block", "", rule, agent="codex", gate="commit"),
+        event("released", "legacy", rule),
+    ]
+    for row in history:
+        events.record(repo.root, row)
+
+    assert cli(repo, "stats", "--attention", "--by-agent", "--json") == 0
+    found = json.loads(capsys.readouterr().out)
+    assert found["repeated"] == {"banned:time.sleep": 4}
+    assert found["by_agent"] == {
+        "claude": {"released": rule, "repeated": {"banned:time.sleep": 3}, "longest": {"banned:time.sleep": 3}},
+        "codex": {"released": {}, "repeated": {}, "longest": {"banned:time.sleep": 2}},
+        "unknown": {"released": rule, "repeated": {}, "longest": {}},
+    }
+    assert cli(repo, "stats", "--attention", "--by-agent") == 0
+    output = capsys.readouterr().out
+    assert all(f"  {agent}：" in output for agent in found["by_agent"])
+
+
 @pytest.mark.parametrize("mode", ["summary", "--attention", "--trial", "--by-agent"])
 def test_stats_reads_malformed_fields_alongside_legacy_hook_runs(repo, capsys, mode):
     repo.configure(RULES)

@@ -10,7 +10,7 @@ import yaml
 
 from . import __version__, agents, astgrep, baseline, codex_status, events, freeze, onboarding
 from .checks import mypy
-from .config import Config, shared_path
+from .config import BASELINE_NAME, Config, shared_path
 from .files import discover, git
 
 
@@ -165,6 +165,17 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     warnings = [*missing_references(config), *feature_map_problems(config), *shared_warnings(config), *expired_freezes(config), *_stale_skill_notes(skills)]
     tasks = _tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")))
     tools = tool_checks(config, counts)
+    current_mypy = next((tool["version"] for tool in tools if tool["name"] == "mypy"), "")
+    if current_mypy and stored is not None:
+        try:
+            recorded_mypy = baseline.recorded_tools((config.root / BASELINE_NAME).read_text(encoding="utf-8")).get("mypy")
+        except (OSError, UnicodeError):
+            recorded_mypy = None
+        if isinstance(recorded_mypy, str) and recorded_mypy and recorded_mypy != current_mypy:
+            warnings.append(
+                f"Mypy 版本已变化：基线记录为 {recorded_mypy}，当前为 {current_mypy}。"
+                "请核对诊断变化，确认是存量后运行 `vibe-engine baseline --rule mypy:`。"
+            )
     missing = [item for item in tools if item["status"] == "missing"]
     commit = commit_gate(config.root)
     workflows, direct = onboarding.github_actions(config.root)
@@ -335,8 +346,9 @@ def _codex_lines(codex: dict, notes: list[dict[str, str]]) -> list[str]:
     return ["Codex 钩子审查", *lines] if lines else []
 
 
-def report(config: Config) -> tuple[list[str], bool]:
-    data = diagnose(config)
+def report(config: Config, *, data: dict | None = None) -> tuple[list[str], bool]:
+    if data is None:
+        data = diagnose(config)
     ok = data["status"] != "broken"
     summary = "✅ 工具环境完整" if ok else "❌ 工具环境不完整：缺失的必需工具会导致检查失败"
     stored = data["baseline"]

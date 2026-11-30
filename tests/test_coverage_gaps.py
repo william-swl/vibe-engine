@@ -206,10 +206,15 @@ process.stdout.write(JSON.stringify(options.map((option) => option.attrs.value))
 @pytest.mark.skipif(NODE is None, reason="没有 node，跳过页面脚本的测试")
 @pytest.mark.parametrize("recorded", [False, True])
 def test_report_routes_render_with_and_without_local_history(repo, tmp_path, recorded):
-    repo.configure(NO_RUFF + '[[command]]\nname = "flow"\nrun = "true"\nfiles = ["a.py"]\nverify = true\n')
+    repo.configure(
+        NO_RUFF + '[[command]]\nname = "flow"\nrun = "true"\nfiles = ["a.py"]\nverify = true\n'
+        '[[banned]]\napi = "time.sleep"\nwhy = "slow"\ninstead = "use wait_until"\n'
+        '[[guidance]]\nrule = "banned:time.sleep"\ninstead = "use the shared clock fixture"\n'
+    )
     repo.write("a.py", "x = 1  # comment\n")
     if recorded:
         events.record(repo.root, {"agent": "claude", "session": "s", "outcome": "block-1", "rules": {"engine:comment-ban": 1}})
+        events.record(repo.root, {"agent": "claude", "session": "s", "outcome": "released", "rules": {"banned:time.sleep": 1}})
     page, _ = webreport.build(load_config(repo.root))
     data = page.partition('<script type="application/json" id="data">')[2].partition("</script>")[0]
     script = page.partition("<script>")[2].partition("</script>")[0]
@@ -254,6 +259,8 @@ def test_report_routes_render_with_and_without_local_history(repo, tmp_path, rec
     doctor_page, stats_page, verify_page, overview, issues, detail = json.loads(result.stdout)
     assert doctor_page[1] and "三道关卡与基线" in doctor_page[0] and "不支持" in doctor_page[0]
     assert stats_page[1] and ("查看数据表" if recorded else "还没有收工钩子") in stats_page[0]
+    assert stats_page[0].index("值得看一眼的规则") < stats_page[0].index("两周试用对照")
+    assert "改用：use wait_until" in stats_page[0] and "本仓做法：use the shared clock fixture" in stats_page[0]
     assert verify_page[1] and "vibe-engine verify flow" in verify_page[0]
     assert overview[1] and "不是暂存区提交检查" in overview[0]
     assert not issues[1] and "engine:comment-ban" in issues[0]

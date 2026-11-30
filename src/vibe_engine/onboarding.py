@@ -105,6 +105,11 @@ def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci:
     return found
 
 
+def signature_checks_enabled(config: Config) -> bool:
+    selected = (*(config.ruff_select or ()), *config.ruff_extend_select)
+    return config.ruff_enabled and any(annotation.startswith(code) for annotation in ANNOTATIONS for code in selected)
+
+
 def uv_command(root: Path, package: str | None) -> list[str]:
     if not (root / "uv.lock").is_file() or not shutil.which("uv"):
         raise ConfigError("请先在项目环境安装开发依赖 Mypy，再运行 vibe-engine init --with-mypy。目前只自动安装到已有 uv.lock 的 uv 项目。")

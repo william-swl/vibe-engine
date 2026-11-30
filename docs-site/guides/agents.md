@@ -15,7 +15,7 @@
 | **改完单个文件立刻检查** | **支持**（`PostToolUse` → `hook edit`） | 不支持（Codex 钩子协议未提供编辑后文件路径字段） |
 
 !!! warning "Codex 接入后最常见的“没生效”原因"
-    `vibe-engine init` 写完 `.codex/hooks.json` 后，你必须在 Codex 里手动信任这些钩子，否则它们一次都不会跑。`vibe-engine doctor` 会显示当前的信任状态，但无法替你点击信任。
+    `vibe-engine init` 写完 `.codex/hooks.json` 后，请在 Codex 里信任项目并审查各个钩子。`vibe-engine doctor` 会分别显示项目信任和逐个钩子的审查状态。检查项目信任时，它从仓库根目录向上查找，以最近的有效配置为准。仓库或较近的父目录明确标记为不受信任时，这项设置优先于更高层目录的信任记录。
 
 ## 二、项目级安装 vs 用户级安装
 

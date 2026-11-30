@@ -159,8 +159,10 @@ def _verification(config: Config) -> list[dict]:
 def _attention_items(config: Config, found: dict, rules: dict[str, dict]) -> list[dict]:
     def item(rule: str, kind: str, text: str, count: int | None = None) -> dict:
         instead = (_configured(config, rule) or ("", ""))[1] or rules.get(rule, {}).get("instead", "")
-        advice = _guidance(config, rule) or (instead if instead != "-" else "")
-        return {"rule": rule, "kind": kind, "text": text, "count": count, "advice": advice}
+        instead = instead if instead != "-" else ""
+        guidance = _guidance(config, rule)
+        return {"rule": rule, "kind": kind, "text": text, "count": count,
+                "instead": instead, "guidance": guidance, "advice": guidance or instead}
 
     descriptions = {
         "released": "连拦 3 次仍被放行，放行时还有 {} 处",

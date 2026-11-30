@@ -61,6 +61,43 @@ def test_doctor_separates_codex_review_and_config_warnings(repo, monkeypatch):
     assert warning > review
 
 
+def test_doctor_inherits_codex_trust_from_the_nearest_configured_directory(repo, monkeypatch):
+    root = repo.root.resolve()
+    projects = {str(root.parent.parent): {"trust_level": "trusted"}}
+    monkeypatch.setattr(doctor.codex_status, "_read_user_config", lambda: {"projects": projects})
+    repo.configure(NO_RUFF)
+    repo.write(".codex/hooks.json", '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"vibe-engine hook stop"}]}]}}')
+    config = load_config(repo.root)
+    assert "项目信任：已信任" in "\n".join(report(config)[0])
+    projects[str(root.parent)] = {"trust_level": "untrusted"}
+    assert doctor.diagnose(config)["codex"]["project"] == "untrusted"
+    projects[str(root)] = {"trust_level": "trusted"}
+    assert doctor.diagnose(config)["codex"]["project"] == "trusted"
+
+
+@pytest.mark.parametrize("recorded", [None, "1.2.0", "1.1.0"])
+def test_doctor_warns_about_a_mypy_version_change_without_writing_the_baseline(repo, monkeypatch, recorded):
+    import json
+
+    repo.configure(NO_RUFF + '[mypy]\nenabled = true\n')
+    repo.write("a.py", "x = 1\n")
+    tools = {} if recorded is None else {"mypy": recorded}
+    path = repo.write(".engine/baseline.json", json.dumps({"tools": tools, "entries": {}}))
+    before = path.read_bytes()
+    monkeypatch.setattr(doctor.mypy, "version", lambda config: "1.2.0")
+    config = load_config(repo.root)
+    diagnostics = doctor.diagnose(config)
+    lines, ok = report(config, data=diagnostics)
+    warnings = [warning for warning in diagnostics["warnings"] if "Mypy 版本已变化" in warning]
+    assert ok and path.read_bytes() == before
+    if recorded == "1.1.0":
+        assert len(warnings) == 1 and warnings[0] in "\n".join(lines)
+        assert "1.1.0" in warnings[0] and "1.2.0" in warnings[0] and "vibe-engine baseline --rule mypy:" in warnings[0]
+        assert any(item["title"] == warnings[0] for item in diagnostics["items"])
+    else:
+        assert not warnings
+
+
 def test_doctor_command_sets_the_exit_code(repo, capsys):
     repo.configure(NO_RUFF)
     repo.write("a.py", "x = 1\n")

@@ -26,7 +26,14 @@
       - 每条诊断产出 `mypy:<错误代码>`（例如 `mypy:union-attr`、`mypy:arg-type`）；
       - **支持进基线、只拦新增**：运行 `vibe-engine baseline --rule mypy:` 把老代码的历史类型错误记进基线，之后只拦截新引入的类型错误；
       - **支持 `[[guidance]]`**：可为 `mypy:union-attr` 等错误码补充本仓推荐写法；
-      - **首次自动绑定时的联动**：如果 `init` 首次生成配置时检测到项目已绑定 Mypy，会自动在 `[ruff].extend_select` 中加入 **`ANN001`**（函数参数注解）和 **`ANN201`**（公开函数返回值注解），推动新增公开函数补齐类型契约。
+      - **首次自动绑定时的联动**：如果 `init` 首次生成配置时检测到项目已绑定 Mypy，会自动在 `[ruff].extend_select` 中加入 **`ANN001`**（函数参数注解）和 **`ANN201`**（公开函数返回值注解）。启用签名注解检查后，`init` 会提示如何按需豁免测试目录。在项目的 `pyproject.toml` 中可以这样配置 Ruff：
+
+        ```toml
+        [tool.ruff.lint.per-file-ignores]
+        "tests/**" = ["ANN001", "ANN201"]
+        ```
+
+      - **升级 Mypy 后检查基线**：如果当前版本与基线记录不同，`vibe-engine doctor` 会显示两个版本并给出重录命令。先运行 `vibe-engine check --all`，核对新出现的诊断确属历史存量，再运行 `vibe-engine baseline --rule mypy:`。
 
 === "JS / TS（通过 `[[command]]` 跑 `tsc`）"
 

@@ -729,15 +729,18 @@ function viewStats() {
   const share = S.blocked_sessions ? Math.floor(S.recovered_sessions * 100 / S.blocked_sessions) : null;
   const attempts = S.runs ? "占 " + Math.round(S.blocks * 100 / S.runs) + "% 的收工检查" : "没有收工检查记录";
   const kinds = { released: "连拦后放行", repeated: "多会话反复", longest: "同会话连续", quiet: "从没拦过", unproven: "没有示例" };
-  const attention = section("值得看一眼的规则", "对应 stats --attention。", S.attention.length ? h("ul", { class: "detail-rows" }, S.attention.map((row) => h("li", null,
-    badge(kinds[row.kind]), " ", h("code", { text: row.rule }), h("p", { text: row.text }), row.advice ? h("p", { class: "section-note", text: "改用：" + row.advice }) : null))) : empty("当前没有需关注的规则。"));
+  const attention = section("值得看一眼的规则", "规则反复被拦时，可以写明具体的替代做法，或用 correction-to-rule 从设计上消除问题。",
+    S.attention.length ? h("ul", { class: "detail-rows" }, S.attention.map((row) => h("li", null,
+      badge(kinds[row.kind]), " ", h("code", { text: row.rule }), h("p", { text: row.text }),
+      row.instead ? h("p", { class: "section-note", text: "改用：" + row.instead }) : null,
+      row.guidance ? h("p", { class: "section-note", text: "本仓做法：" + row.guidance }) : null))) : empty("当前没有需关注的规则。"));
   const frag = document.createDocumentFragment();
   frag.append(pageHead("拦截统计", "来自本机当前克隆保留的 .engine/events.jsonl，不含远端 CI。" + (S.first && S.last ? " 收工记录：" + S.first.slice(0, 10) + " 至 " + S.last.slice(0, 10) + "。" : "")),
     !S.runs ? h("p", { class: "note", text: "还没有收工钩子的运行记录。先在环境诊断页确认接入；Agent 收工并触发检查后，再生成报告。" }) : h("p", { class: "note", text: "通过 " + fmt(S.passes) + " 次（含无待检改动），只提示 " + fmt(S.advisory) + " 次。" }),
     h("div", { class: "report-grid four" }, metric(S.runs, "收工检查", fmt(S.sessions) + " 个会话"), metric(S.blocks, "拦截", attempts),
       metric(share == null ? "—" : share + "%", "同会话改好", share == null ? "没有被拦过的会话" : fmt(S.recovered_sessions) + " / " + fmt(S.blocked_sessions) + " 个被拦会话", share == null ? null : h("progress", { class: "report-meter", value: share, max: 100, "aria-label": "被拦后同会话改好比例" })),
       metric(S.released, "连拦 3 次后放行", "只表示收工关卡放行")),
-    trialCard(S), dailyCard(S.daily, S.runs), h("div", { class: "report-grid" }, blockedRules(S), attention), statsGroups(A));
+    attention, trialCard(S), dailyCard(S.daily, S.runs), blockedRules(S), statsGroups(A));
   return frag;
 }
 
