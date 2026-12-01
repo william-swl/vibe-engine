@@ -6,14 +6,12 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from . import evidence
 from . import git_workflow_git as wf
-from .config import Config, ConfigError, GitWorkflow
+from .config import ConfigError, GitWorkflow
 from .files import git, write_atomic
 from .install_state import locked
 
@@ -123,6 +121,23 @@ def _target(task: _Task, policy: GitWorkflow) -> None:
         raise ConfigError("登记的交付策略与当前目标不符。")
 
 
+def check_target(root: Path, branch: str, policy: GitWorkflow, *, retarget: bool) -> bool:
+    file = _file(root, branch)
+    if not os.path.lexists(file):
+        if retarget:
+            raise ConfigError("只有受管任务可以使用 --retarget。")
+        return False
+    task = _load(file)
+    if _owned(root, task) != root:
+        raise ConfigError("请在已登记的任务工作树中交付。")
+    if retarget and not task.sha:
+        task.mode, task.remote, task.base = policy.mode, policy.remote, policy.base
+        _save(file, task)
+    else:
+        _target(task, policy)
+    return True
+
+
 def _pr(root: Path, task: _Task) -> tuple[str, str]:
     match = re.fullmatch(r"https://([A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pull/([1-9][0-9]*)", task.pr_url)
     if not match:
@@ -164,45 +179,6 @@ def _confirmed(root: Path, task: _Task, policy: GitWorkflow) -> None:
         raise ConfigError("已合并 PR 的仓库、分支或 head SHA 与登记不符。")
 
 
-def _digest(path: Path) -> str:
-    if path.resolve() != path or not path.is_file():
-        return ""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _manifest(path: Path) -> Path:
-    return Path(wf._run(path, "rev-parse", "--absolute-git-dir")) / "vibe-engine-generated.json"
-
-
-def _generated(path: Path) -> dict[str, str]:
-    file = _manifest(path)
-    if file.is_symlink() or not file.is_file():
-        return {}
-    rows = json.loads(file.read_text(encoding="utf-8"))
-    if not isinstance(rows, dict):
-        return {}
-    return {name: digest for name, digest in rows.items() if re.fullmatch(r"[a-zA-Z0-9._-]+-[a-f0-9]{8}\.json", name)
-            and isinstance(digest, str) and digest == _digest(path / evidence.EVIDENCE_DIR / name)}
-
-
-@contextmanager
-def track_evidence(config: Config) -> Iterator[None]:
-    root = config.root
-    branch = wf._run(root, "rev-parse", "--symbolic-full-name", "HEAD").removeprefix("refs/heads/")
-    if lookup(root, branch) != root:
-        yield
-        return
-    known = _generated(root)
-    candidates = [(cmd, evidence._target(root, cmd.name)) for cmd in config.commands if cmd.verify]
-    eligible = [(cmd, path) for cmd, path in candidates if path.name in known or not os.path.lexists(path)]
-    yield
-    for command, path in eligible:
-        digest = _digest(path)
-        if digest and evidence.is_fresh(config, command):
-            known[path.name] = digest
-    write_atomic(_manifest(root), json.dumps(known), mode=0o600)
-
-
 def _owned_evidence(root: Path, path: Path, known: dict[str, str]) -> bool:
     directory = root / evidence.EVIDENCE_DIR
     if path == directory and directory.resolve() == directory and directory.is_dir():
@@ -210,7 +186,7 @@ def _owned_evidence(root: Path, path: Path, known: dict[str, str]) -> bool:
     return path.parent == directory and path.name in known
 
 
-def _safe_files(path: Path) -> None:
+def _safe_files(path: Path, admin: Path) -> None:
     from .worktree_deps import regenerable_dirs
 
     wf._idle(path)
@@ -222,7 +198,7 @@ def _safe_files(path: Path) -> None:
     if any(not item.startswith("!! ") for item in entries):
         raise ConfigError(f"有未提交的改动：{entries[:4]}")
     allowed = regenerable_dirs(path) if entries else ()
-    known = _generated(path) if entries else {}
+    known = evidence.generated(path, admin) if entries else {}
     unknown = [item[3:] for item in entries if not any((path / item[3:]).is_relative_to(p) for p in allowed)
                and not _owned_evidence(path, path / item[3:], known)]
     if unknown:
@@ -241,18 +217,22 @@ def _generation(root: Path, ref: str) -> str:
     return f"{st.st_dev}:{st.st_ino}:{st.st_ctime_ns}:{st.st_size}"
 
 
-def _remove(root: Path, task: _Task, policy: GitWorkflow, file: Path) -> None:
-    _target(task, policy)
-    _confirmed(root, task, policy)
+def _unoccupied(root: Path, path: Path, ref: str) -> bool:
+    return not os.path.lexists(path) and not any(p == path or f"branch {ref}" in info for p, info in _trees(root))
+
+
+def _remove(root: Path, task: _Task, policy: GitWorkflow, file: Path) -> str:
     path, ref = Path(task.path), f"refs/heads/{task.branch}"
     if Path.cwd().resolve().is_relative_to(path):
         raise ConfigError("当前目录位于任务工作树，请返回主目录后重试。")
     tip = wf._sha(root, ref)
-    if (tip is None and task.removing and not os.path.lexists(path)
-            and not any(p == path or f"branch {ref}" in info for p, info in _trees(root))):
+    direct = git(root, "symbolic-ref", "--quiet", ref).returncode == 1
+    if tip is None and direct and (not task.sha or task.removing) and _unoccupied(root, path, ref):
         file.unlink()
-        return
-    if tip != task.sha or git(root, "symbolic-ref", "--quiet", ref).returncode != 1:
+        return "已清除孤立任务登记"
+    _target(task, policy)
+    _confirmed(root, task, policy)
+    if tip != task.sha or not direct:
         raise ConfigError("本地分支已变化，不删除分支或目录。")
     generation = _generation(root, ref)
     if os.path.lexists(path) or not task.removing:
@@ -260,8 +240,8 @@ def _remove(root: Path, task: _Task, policy: GitWorkflow, file: Path) -> None:
         admin = Path(wf._run(path, "rev-parse", "--absolute-git-dir"))
         lock = admin / "vibe-engine-operation"
         lock.mkdir(exist_ok=True)
-        with locked(lock):
-            _safe_files(path)
+        with locked(lock), locked(admin):
+            _safe_files(path, admin)
             if wf._sha(path, "HEAD") != task.sha:
                 raise ConfigError("工作树 HEAD 已变化。")
             task.removing = generation
@@ -269,12 +249,13 @@ def _remove(root: Path, task: _Task, policy: GitWorkflow, file: Path) -> None:
             wf._run(root, "worktree", "remove", "--", str(path))
     elif task.removing != generation or generation == "no-reflog":
         raise ConfigError("无法确认中断后分支仍属原任务。")
-    if any(p == path or f"branch {ref}" in info for p, info in _trees(root)) or os.path.lexists(path):
+    if not _unoccupied(root, path, ref):
         raise ConfigError("分支或工作树路径仍被占用。")
     if _generation(root, ref) != generation:
         raise ConfigError("工作树移除后本地分支已变化。")
     wf._run(root, "update-ref", "--no-deref", "-d", ref, task.sha)
     file.unlink()
+    return "已回收工作树和分支"
 
 
 def reconcile(root: Path, policy: GitWorkflow, branch: str | None = None) -> int:
@@ -292,8 +273,7 @@ def reconcile(root: Path, policy: GitWorkflow, branch: str | None = None) -> int
             label = task.branch
             if not task.sha and branch is None:
                 continue
-            _remove(primary, task, policy, file)
-            print(f"已回收工作树和分支：{label}")
+            print(f"{_remove(primary, task, policy, file)}：{label}")
         except (ConfigError, OSError, ValueError) as error:
             print(f"暂缓回收 {label}：{error}")
             if branch is not None:

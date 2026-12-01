@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from . import migration_docker
 from .config import ConfigError, tomllib
 from .migration_io import sources
 
@@ -14,7 +15,9 @@ SETUP = re.compile(r'^(?P<indent> *)- uses: actions/setup-node@[^\s]+\s*$', re.M
 
 
 def _candidate(path: Path) -> bool:
-    return path.suffix in {'.yaml', '.yml', '.sh', '.bash', '.zsh'} or path.name in {'package.json', 'Makefile', 'Dockerfile', 'Jenkinsfile', 'engine.toml'} or path.name.startswith('Dockerfile.')
+    return (path.suffix in {'.yaml', '.yml', '.sh', '.bash', '.zsh'}
+            or path.name in {'package.json', 'Makefile', 'Jenkinsfile', 'engine.toml'}
+            or migration_docker.is_dockerfile(path))
 
 
 def _line(line: str, where: str) -> str:
@@ -43,11 +46,15 @@ def _json_scripts(text: str, name: str) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + '\n' if changed else text
 
 
-def _convert(path: Path, name: str) -> str:
+def _convert(root: Path, path: Path, version: str, *, workspace: bool) -> str:
     text = path.read_text()
+    name = path.relative_to(root).as_posix()
     if path.name == 'package.json':
         return _json_scripts(text, name)
-    lines = [_line(line, f'{name}:{i}') for i, line in enumerate(text.splitlines(), 1)]
+    original = text.splitlines()
+    lines = [_line(line, f'{name}:{i}') for i, line in enumerate(original, 1)]
+    if lines != original and migration_docker.is_dockerfile(path):
+        migration_docker.convert(root, path, lines, version, workspace=workspace)
     changed = '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
     if changed != text and name.startswith('.github/workflows/') and 'pnpm/action-setup@' not in text:
         if not SETUP.search(changed):
@@ -56,12 +63,12 @@ def _convert(path: Path, name: str) -> str:
     return changed
 
 
-def edits(root: Path) -> dict[str, str]:
+def edits(root: Path, version: str, *, workspace: bool) -> dict[str, str]:
     changes = {}
     for name in sources(root):
         path = root / name
         if _candidate(name) and path.is_file():
-            text = _convert(path, name.as_posix())
+            text = _convert(root, path, version, workspace=workspace)
             if text != path.read_text():
                 changes[name.as_posix()] = text
     return changes

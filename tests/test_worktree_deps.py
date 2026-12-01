@@ -170,9 +170,11 @@ def test_cli_finish_after_normal_uv_import_keeps_cache(repo: Repo, monkeypatch: 
     subprocess.run([str(feature.root / ".venv/bin/python"), "-c", "import sampledep"], cwd=feature.root, check=True)
     cache, = (feature.root / ".venv").rglob("sampledep.*.pyc")
     content = cache.read_bytes()
+    private = feature.write(".venv/local-notes", "private environment data")
     feature.write("feature.txt", "delivered\n")
     feature.commit_all("implement feature")
     engine(feature, "git", "finish")
     assert feature.git("rev-parse", "HEAD") == repo.git("rev-parse", "main")
     assert "暂缓回收" in engine(repo, "git", "cleanup", "feat/cache", code=1)
     assert cache.read_bytes() == content and not worktree_deps.regenerable_dirs(feature.root)
+    assert private.read_text() == "private environment data"

@@ -113,6 +113,85 @@ def test_finish_rechecks_delivery_mode_after_integration(clones: tuple[Repo, Rep
     assert feature.git("branch", "--show-current") == "feat/mode"
 
 
+def test_cleanup_can_retire_an_abandoned_task(clones: tuple[Repo, Repo, Repo]) -> None:
+    _, main, _ = clones
+    name = "feat/abandon"
+    task = start_feature(main, name)
+    base = task.git("rev-parse", "HEAD")
+    assert "尚无已确认的交付" in engine(main, "git", "cleanup", name, code=1)
+    assert task.root.is_dir()
+    main.git("worktree", "remove", str(task.root))
+    engine(main, "git", "cleanup", name, code=1)
+    assert main.git("rev-parse", name) == base
+    main.git("branch", "-d", name)
+    private = task.write("notes.txt", "user-owned path")
+    engine(main, "git", "cleanup", name, code=1)
+    assert private.read_text() == "user-owned path"
+    private.unlink()
+    task.root.rmdir()
+    assert "已清除孤立任务登记" in engine(main, "git", "cleanup", name)
+    restarted = start_feature(main, name)
+    assert restarted.git("rev-parse", "HEAD") == base
+
+
+def test_local_finish_can_continue_without_pushing(clones: tuple[Repo, Repo, Repo]) -> None:
+    _, main, remote = clones
+    original = main.git("rev-parse", "main")
+    first = start_feature(main, "feat/first-local")
+    first.write("feature-a.txt", "first")
+    first.commit_all("deliver first feature")
+    delivered = first.git("rev-parse", "HEAD")
+    engine(main, "git", "finish", "feat/first-local")
+    assert "保留领先的本地" in engine(main, "git", "sync")
+    second = start_feature(main, "feat/next-local")
+    assert second.git("rev-parse", "HEAD") == delivered
+    assert (second.root / "feature-a.txt").read_text() == "first"
+    assert remote.git("rev-parse", "main") == original
+    second.write("feature-b.txt", "second")
+    second.commit_all("deliver second feature")
+    tip = second.git("rev-parse", "HEAD")
+    engine(main, "git", "finish", "feat/next-local", "--push")
+    assert main.git("rev-parse", "main") == remote.git("rev-parse", "main") == tip
+    assert not second.root.exists()
+
+
+@pytest.mark.parametrize("mode", ["local", "pr"])
+def test_finish_conflicts_allow_agent_to_edit_only_unmerged_files(clones: tuple[Repo, Repo, Repo], mode: str) -> None:
+    seed, main, remote = clones
+    config = seed.root / "engine.toml"
+    config.write_text(config.read_text().replace('mode = "local"', f'mode = "{mode}"') +
+                      '\n[[command]]\nname = "resolution-check"\nrun = "grep -qx resolved example.txt"\n')
+    seed.commit_all("configure workflow")
+    seed.git("push", "origin", "main")
+    main.git("pull", "--ff-only")
+    feature = start_feature(main, "feat/conflict")
+    feature.write("example.txt", "feature\n")
+    feature.commit_all("feature change")
+    before = feature.git("rev-parse", "HEAD")
+    seed.write("example.txt", "upstream\n")
+    seed.commit_all("upstream change")
+    seed.git("push", "origin", "main")
+    upstream = seed.git("rev-parse", "HEAD")
+
+    message = engine(feature, "git", "finish", code=2)
+    assert all(part in message for part in (str(feature.root), "example.txt", "git merge --continue", "git merge --abort"))
+    assert feature.git("rev-parse", "HEAD") == before
+    assert feature.git("rev-parse", "MERGE_HEAD") == upstream
+    assert prepare(feature, feature.root / "example.txt") == ""
+    assert "MERGE_HEAD" in prepare(feature, feature.root / "unrelated.txt", code=2)
+    feature.write("example.txt", "resolved\n")
+    feature.git("add", "example.txt")
+    assert "MERGE_HEAD" in prepare(feature, feature.root / "example.txt", code=2)
+    feature.git("-c", "core.editor=true", "merge", "--continue")
+    assert "命令 1/1 通过" in engine(feature, "git", "finish")
+    assert remote.git("rev-parse", "main") == upstream
+    if mode == "local":
+        candidate = feature.git("rev-parse", "HEAD")
+        assert main.git("rev-parse", "main") == candidate
+        engine(feature, "git", "finish", "--push")
+        assert remote.git("rev-parse", "main") == candidate
+
+
 def test_sync_preserves_dirty_and_divergent_main(clones: tuple[Repo, Repo, Repo]) -> None:
     seed, repo, _ = clones
     orig = repo.git("rev-parse", "HEAD")
@@ -324,7 +403,12 @@ fi
 printf '%s\\n' "$*" >> "$TEST_GH_LOG"
 case "$1 $2" in
     'auth status') exit 0 ;;
-    'pr list') if [ -f "$TEST_GH_LOG.open" ]; then printf '%s\\n' 'https://github.example/demo/repo/pull/1'; fi ;;
+    'pr list')
+        if [ -f "$TEST_GH_LOG.open" ]; then
+            printf '[{"url":"https://github.example/demo/repo/pull/1","baseRefName":"%s","headRefName":"feat/pr","isCrossRepository":false}]\\n' "${TEST_PR_BASE:-main}"
+        else
+            printf '%s\\n' '[]'
+        fi ;;
     'pr create') touch "$TEST_GH_LOG.open"; printf '%s\\n' 'https://github.example/demo/repo/pull/1' ;;
     *) exit 2 ;;
 esac
@@ -339,5 +423,65 @@ esac
     for _ in range(2):
         assert "https://github.example/demo/repo/pull/1" in engine(repo, "git", "finish", "--push")
     assert remote.git("rev-parse", "feat/pr") == repo.git("rev-parse", "HEAD")
-    assert log.read_text().count("pr list --repo github.example/demo/repo --head feat/pr --base main") == 2
+    assert log.read_text().count("pr list --repo github.example/demo/repo --state open --head feat/pr") == 2
     assert log.read_text().count("pr create --repo github.example/demo/repo --head feat/pr --base main") == 1
+
+    published = remote.git("rev-parse", "feat/pr")
+    repo.write("followup.txt", "change")
+    repo.commit_all("follow up")
+    monkeypatch.setenv("TEST_PR_BASE", "release")
+    assert "指向 release 的开放 PR" in engine(repo, "git", "finish", "--push", code=2)
+    assert remote.git("rev-parse", "feat/pr") == published
+    assert log.read_text().count("pr create") == 1
+
+
+@pytest.mark.parametrize("mode", ["local", "pr"])
+def test_finish_requires_checks_to_pass_without_ignored_development_files(clones: tuple[Repo, Repo, Repo], mode: str) -> None:
+    seed, main, remote = clones
+    config = seed.root / "engine.toml"
+    config.write_text(config.read_text().replace('mode = "local"', f'mode = "{mode}"') +
+                      '\n[[command]]\nname = "check-input"\nrun = "test -s ignored.txt"\n')
+    seed.write(".gitignore", "ignored.txt\n")
+    seed.commit_all("configure check")
+    seed.git("push", "origin", "main")
+    main.git("pull", "--ff-only")
+    base = main.git("rev-parse", "main")
+    feature = start_feature(main, "feat/isolation")
+    feature.write("ignored.txt", "developer-only input")
+    feature.write("feature.txt", "deliver me")
+    feature.commit_all("add feature")
+    assert "待交付提交未通过" in engine(feature, "git", "finish", code=2)
+    assert main.git("rev-parse", "main") == remote.git("rev-parse", "main") == base
+    assert (feature.root / "ignored.txt").read_text() == "developer-only input"
+
+
+def test_managed_delivery_requires_explicit_retarget(clones: tuple[Repo, Repo, Repo]) -> None:
+    _, main, remote = clones
+    feature = start_feature(main, "feat/retarget")
+    config = feature.root / "engine.toml"
+    config.write_text(config.read_text().replace('mode = "local"', 'mode = "pr"'))
+    feature.commit_all("change delivery policy")
+    base = main.git("rev-parse", "main")
+    sha = feature.git("rev-parse", "HEAD")
+    assert "登记的交付策略与当前目标不符" in engine(feature, "git", "finish", code=2)
+    assert main.git("rev-parse", "main") == remote.git("rev-parse", "main") == base
+    assert feature.git("rev-parse", "HEAD") == sha
+    assert "功能分支已验证" in engine(feature, "git", "finish", "--retarget")
+    assert "功能分支已验证" in engine(feature, "git", "finish")
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_local_rejects_ambiguous_push_before_changing_base(clones: tuple[Repo, Repo, Repo], multiple: bool) -> None:
+    _, main, remote = clones
+    feature = start_feature(main, "feat/push-target")
+    feature.write("feature.txt", "deliver me")
+    feature.commit_all("add feature")
+    base = main.git("rev-parse", "main")
+    other = main.root.parent / "other.git"
+    main.git("clone", "--bare", str(remote.root), str(other))
+    main.git("remote", "set-url", "--push", "origin", str(other))
+    if multiple:
+        main.git("remote", "set-url", "--push", "--add", "origin", str(remote.root))
+    expected = "只有一个推送地址" if multiple else "获取和推送地址一致"
+    assert expected in engine(feature, "git", "finish", "--push", code=2)
+    assert main.git("rev-parse", "main") == remote.git("rev-parse", "main") == Repo(other).git("rev-parse", "main") == base

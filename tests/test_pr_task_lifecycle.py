@@ -27,7 +27,8 @@ fi
 ''').chmod(0o755)
     tools.write("gh", f'''#!/bin/sh
 case "$1 $2" in
-'auth status'|'pr list') exit 0 ;;
+'auth status') exit 0 ;;
+'pr list') printf '%s\\n' '[]' ;;
 'pr create') printf '%s\\n' '{URL}' ;;
 'pr view') [ "$3 $4 $5" = '42 --repo github.example/demo/repo' ] && cat "$PR_STATE" ;;
 *) exit 2 ;;
@@ -66,8 +67,11 @@ def publish(seed: Repo, developer: Repo, task: Repo, state: Path, squash: bool) 
     task.write("feature.txt", "published")
     task.commit_all("implement feature")
     sha = task.git("rev-parse", "HEAD")
+    assert "已写验证记录" in engine(task, "verify", "delivery-check")
+    receipt, = task.root.glob(".engine/evidence/delivery-check-*.json")
+    original = receipt.read_bytes()
     assert URL in engine(task, "git", "finish", "--push")
-    assert list(task.root.glob(".engine/evidence/delivery-check-*.json"))
+    assert receipt.read_bytes() == original
     record = {"state": "OPEN", "url": URL, "headRefOid": sha, "headRefName": BRANCH,
               "baseRefName": "main", "isCrossRepository": False}
     state.write_text(json.dumps(record))

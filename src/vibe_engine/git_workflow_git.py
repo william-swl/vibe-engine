@@ -55,8 +55,10 @@ def _branch(root: Path) -> str:
     return result.stdout.strip()
 
 
-def _idle(root: Path) -> None:
+def _idle(root: Path, *, allow_merge: bool = False) -> None:
     for operation in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer", "BISECT_START"):
+        if allow_merge and operation == "MERGE_HEAD":
+            continue
         if (root / _run(root, "rev-parse", "--git-path", operation)).exists():
             raise ConfigError(f"{root} 有尚未结束的 Git 操作（{operation}）。")
 

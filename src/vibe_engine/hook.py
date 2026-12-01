@@ -341,6 +341,21 @@ def session(raw: str) -> int:
     return 0
 
 
+def _prepare_write(cwd: Path, path: Path | None, fields: dict, session_id: str) -> None:
+    resolved = path.resolve() if path is not None else None
+    target_root = find_root(resolved.parent if resolved is not None else cwd)
+    if resolved is not None and target_root is not None and git_workflow.can_resolve_conflict(target_root, resolved):
+        return
+    target_config = load_config(target_root) if target_root is not None else None
+    if target_config is not None and target_config.git_workflow.mode != "off":
+        git_workflow.prepare(target_config, session_id)
+    if path is not None:
+        plan_root = find_root(path.parent) or target_root or find_root(cwd)
+        if plan_root is not None:
+            config = target_config if target_config is not None and plan_root == target_root else load_config(plan_root)
+            development_plans.prepare(config, path, fields)
+
+
 def prepare(raw: str) -> int:
     try:
         payload = json.loads(raw)
@@ -353,17 +368,9 @@ def prepare(raw: str) -> int:
     fields = tool_input if isinstance(tool_input, dict) else {}
     target = fields.get("file_path") or fields.get("notebook_path")
     path = cwd / target if isinstance(target, str) and target else None
+    session_id = payload.get("session_id")
     try:
-        target_root = find_root(path.resolve().parent if path is not None else cwd)
-        target_config = load_config(target_root) if target_root is not None else None
-        if target_config is not None and target_config.git_workflow.mode != "off":
-            session_id = payload.get("session_id")
-            git_workflow.prepare(target_config, session_id if isinstance(session_id, str) else "")
-        if path is not None:
-            plan_root = find_root(path.parent) or target_root or find_root(cwd)
-            if plan_root is not None:
-                config = target_config if target_config is not None and plan_root == target_root else load_config(plan_root)
-                development_plans.prepare(config, path, fields)
+        _prepare_write(cwd, path, fields, session_id if isinstance(session_id, str) else "")
     except (ConfigError, OSError) as error:
         print(f"vibe-engine 写入前检查：{error}", file=sys.stderr)
         return BLOCK

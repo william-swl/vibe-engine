@@ -19,11 +19,11 @@ from . import (
     export,
     fixing,
     git_workflow,
-    migration,
     hook,
     init_toml,
     init_wizard,
     install_state,
+    migration,
     onboarding,
     rules_edit,
     rules_table,
@@ -470,7 +470,7 @@ def _git_start(args: argparse.Namespace) -> int:
 
 
 def _git_finish(args: argparse.Namespace) -> int:
-    return git_workflow.finish(load_config(_root(args)), args.push, args.branch)
+    return git_workflow.finish(load_config(_root(args)), args.push, args.branch, retarget=args.retarget)
 
 
 def _git_cleanup(args: argparse.Namespace) -> int:
@@ -550,16 +550,17 @@ def build_parser() -> argparse.ArgumentParser:
     operations = workflow.add_subparsers(dest="operation", required=True)
     sync = operations.add_parser("sync", parents=[shared], help="获取远程基准并安全快进本地基准")
     sync.set_defaults(handler=_git_sync)
-    start = operations.add_parser("start", parents=[shared], help="从最新远程基准创建功能分支")
+    start = operations.add_parser("start", parents=[shared], help="同步基准并创建功能工作树")
     start.add_argument("branch", help="功能分支名")
     start.add_argument("--path", type=Path, help="新工作树目录")
     start.set_defaults(handler=_git_start)
     finish = operations.add_parser("finish", parents=[shared], help="验证并交付当前分支")
     finish.add_argument("branch", nargs="?", help="从主目录交付指定的受管任务")
     finish.add_argument("--push", action="store_true", help="推送已验证的提交；PR 模式同时创建或复用 PR")
+    finish.add_argument("--retarget", action="store_true", help="将尚无交付记录的任务改用当前 Git 工作流配置")
     finish.set_defaults(handler=_git_finish)
     cleanup = operations.add_parser("cleanup", parents=[shared], help="核对交付结果并清理受管工作树")
-    cleanup.add_argument("branch", help="已交付的特性分支")
+    cleanup.add_argument("branch", help="已交付的特性分支或已手动移除的任务")
     cleanup.set_defaults(handler=_git_cleanup)
     pre_push = operations.add_parser("pre-push", help="供 Git pre-push 钩子使用")
     pre_push.add_argument("remote")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -10,8 +11,10 @@ from pathlib import Path
 from . import engine_dir, touch
 from .config import BASELINE_NAME, Command, Config
 from .files import all_files, write_atomic
+from .install_state import locked
 
 EVIDENCE_DIR = str(Path(BASELINE_NAME).parent / "evidence")
+GENERATED_MANIFEST = "vibe-engine-generated.json"
 TAIL = 6
 
 
@@ -89,8 +92,6 @@ def write(
 ) -> None:
     home = record_to or config.root
     target = _target(home, command.name)
-    engine_dir.ensure_ignore(home)
-    target.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "command": command.name,
         "run": command.run,
@@ -100,7 +101,44 @@ def write(
         "seconds": round(seconds, 1),
         "tail": output.strip().splitlines()[-TAIL:],
     }
-    write_atomic(target, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+    content = (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    admin = engine_dir.managed_admin(home)
+    if admin is None:
+        engine_dir.ensure_ignore(home)
+        write_atomic(target, content)
+    else:
+        _write_managed(home, admin, target, content)
+
+
+def _generated_digest(path: Path) -> str:
+    if path.resolve() != path or not path.is_file():
+        return ""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def generated(root: Path, admin: Path) -> dict[str, str]:
+    manifest = admin / GENERATED_MANIFEST
+    if manifest.is_symlink() or not manifest.is_file():
+        return {}
+    try:
+        rows = json.loads(manifest.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}
+    if not isinstance(rows, dict):
+        return {}
+    return {name: digest for name, digest in rows.items() if re.fullmatch(r"[a-zA-Z0-9._-]+-[a-f0-9]{8}\.json", name)
+            and isinstance(digest, str) and digest == _generated_digest(root / EVIDENCE_DIR / name)}
+
+
+def _write_managed(home: Path, admin: Path, target: Path, content: bytes) -> None:
+    with locked(admin):
+        known = generated(home, admin)
+        claim = target.resolve() == target and (target.name in known or not os.path.lexists(target))
+        engine_dir.ensure_ignore(home)
+        write_atomic(target, content)
+        if claim:
+            known[target.name] = hashlib.sha256(content).hexdigest()
+            write_atomic(admin / GENERATED_MANIFEST, json.dumps(known), mode=0o600)
 
 
 def settle(

@@ -88,12 +88,12 @@ def _migrate(args: argparse.Namespace, root: Path, tmp: Path) -> int:
         return 0
     migration_ci.boundaries(root, tool)
     changes = module.inspect(base)
-    ci = migration_ci.edits(base) if tool == 'pnpm' else {}
-    changes = list(dict.fromkeys([*ci, *changes]))
     version_text = run(tmp, [tool, '--version'], f'{tool} --version', report=False)
     version = version_text.removeprefix('uv ').split()[0]
     if not re.fullmatch(r'\d+\.\d+\.\d+[\w.+-]*', version):
         raise ConfigError(f'无法确定 {tool} 版本。')
+    ci = migration_ci.edits(base, version, workspace='pnpm-workspace.yaml' in changes) if tool == 'pnpm' else {}
+    changes = list(dict.fromkeys([*ci, *changes]))
     digest = hashlib.sha256(json.dumps([str(root), original, tool, version, args.verify]).encode()).hexdigest()
     print(f'{root}  {"npm" if tool == "pnpm" else "pip"} → {tool} {version}\n文件变更 {", ".join(changes)}\n预览指纹 --expect {digest}')
     entrypoints(base, list(original), tool)

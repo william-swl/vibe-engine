@@ -53,6 +53,55 @@ def test_workspace_verified_before_publication(tmp_path: Path, capsys: pytest.Ca
     assert target.stat().st_mtime_ns == stamp
 
 
+@pytest.mark.parametrize(('copy', 'expected'), [
+    ('COPY package*.json ./', 'COPY package*.json pnpm-lock.yaml ./'),
+    ('COPY ["package.json", "package-lock.json", "./"]', 'COPY ["package.json", "pnpm-lock.yaml", "./"]'),
+    ('COPY . .', 'COPY . .'),
+])
+def test_docker_migration_installs_the_declared_pnpm(
+    tmp_path: Path, copy: str, expected: str, capsys: pytest.CaptureFixture[str],
+) -> None:
+    manifest = tmp_path / 'package.json'
+    manifest.write_text('{"name":"docker-app","version":"1.0.0","scripts":{"test":"node --version"}}')
+    subprocess.run(['npm', 'install', '--package-lock-only', '--no-audit', '--ignore-scripts'], cwd=tmp_path, check=True)
+    (tmp_path / '.dockerignore').write_text('node_modules\n.git\n*lock*\n!pnpm-lock.yaml\n')
+    dockerfile = tmp_path / 'Dockerfile'
+    source = f'FROM node:24-bookworm-slim\nWORKDIR /app\n{copy}\nRUN npm ci\nRUN npm test\n'
+    dockerfile.write_text(source)
+    assert invoke(tmp_path) == 0
+    token = capsys.readouterr().out.split('--expect ')[1].split()[0]
+    assert dockerfile.read_text() == source
+    assert invoke(tmp_path, '--apply', '--expect', token) == 0
+    manager = json.loads(manifest.read_text())['packageManager']
+    assert dockerfile.read_text().splitlines() == [
+        'FROM node:24-bookworm-slim', f'RUN npm install --global --engine-strict {manager}', 'WORKDIR /app',
+        expected, 'RUN pnpm install --frozen-lockfile', 'RUN pnpm test',
+    ]
+    assert (tmp_path / 'pnpm-lock.yaml').is_file()
+    assert not (tmp_path / 'package-lock.json').exists()
+
+
+@pytest.mark.parametrize(('source', 'ignore', 'location'), [
+    ('FROM company/base\nCOPY . .\nRUN npm ci\n', '', 'Dockerfile:1'),
+    ('FROM node:14\nCOPY . .\nRUN npm ci\n', '', 'Dockerfile:1'),
+    ('FROM node:24 AS build\nCOPY . .\nRUN npm ci\nFROM nginx\n', '', 'Dockerfile:4'),
+    ('FROM node:24\nCOPY package.json ./\nRUN npm ci\n', '', 'Dockerfile:3'),
+    ('FROM node:24\nCOPY . .\nRUN npm ci\n', '/pnpm-lock.yaml', '.dockerignore:1'),
+])
+def test_unsupported_docker_migration_leaves_source_intact(
+    tmp_path: Path, source: str, ignore: str, location: str, capsys: pytest.CaptureFixture[str],
+) -> None:
+    manifest, lock, dockerfile = (tmp_path / name for name in ('package.json', 'package-lock.json', 'Dockerfile'))
+    manifest.write_text('{}')
+    lock.write_text('{}')
+    dockerfile.write_text(source)
+    (tmp_path / '.dockerignore').write_text(ignore)
+    assert invoke(tmp_path, '--apply') == 2
+    assert location in capsys.readouterr().err
+    assert (manifest.read_text(), lock.read_text(), dockerfile.read_text()) == ('{}', '{}', source)
+    assert not (tmp_path / 'pnpm-lock.yaml').exists()
+
+
 def test_registry_credentials_redacted(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (tmp_path / 'package.json').write_text('{}')
     (tmp_path / 'package-lock.json').write_text('{}')

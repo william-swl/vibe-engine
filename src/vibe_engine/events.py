@@ -20,16 +20,24 @@ def _commit_path(root: Path) -> Path | None:
 
 
 def record(root: Path, event: dict) -> None:
-    commit = event.get("gate") == "commit"
-    target = _commit_path(root) if commit else root / EVENTS_NAME
+    target: Path | None
+    admin = engine_dir.managed_admin(root)
+    if admin is not None:
+        target = admin / "vibe-engine-events.jsonl"
+    elif event.get("gate") == "commit":
+        target = _commit_path(root)
+    else:
+        target = root / EVENTS_NAME
     if target is None:
         return
+    local = target == root / EVENTS_NAME
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
+        if local:
+            target.parent.mkdir(parents=True, exist_ok=True)
         lock = target.with_name(target.name + ".lock")
         with lock.open("a", encoding="utf-8") as guard:
             fcntl.flock(guard, fcntl.LOCK_EX)
-            if not commit:
+            if local:
                 engine_dir.ensure_ignore(root)
             entry = {"at": datetime.now(timezone.utc).isoformat(timespec="microseconds"), **event}
             with target.open("a", encoding="utf-8") as handle:
