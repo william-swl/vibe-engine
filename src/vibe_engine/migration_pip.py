@@ -106,6 +106,16 @@ def _constraints(text: str, constraints: list[str]) -> str:
     return changed
 
 
+def _python_floor(root: Path) -> str:
+    path = root / '.python-version'
+    if not path.is_file():
+        raise ConfigError('请在 .python-version 中指定目标 Python 版本，或在 [project] 中声明 requires-python。')
+    version = re.fullmatch(r'(?:cpython-)?(3\.\d+(?:\.\d+)?)', path.read_text().strip())
+    if version is None:
+        raise ConfigError('.python-version 无法确定 Python 版本下限，请在 [project] 中声明 requires-python。')
+    return '>=' + version[1]
+
+
 def project_text(root: Path, deps: Requirements) -> str:
     path = root / 'pyproject.toml'
     text = path.read_text() if path.exists() else ''
@@ -116,13 +126,21 @@ def project_text(root: Path, deps: Requirements) -> str:
             raise ConfigError('旧式项目元数据请先转换为 [project]。')
         name = re.sub('[^a-z0-9]+', '-', root.name.lower()).strip('-') or 'project'
         text = set_key(set_key(text, 'project', 'name', name), 'project', 'version', '0.1.0')
-        text = set_key(text, 'project', 'requires-python', f'>={sys.version_info.major}.{sys.version_info.minor}')
+        text = set_key(text, 'project', 'requires-python', _python_floor(root))
     elif set(project.get('dynamic', [])) & {'dependencies', 'optional-dependencies'}:
         raise ConfigError('pyproject.toml 的动态依赖需先确认来源。')
     for group, values in deps.groups.items():
         section, key = ('project', 'dependencies') if group == 'project' else ('dependency-groups', group)
         existing = data.get(section, {}).get(key, [])
         text = set_key(text, section, key, _merged(existing, values, group))
+    if 'test' in deps.groups or any(group == 'test' for group, _, _ in deps.paths):
+        groups = tomllib.loads(text).get('dependency-groups', {})
+        if 'test' not in groups:
+            text = set_key(text, 'dependency-groups', 'test', [])
+        include = {'include-group': 'test'}
+        dev = groups.get('dev', [])
+        if include not in dev:
+            text = set_key(text, 'dependency-groups', 'dev', [*dev, include])
     return _constraints(text, deps.constraints)
 
 
@@ -158,7 +176,7 @@ def generate(root: Path, version: str) -> None:
 
 
 def verify(root: Path) -> None:
-    run(root, ['uv', 'sync', '--locked', '--all-groups', '--all-extras'], 'uv sync --locked --all-groups --all-extras')
+    run(root, ['uv', 'sync', '--locked'], 'uv sync --locked')
     data = metadata(root)
     python = str(root / '.venv' / ('Scripts/python.exe' if sys.platform == 'win32' else 'bin/python'))
     if (root / 'tests').is_dir() or list(root.glob('test_*.py')) or 'pytest' in data.get('tool', {}):

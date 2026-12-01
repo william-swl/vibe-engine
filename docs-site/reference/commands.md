@@ -129,7 +129,7 @@ PR 在远端合并后，下次执行 `git start` 或 `git sync` 才会同步并�
 vibe-engine deps migrate --root frontend --to pnpm
 ```
 
-默认预览变更文件、待审查的脚本入口和源文件指纹。确认后给同一命令加 `--apply --expect 指纹`；Python 项目选 `--to uv`。可以重复传 `--verify '命令'` 加入项目自己的验收。工具在副本中生成锁文件并验证，再核对源文件是否变化，成功后才写回。
+默认预览变更文件、待审查的脚本入口和源文件指纹。确认后给同一命令加 `--apply --expect 指纹`；Python 项目选 `--to uv`。生成 `[project]` 时，先在 `.python-version` 指定目标版本，例如 `3.10`。已有 `[project]` 的项目可以通过 `requires-python` 声明支持范围。可以重复传 `--verify '命令'` 加入项目自己的验收。工具在副本中生成锁文件并验证，再核对源文件是否变化，成功后才写回。
 
 npm 迁移可更新使用兼容的官方 Node 镜像的单阶段 Dockerfile。在镜像内安装与 `package.json` 一致的 pnpm 版本，并确认迁移后的安装步骤能够从当前 `WORKDIR` 读取清单和锁文件。构建上下文须为选定的依赖根。多阶段、自定义基础镜像或 pnpm 工作区的 Dockerfile 需要先手动调整，迁移会指出文件和行号。要把镜像构建也作为应用条件，可以传入 `--verify 'docker build .'`。
 

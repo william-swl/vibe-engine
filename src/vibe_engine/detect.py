@@ -84,9 +84,17 @@ def dependency_folders(root: Path) -> Iterator[tuple[Path, set[str]]]:
         yield base, set(files)
 
 
-def _workspace_member(rel: str, spec: dict) -> bool:
-    return any(fnmatch.fnmatchcase(rel, pattern) for pattern in spec.get("members", [])) and not any(
-        fnmatch.fnmatchcase(rel, pattern) for pattern in spec.get("exclude", []))
+def _workspace_glob(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+    if not pattern:
+        return not parts
+    if pattern[0] == "**":
+        return any(_workspace_glob(parts[index:], pattern[1:]) for index in range(len(parts) + 1))
+    return bool(parts) and fnmatch.fnmatchcase(parts[0], pattern[0]) and _workspace_glob(parts[1:], pattern[1:])
+
+
+def _workspace_member(rel: Path, spec: dict) -> bool:
+    return any(_workspace_glob(rel.parts, Path(pattern).parts) for pattern in spec.get("members", [])) and not any(
+        _workspace_glob(rel.parts, Path(pattern).parts) for pattern in spec.get("exclude", []))
 
 
 def _pip_args(base: Path, files: set[str]) -> tuple[str, ...]:
@@ -126,7 +134,7 @@ def dependency_roots(config: Config) -> tuple[DependencyRoot, ...]:
             found.append(DependencyRoot(path, "uv", ("--all-packages",) if workspace.get("members") else ()))
             if workspace:
                 workspaces.append((base, workspace))
-        elif not any(base.is_relative_to(parent) and _workspace_member(base.relative_to(parent).as_posix(), spec)
+        elif not any(base.is_relative_to(parent) and _workspace_member(base.relative_to(parent), spec)
                      for parent, spec in workspaces) and (args := _pip_args(base, files)):
             found.append(DependencyRoot(path, "pip", args))
         found.extend(_js_roots(base, path, files))

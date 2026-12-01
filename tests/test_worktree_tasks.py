@@ -33,9 +33,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def start(root: Path, policy: GitWorkflow = LOCAL) -> tuple[Path, str]:
-    path = tasks.managed_path(root, NAME)
-    git(root, "worktree", "add", "-b", NAME, str(path), "trunk")
-    tasks.register(root, NAME, path, policy)
+    path = tasks.create(root, NAME, None, git(root, "rev-parse", "trunk"), policy)
     (path / "report").write_text("content")
     git(path, "add", "report")
     git(path, "commit", "-m", "add report")
@@ -50,16 +48,18 @@ def test_register_private_and_shared(repo: Path) -> None:
     assert stat.S_IMODE(receipt.stat().st_mode) == 0o600
     assert stat.S_IMODE(receipt.parent.stat().st_mode) == 0o700
     assert tasks.lookup(repo, "not-registered") is None
+    base = git(repo, "rev-parse", "trunk")
+    assert tasks.create(repo, NAME, None, base, LOCAL) == path
     with pytest.raises(ConfigError, match="已登记"):
-        tasks.register(repo, NAME, path, LOCAL)
+        tasks.create(repo, NAME, repo, base, LOCAL)
     with pytest.raises(ConfigError, match="SHA"):
         tasks.delivered(repo, NAME, sha[:7], LOCAL)
     with pytest.raises(ConfigError, match="SHA"):
         tasks.delivered(repo, NAME, git(repo, "rev-parse", "HEAD"), LOCAL)
     with pytest.raises(ConfigError, match="目标不符"):
         tasks.delivered(repo, NAME, sha, PR, URL)
-    with pytest.raises(ConfigError, match="路径或分支"):
-        tasks.register(repo, "other", repo, LOCAL)
+    with pytest.raises(ConfigError, match="目标路径已存在"):
+        tasks.create(repo, "other", repo, base, LOCAL)
 
 
 def test_local_checks_base_and_cleanup_is_idempotent(repo: Path) -> None:

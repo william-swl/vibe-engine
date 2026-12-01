@@ -41,6 +41,16 @@ def test_roots_preview_workspace_and_conflict(repo: Repo) -> None:
     assert detect.dependency_roots(fixed) == fixed.dependency_roots
 
 
+def test_uv_workspace_patterns_respect_directory_boundaries(repo: Repo) -> None:
+    repo.configure()
+    repo.write('uv.lock', '')
+    repo.write('pyproject.toml', '[tool.uv.workspace]\nmembers = ["packages/*", "plugins/**"]\nexclude = ["plugins/*"]\n')
+    for path in ('packages/app', 'packages/app/standalone', 'plugins/base', 'plugins/base/deep'):
+        repo.write(f'{path}/requirements.txt', 'sampledep>=1\n')
+    roots = detect.dependency_roots(load_config(repo.root))
+    assert [(item.path, item.manager) for item in roots] == [('.', 'uv'), ('packages/app/standalone', 'pip'), ('plugins/base', 'pip')]
+
+
 def _wheel(base: Path, version: str) -> str:
     name = f"sampledep-{version}-py3-none-any.whl"
     info = f"sampledep-{version}.dist-info"

@@ -53,8 +53,9 @@ def _generated_workflow(root: Path, text: str) -> bool:
     bases = {"main"}
     with suppress(ConfigError, OSError):
         bases.add(load_config(root).git_workflow.base)
-    return any(_matches_workflow(text, scaffold.workflow_template(root, enabled, base))
-               for base in bases for enabled in (False, True))
+    dependency_setups = ((), ("npm",), ("uv",), ("pnpm",), ("uv", "pnpm"))
+    return any(_matches_workflow(text, scaffold.workflow_template(root, enabled, base, deps=deps))
+               for base in bases for enabled in (False, True) for deps in dependency_setups)
 
 
 def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | None:

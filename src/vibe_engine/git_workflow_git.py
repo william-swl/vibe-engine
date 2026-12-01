@@ -2,14 +2,28 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .config import ConfigError
 from .files import git
+from .install_state import locked
 from .runner import command_env
 
 NETWORK_TIMEOUT = 30
+
+
+@contextmanager
+def worktree_lock(admin: Path) -> Iterator[None]:
+    directory = admin / "vibe-engine-operation"
+    try:
+        directory.mkdir(exist_ok=True)
+        with locked(directory):
+            yield
+    except OSError as error:
+        raise ConfigError(f"工作树操作失败：{error}") from error
 
 
 def _run(root: Path, *args: str) -> str:

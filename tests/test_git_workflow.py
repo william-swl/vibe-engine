@@ -73,6 +73,50 @@ def test_start_refreshes_remote_and_fast_forwards_main(clones: tuple[Repo, Repo,
     assert (repo.root / "upstream.txt").read_text() == "remote change\n"
 
 
+@pytest.mark.parametrize("created", [False, True])
+def test_start_recovers_only_its_own_interrupted_worktree(
+    clones: tuple[Repo, Repo, Repo], monkeypatch: pytest.MonkeyPatch, created: bool,
+) -> None:
+    from vibe_engine import git_workflow, git_workflow_git
+    from vibe_engine.config import ConfigError, load_config
+
+    _, main, _ = clones
+    name = "feat/interrupted"
+    path = main.root.parent / "custom"
+    original = git_workflow_git._run
+
+    def interrupted(root: Path, *args: str) -> str:
+        if args[:2] == ("worktree", "add"):
+            if created:
+                original(root, *args)
+            raise ConfigError("interrupted")
+        return original(root, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(git_workflow_git, "_run", interrupted)
+        with pytest.raises(ConfigError, match="interrupted"):
+            git_workflow.start(load_config(main.root), name, path)
+    if not created:
+        main.git("worktree", "add", "--lock", "--reason", "user lock", "-b", name, str(path), "main")
+        assert "无法确认工作树" in engine(main, "git", "start", name, code=2)
+        assert "locked user lock" in main.git("worktree", "list", "--porcelain")
+    else:
+        assert str(path) in engine(main, "git", "start", name)
+        assert "locked" not in main.git("worktree", "list", "--porcelain")
+    assert (path / "example.txt").read_text() == "base\n"
+
+
+def test_deps_prepare_respects_worktree_operation_lock(clones: tuple[Repo, Repo, Repo]) -> None:
+    from vibe_engine.git_workflow_git import worktree_lock
+
+    _, main, _ = clones
+    task = start_feature(main, "feat/lock")
+    admin = Path(task.git("rev-parse", "--absolute-git-dir"))
+    with worktree_lock(admin):
+        assert "另一个项目操作" in engine(task, "deps", "prepare", code=2)
+    engine(task, "deps", "prepare")
+
+
 def test_parallel_features_integrate_validate_and_recover(clones: tuple[Repo, Repo, Repo]) -> None:
     _, main, _ = clones
     first = start_feature(main, "feat/first")

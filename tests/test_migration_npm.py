@@ -53,6 +53,50 @@ def test_workspace_verified_before_publication(tmp_path: Path, capsys: pytest.Ca
     assert target.stat().st_mtime_ns == stamp
 
 
+@pytest.mark.parametrize('directory_scope', ['workflow', 'job', 'step'])
+def test_ci_jobs_install_pnpm_and_verify_scripts_in_their_own_directory(
+    tmp_path: Path, directory_scope: str, capsys: pytest.CaptureFixture[str],
+) -> None:
+    pkg = tmp_path / 'packages/web'
+    pkg.mkdir(parents=True)
+    package = pkg / 'package.json'
+    package.write_text(json.dumps({'name': 'web', 'version': '1.0.0', 'scripts': {'integration': 'node -e "process.exit(17)"'}}))
+    manifest = tmp_path / 'package.json'
+    manifest.write_text(json.dumps({'name': 'root', 'version': '1.0.0', 'private': True, 'workspaces': ['packages/*'],
+                                    'scripts': {'integration': 'node --version'}}))
+    subprocess.run(['npm', 'install', '--package-lock-only', '--no-audit', '--ignore-scripts'], cwd=tmp_path, check=True)
+    ci = tmp_path / '.github/workflows/ci.yml'
+    ci.parent.mkdir(parents=True)
+    top = 'defaults:\n  run:\n    working-directory: packages/web\n' if directory_scope == 'workflow' else ''
+    job = '    defaults:\n      run:\n        working-directory: packages/web\n' if directory_scope == 'job' else ''
+    step = '        working-directory: "./packages/web"\n' if directory_scope == 'step' else ''
+    source = (top + 'jobs:\n  lint:\n    steps:\n      - uses: pnpm/action-setup@v4\n      - run: pnpm --version\n'
+              '  test:\n' + job + '    steps:\n      - uses: actions/setup-node@v4\n      - run: npm ci\n'
+              '      - run: npm run integration\n' + step)
+    ci.write_text(source)
+    assert invoke(tmp_path, '--apply') == 2
+    assert 'packages/web: pnpm run integration' in capsys.readouterr().err
+    assert (tmp_path / 'package-lock.json').is_file()
+    assert ci.read_text() == source
+    package.write_text(package.read_text().replace('exit(17)', 'exit(0)'))
+    assert invoke(tmp_path, '--apply') == 0
+    lint, test = ci.read_text().split('  test:\n')
+    assert lint.count('pnpm/action-setup@') == test.count('pnpm/action-setup@') == 1
+    assert test.index('pnpm/action-setup@') < test.index('pnpm install --frozen-lockfile')
+
+
+def test_verification_cannot_recreate_the_npm_lock(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    manifest = tmp_path / 'package.json'
+    manifest.write_text('{"name":"root","version":"1.0.0"}')
+    subprocess.run(['npm', 'install', '--package-lock-only', '--no-audit', '--ignore-scripts'], cwd=tmp_path, check=True)
+    lock = tmp_path / 'package-lock.json'
+    before = (manifest.read_bytes(), lock.read_bytes())
+    assert invoke(tmp_path, '--apply', '--verify', 'node -e "require(\'fs\').writeFileSync(\'package-lock.json\',\'{}\')"') == 2
+    assert '验证重新生成了待删除的 package-lock.json' in capsys.readouterr().err
+    assert (manifest.read_bytes(), lock.read_bytes()) == before
+    assert not (tmp_path / 'pnpm-lock.yaml').exists()
+
+
 @pytest.mark.parametrize(('copy', 'expected'), [
     ('COPY package*.json ./', 'COPY package*.json pnpm-lock.yaml ./'),
     ('COPY ["package.json", "package-lock.json", "./"]', 'COPY ["package.json", "pnpm-lock.yaml", "./"]'),

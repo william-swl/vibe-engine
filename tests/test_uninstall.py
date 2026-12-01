@@ -164,6 +164,31 @@ def test_uninstall_without_receipt_removes_only_recognizable_setup(
     assert repo.git("config", "core.hooksPath") == ".githooks"
 
 
+@pytest.mark.parametrize("edited", [False, True])
+def test_uninstall_in_fresh_clone_recognizes_generated_dependency_workflow(repo: Repo, edited: bool) -> None:
+    repo.git("init", "-b", "main")
+    repo.configure('[git_workflow]\nmode = "pr"\n')
+    repo.write("uv.lock", "")
+    assert cli(repo, "init", "--no-baseline") == 0
+    workflow = repo.root / install_state.WORKFLOW
+    assert "astral-sh/setup-uv@" in workflow.read_text()
+    assert "vibe-engine deps prepare" in workflow.read_text()
+    if edited:
+        workflow.write_text(workflow.read_text().replace("vibe-engine deps prepare", "vibe-engine deps prepare --root backend"))
+    original = workflow.read_bytes()
+    repo.git("-c", "core.hooksPath=/dev/null", "add", ".")
+    repo.git("-c", "core.hooksPath=/dev/null", "commit", "-m", "add workflow")
+    destination = repo.root.with_name(repo.root.name + "-fresh")
+    repo.git("clone", str(repo.root), str(destination))
+    assert not (destination / install_state.STATE).exists()
+    assert cli(Repo(destination), "uninstall", "--yes") == 0
+    copied = destination / install_state.WORKFLOW
+    if edited:
+        assert copied.read_bytes() == original
+    else:
+        assert not copied.exists()
+
+
 @pytest.mark.parametrize("local_generated", [True, False])
 def test_legacy_uninstall_previews_generated_commit_msg_and_preserves_custom_data(
     repo: Repo,

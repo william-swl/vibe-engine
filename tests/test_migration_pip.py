@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -28,19 +30,25 @@ def test_offline_uv_groups_constraints_and_consumer_list(tmp_path: Path, monkeyp
     root.mkdir()
     wheelhouse = tmp_path / 'wheels'
     wheelhouse.mkdir()
-    for name in ('corelib', 'testlib'):
+    for name in ('corelib', 'devlib', 'testlib'):
         wheel(wheelhouse, name)
     monkeypatch.setenv('UV_FIND_LINKS', str(wheelhouse))
     monkeypatch.setenv('UV_NO_INDEX', '1')
+    monkeypatch.setenv('UV_OFFLINE', '1')
+    monkeypatch.setenv('UV_PROJECT', str(root))
+    monkeypatch.setenv('UV_WORKING_DIR', str(root))
+    monkeypatch.setenv('UV_PYTHON', sys.executable)
+    (root / '.python-version').write_text('3.9\n')
     (root / 'requirements.in').write_text('corelib>=1\n-c constraints.txt\n')
-    (root / 'requirements-dev.txt').write_text('testlib>=1\n')
+    (root / 'requirements-dev.txt').write_text('devlib>=1\n')
+    (root / 'requirements-test.txt').write_text('testlib>=1\n')
     consumer = root / 'requirements.txt'
     consumer.write_text('corelib==1.0\n')
     (root / 'constraints.txt').write_text('corelib<2\n')
     tests = root / 'tests'
     tests.mkdir()
     test = tests / 'test_original.py'
-    test.write_text('import unittest,corelib,testlib\nclass TestOriginal(unittest.TestCase):\n def test_value(self): self.assertEqual(corelib.value,testlib.value+1)\n')
+    test.write_text('import unittest,corelib,devlib,testlib\nclass TestOriginal(unittest.TestCase):\n def test_value(self):\n  self.assertEqual(corelib.value,devlib.value)\n  self.assertEqual(corelib.value,testlib.value+1)\n')
     assert invoke(root) == 0
     assert invoke(root, '--apply') == 2
     assert not (root / 'pyproject.toml').exists()
@@ -49,12 +57,30 @@ def test_offline_uv_groups_constraints_and_consumer_list(tmp_path: Path, monkeyp
     assert invoke(root, '--apply', '--verify', 'python -c "import corelib"') == 0
     data = tomllib.loads((root / 'pyproject.toml').read_text())
     assert data['project']['dependencies'] == ['corelib>=1']
-    assert data['dependency-groups']['dev'] == ['testlib>=1']
+    assert data['dependency-groups'] == {'dev': ['devlib>=1', {'include-group': 'test'}], 'test': ['testlib>=1']}
     assert data['tool']['uv']['constraint-dependencies'] == ['corelib<2']
     assert consumer.read_text() == 'corelib==1.0\n'
     assert (root / 'uv.lock').is_file()
     assert not (root / '.venv').exists()
     assert invoke(root, '--apply') == 0
+    (root / 'engine.toml').write_text('[ruff]\nenabled = false\n')
+    assert main(['deps', 'prepare', '--root', str(root)]) == 0
+    subprocess.run([str(root / '.venv/bin/python'), '-m', 'unittest', 'discover', '-s', 'tests'], cwd=root, check=True)
+
+
+def test_generated_python_floor_comes_from_project_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv('UV_NO_INDEX', '1')
+    monkeypatch.setenv('UV_PYTHON', sys.executable)
+    (tmp_path / 'requirements.in').write_text('')
+    assert invoke(tmp_path) == 2
+    assert '.python-version' in capsys.readouterr().err
+    assert not (tmp_path / 'pyproject.toml').exists()
+    (tmp_path / '.python-version').write_text('3.9\n')
+    assert invoke(tmp_path, '--apply') == 0
+    data = tomllib.loads((tmp_path / 'pyproject.toml').read_text())
+    assert data['project']['requires-python'] == '>=3.9'
 
 
 @pytest.mark.parametrize(('requirements', 'line'), [('lib==1\n', 1), ('lib>=1\n--extra-index-url https://user:secret@private.invalid/simple\n', 2), ('-r ../outside.txt\n', 1)])
@@ -98,6 +124,8 @@ def test_local_editable_and_changed_source(tmp_path: Path, monkeypatch: pytest.M
     (lib / 'pyproject.toml').write_text('[build-system]\nrequires=["uv_build>=0.8,<1"]\nbuild-backend="uv_build"\n'
                                         '[project]\nname="local-dep"\nversion="1.0"\nrequires-python=">=3.9"\n')
     req = tmp_path / 'requirements.txt'
+    monkeypatch.setenv('UV_PYTHON', sys.executable)
+    (tmp_path / '.python-version').write_text('3.9\n')
     req.write_text('-e ./local\n')
     edit = f'python -c "from pathlib import Path; Path({str(req)!r}).write_text(\'new-value\')"'
     assert invoke(tmp_path, '--apply', '--verify', edit) == 2

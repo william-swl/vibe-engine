@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from .config import ConfigError
+from .runner import project_env
 
 SKIP = {'.git', '.venv', 'venv', 'node_modules', '__pycache__', '.pytest_cache', '.mypy_cache',
         '.ruff_cache', '.tox', '.nox', '.pnpm-store', '.engine', 'dist', 'build'}
@@ -59,12 +60,7 @@ def snapshot(root: Path, dest: Path | None = None) -> Snapshot:
 
 
 def run(cwd: Path, args: list[str], label: str, *, report: bool = True) -> str:
-    env = os.environ.copy()
-    active = env.pop('VIRTUAL_ENV', '')
-    if active:
-        env['PATH'] = os.pathsep.join(p for p in env['PATH'].split(os.pathsep) if Path(p).parent != Path(active))
-    env.pop('PYTHONPATH', None)
-    env.pop('PYTHONHOME', None)
+    env = project_env(cwd, python=False)
     env['UV_PROJECT_ENVIRONMENT'] = str(cwd / '.venv')
     env['PATH'] = str(cwd / '.venv/bin') + os.pathsep + env['PATH']
     env['CI'] = 'true'

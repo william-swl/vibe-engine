@@ -51,10 +51,13 @@ def entrypoints(root: Path, files: list[str], tool: str) -> None:
                 print(f'需审查的脚本、CI 或缓存入口 {name}:{number}')
 
 
-def _outputs(stage: Path, changes: list[str]) -> dict[str, bytes | None]:
+def _outputs(stage: Path, changes: list[str], *, verified: bool = False) -> dict[str, bytes | None]:
     result: dict[str, bytes | None] = {}
     for item in changes:
         if item.startswith('-'):
+            path = stage / item[1:]
+            if verified and (path.exists() or path.is_symlink()):
+                raise ConfigError(f'验证重新生成了待删除的 {item[1:]}，请检查构建脚本。')
             result[item[1:]] = None
             continue
         path = stage / item
@@ -93,6 +96,7 @@ def _migrate(args: argparse.Namespace, root: Path, tmp: Path) -> int:
     if not re.fullmatch(r'\d+\.\d+\.\d+[\w.+-]*', version):
         raise ConfigError(f'无法确定 {tool} 版本。')
     ci = migration_ci.edits(base, version, workspace='pnpm-workspace.yaml' in changes) if tool == 'pnpm' else {}
+    scripts = migration_ci.original_ci_scripts(base) if tool == 'pnpm' else []
     changes = list(dict.fromkeys([*ci, *changes]))
     digest = hashlib.sha256(json.dumps([str(root), original, tool, version, args.verify]).encode()).hexdigest()
     print(f'{root}  {"npm" if tool == "pnpm" else "pip"} → {tool} {version}\n文件变更 {", ".join(changes)}\n预览指纹 --expect {digest}')
@@ -110,12 +114,14 @@ def _migrate(args: argparse.Namespace, root: Path, tmp: Path) -> int:
         shutil.copytree(base, clean)
         _candidate(clean, outputs)
         module.verify(clean)
-        if tool == 'pnpm':
-            for script in migration_ci.original_ci_scripts(base):
-                run(clean, ['pnpm', 'run', script], f'pnpm run {script}')
+        for directory, script in scripts:
+            cwd = clean / directory
+            if cwd.resolve() != cwd or not cwd.is_dir():
+                raise ConfigError(f'验证目录 {directory} 已变化。')
+            run(cwd, ['pnpm', 'run', script], f'{directory}: pnpm run {script}')
         for command in args.verify:
             run(clean, shlex.split(command), '自定义验证')
-        if _outputs(clean, changes) != outputs:
+        if _outputs(clean, changes, verified=True) != outputs:
             raise ConfigError('验证修改了待应用的文件，请检查构建脚本。')
         migration_ci.boundaries(root, tool)
         publish(root, original, outputs)

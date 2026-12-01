@@ -9,11 +9,13 @@ import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 from . import detect
 from .config import ConfigError, DependencyRoot, load_config
 from .files import write_atomic
+from .git_workflow_git import worktree_lock
 from .runner import command_env, project_env
 
 
@@ -166,10 +168,15 @@ def _check_python(base: Path, item: DependencyRoot, env: dict[str, str]) -> None
 
 def prepare(root: Path) -> None:
     root = root.resolve()
+    receipt = _state_path(root)
+    with worktree_lock(receipt.parent) if receipt is not None else nullcontext():
+        _prepare(root, receipt)
+
+
+def _prepare(root: Path, receipt: Path | None) -> None:
     items = detect.dependency_roots(load_config(root))
     if not items:
         return
-    receipt = _state_path(root)
     known = _owned(root, receipt)
     for item in items:
         base = root / item.path

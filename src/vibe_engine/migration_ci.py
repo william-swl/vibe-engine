@@ -4,6 +4,9 @@ import json
 import re
 from pathlib import Path
 
+import yaml
+from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
+
 from . import migration_docker
 from .config import ConfigError, tomllib
 from .migration_io import sources
@@ -11,7 +14,75 @@ from .migration_io import sources
 OLD = re.compile(r'\b(?:npm|npx)\b|package-lock\.json|npm-shrinkwrap\.json')
 COMMAND = re.compile(r'(?P<lead>\s*(?:(?:-\s*)?run:\s*|RUN\s+)?)npm\s+(?P<cmd>ci|install|test|run\s+[\w:.-]+)\s*')
 CACHE = re.compile(r'''(\s*cache:\s*)(['"]?)npm\2(\s*)''')
-SETUP = re.compile(r'^(?P<indent> *)- uses: actions/setup-node@[^\s]+\s*$', re.MULTILINE)
+PNPM_RUN = re.compile(r'^\s*pnpm\s', re.MULTILINE)
+
+
+def _mapping(node: Node | None) -> dict[str, Node]:
+    if not isinstance(node, MappingNode):
+        return {}
+    return {key.value: value for key, value in node.value if isinstance(key, ScalarNode)}
+
+
+def _scalar(node: Node | None) -> str:
+    return node.value if isinstance(node, ScalarNode) else ''
+
+
+def _workflow(text: str, name: str) -> dict[str, Node]:
+    try:
+        return _mapping(yaml.compose(text, Loader=yaml.SafeLoader))
+    except yaml.YAMLError as error:
+        raise ConfigError(f'{name} 无法读取 GitHub Actions 工作流。') from error
+
+
+def _steps(job: dict[str, Node]) -> list[Node]:
+    steps = job.get('steps')
+    return steps.value if isinstance(steps, SequenceNode) else []
+
+
+def _uses(step: dict[str, Node], action: str) -> bool:
+    return _scalar(step.get('uses')).lower().startswith(action.lower() + '@')
+
+
+def _requires_pnpm(step: dict[str, Node]) -> bool:
+    return bool(PNPM_RUN.search(_scalar(step.get('run')))) or (
+        _uses(step, 'actions/setup-node') and _scalar(_mapping(step.get('with')).get('cache')) == 'pnpm'
+    )
+
+
+def _needs_setup(before: list[Node], after: list[Node]) -> bool:
+    return any(_requires_pnpm(_mapping(new)) and not _requires_pnpm(_mapping(old)) for old, new in zip(before, after))
+
+
+def _setup_line(name: str, nodes: list[Node], lines: list[str]) -> tuple[int, str] | None:
+    steps = [_mapping(node) for node in nodes]
+    first = next(i for i, step in enumerate(steps) if _requires_pnpm(step))
+    setups = [i for i, step in enumerate(steps) if _uses(step, 'pnpm/action-setup')]
+    if setups:
+        if any(i < first and 'if' not in steps[i] for i in setups):
+            return None
+        raise ConfigError(f'{name} 请将 pnpm/action-setup 放在首次使用 pnpm 前，并核对步骤条件。')
+    for i, step in enumerate(steps[:first + 1]):
+        if _uses(step, 'actions/setup-node'):
+            mark = nodes[i].start_mark
+            if mark is not None and (prefix := re.fullmatch(r'( *)- +', lines[mark.line][:mark.column])):
+                return mark.line, prefix[1] + '- uses: pnpm/action-setup@v4'
+    raise ConfigError(f'{name} 请显式加入 pnpm/action-setup 并核对安装顺序。')
+
+
+def _setup_jobs(text: str, changed: str, name: str) -> str:
+    before = _mapping(_workflow(text, name).get('jobs'))
+    after = _mapping(_workflow(changed, name).get('jobs'))
+    lines = changed.splitlines()
+    additions = []
+    for job, node in after.items():
+        steps = _steps(_mapping(node))
+        if _needs_setup(_steps(_mapping(before.get(job))), steps):
+            insertion = _setup_line(f'{name} jobs.{job}', steps, lines)
+            if insertion is not None:
+                additions.append(insertion)
+    for index, line in sorted(set(additions), reverse=True):
+        lines.insert(index, line)
+    return '\n'.join(lines) + ('\n' if changed.endswith('\n') else '')
 
 
 def _candidate(path: Path) -> bool:
@@ -56,10 +127,8 @@ def _convert(root: Path, path: Path, version: str, *, workspace: bool) -> str:
     if lines != original and migration_docker.is_dockerfile(path):
         migration_docker.convert(root, path, lines, version, workspace=workspace)
     changed = '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
-    if changed != text and name.startswith('.github/workflows/') and 'pnpm/action-setup@' not in text:
-        if not SETUP.search(changed):
-            raise ConfigError(f'{name} 请显式加入 pnpm/action-setup 并核对安装顺序。')
-        changed = SETUP.sub(lambda m: m['indent'] + '- uses: pnpm/action-setup@v4\n' + m[0], changed)
+    if changed != text and name.startswith('.github/workflows/') and path.suffix in {'.yml', '.yaml'}:
+        changed = _setup_jobs(text, changed, name)
     return changed
 
 
@@ -110,13 +179,37 @@ def _outer_npm(parent: Path, root: Path) -> None:
                 raise ConfigError(f'{parent / name}:{number} 在所选根之外引用 npm；请确认并先更新其命令和缓存。')
 
 
-def original_ci_scripts(root: Path) -> list[str]:
-    names = set()
+def _default_directory(scope: dict[str, Node]) -> Node | None:
+    defaults = _mapping(scope.get('defaults'))
+    return _mapping(defaults.get('run')).get('working-directory')
+
+
+def _script_directory(root: Path, directory: Node | None, where: str) -> Path:
+    if directory is None:
+        return Path('.')
+    value = _scalar(directory)
+    path = Path(value)
+    if not value or '${{' in value or path.is_absolute() or '..' in path.parts or not (root / path).is_dir():
+        raise ConfigError(f'{where} 的 working-directory 无法在迁移副本中确认：{value}')
+    return path
+
+
+def original_ci_scripts(root: Path) -> list[tuple[Path, str]]:
+    scripts = set()
     for name in sources(root):
-        if name.parts[:2] != ('.github', 'workflows'):
+        if name.parts[:2] != ('.github', 'workflows') or name.suffix not in {'.yml', '.yaml'}:
             continue
-        for line in (root / name).read_text().splitlines():
-            match = COMMAND.fullmatch(line)
-            if match and match['cmd'].startswith('run '):
-                names.add(match['cmd'].split()[1])
-    return sorted(names - {'test', 'build'})
+        workflow = _workflow((root / name).read_text(), name.as_posix())
+        for job_name, node in _mapping(workflow.get('jobs')).items():
+            job = _mapping(node)
+            default = _default_directory(job) or _default_directory(workflow)
+            for item in _steps(job):
+                step = _mapping(item)
+                for line in _scalar(step.get('run')).splitlines():
+                    match = COMMAND.fullmatch(line)
+                    if match and match['cmd'].startswith('run '):
+                        script = match['cmd'].split()[1]
+                        if script not in {'test', 'build'}:
+                            directory = _script_directory(root, step.get('working-directory', default), f'{name} jobs.{job_name}')
+                            scripts.add((directory, script))
+    return sorted(scripts)

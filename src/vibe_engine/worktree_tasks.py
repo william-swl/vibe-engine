@@ -27,6 +27,7 @@ class _Task:
     sha: str = ""
     pr_url: str = ""
     removing: str = ""
+    creating: str = ""
 
 
 def _key(branch: str) -> str:
@@ -62,6 +63,8 @@ def _load(file: Path) -> _Task:
         if file.is_symlink():
             raise ValueError("符号链接")
         data = json.loads(file.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data.setdefault("creating", "")
         if not isinstance(data, dict) or not all(isinstance(data.get(f.name), str) for f in fields(_Task)):
             raise ValueError("不完整的登记")
         task = _Task(**data)
@@ -88,25 +91,63 @@ def _marker(root: Path, path: Path, branch: str) -> Path:
     return admin / "vibe-engine-task-id"
 
 
-def register(root: Path, branch: str, path: Path, policy: GitWorkflow) -> None:
-    """Caller must have just created this linked worktree (never adopt a user's checkout)."""
-    path = path.resolve(strict=True)
+def _available(root: Path, branch: str, path: Path) -> None:
+    if os.path.lexists(path):
+        raise ConfigError(f"目标路径已存在：{path}")
+    if any(path.is_relative_to(tree) for tree, _ in _trees(root)):
+        raise ConfigError("请在已有工作树之外指定新的工作树目录。")
+    if wf._sha(root, f"refs/heads/{branch}") is not None:
+        raise ConfigError(f"分支 {branch} 已存在，请进入原工作树继续开发。")
+
+
+def _complete_creation(root: Path, file: Path, task: _Task) -> Path:
+    path = Path(task.path)
+    ref = f"refs/heads/{task.branch}"
+    reason = f"vibe-engine: {task.token}"
+    if wf._sha(root, ref) is None and _unoccupied(root, path, ref):
+        _available(root, task.branch, path)
+        wf._run(root, "worktree", "add", "--lock", "--reason", reason, "-b", task.branch, "--", str(path), task.creating)
+    marker = _marker(root, path, task.branch)
+    owned_lock = any(tree == path and f"locked {reason}" in info for tree, info in _trees(root))
+    if not _matches_marker(marker, task):
+        if not owned_lock or os.path.lexists(marker):
+            raise ConfigError(f"无法确认工作树是由此前的任务创建操作生成的：{path}")
+        write_atomic(marker, task.token, mode=0o600)
+    if owned_lock:
+        wf._run(root, "worktree", "unlock", "--", str(path))
+    task.creating = ""
+    _save(file, task)
+    return path
+
+
+def create(root: Path, branch: str, destination: Path | None, base: str, policy: GitWorkflow) -> Path:
     if branch == policy.base or branch.startswith("-"):
         raise ConfigError("不能登记基准或无效分支。")
     file = _file(root, branch)
-    if file.exists() or file.is_symlink():
-        raise ConfigError(f"{branch} 已登记，请先核对任务。")
-    marker = _marker(root, path, branch)
+    if os.path.lexists(file):
+        task = _load(file)
+        if destination is not None and str(destination) != task.path:
+            raise ConfigError(f"任务 {branch} 已登记在 {task.path}，请核对工作树。")
+        if task.creating:
+            _target(task, policy)
+            return _complete_creation(root, file, task)
+        return _owned(root, task)
+    path = destination or managed_path(root, branch)
+    _available(root, branch, path)
     file.parent.mkdir(mode=0o700, exist_ok=True)
-    task = _Task(branch, str(path), secrets.token_hex(16), policy.mode, policy.remote, policy.base)
-    write_atomic(marker, task.token, mode=0o600)
+    task = _Task(branch, str(path), secrets.token_hex(16), policy.mode, policy.remote, policy.base, creating=base)
     _save(file, task)
+    return _complete_creation(root, file, task)
+
+
+def _matches_marker(marker: Path, task: _Task) -> bool:
+    return not marker.is_symlink() and marker.is_file() and marker.read_text() == task.token
 
 
 def _owned(root: Path, task: _Task) -> Path:
     path = Path(task.path)
     marker = _marker(root, path, task.branch)
-    if marker.is_symlink() or not marker.is_file() or marker.read_text() != task.token:
+    if task.creating or not _matches_marker(marker, task):
         raise ConfigError(f"{path} 不是最初登记的工作树。")
     return path
 
@@ -238,9 +279,7 @@ def _remove(root: Path, task: _Task, policy: GitWorkflow, file: Path) -> str:
     if os.path.lexists(path) or not task.removing:
         _owned(root, task)
         admin = Path(wf._run(path, "rev-parse", "--absolute-git-dir"))
-        lock = admin / "vibe-engine-operation"
-        lock.mkdir(exist_ok=True)
-        with locked(lock), locked(admin):
+        with wf.worktree_lock(admin), locked(admin):
             _safe_files(path, admin)
             if wf._sha(path, "HEAD") != task.sha:
                 raise ConfigError("工作树 HEAD 已变化。")

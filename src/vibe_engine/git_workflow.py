@@ -13,7 +13,9 @@ from . import worktree_deps, worktree_tasks
 from .agents import PREPARE_TIMEOUT
 from .config import Config, ConfigError, GitWorkflow, load_config
 from .files import write_atomic
-from .git_workflow_git import NETWORK_TIMEOUT, _ancestor, _branch, _github_repo, _idle, _is_sha, _network, _run, _sha
+from .git_workflow_git import (
+    NETWORK_TIMEOUT, _ancestor, _branch, _github_repo, _idle, _is_sha, _network, _run, _sha, worktree_lock,
+)
 from .guard import run_guard
 from .install_state import locked
 from .report import render
@@ -101,25 +103,6 @@ def sync(config: Config) -> int:
     return 0
 
 
-def _task_lock(root: Path) -> Path:
-    directory = Path(_run(root, "rev-parse", "--absolute-git-dir")) / "vibe-engine-operation"
-    directory.mkdir(exist_ok=True)
-    return directory
-
-
-def _new_tree(root: Path, name: str, path: Path, base: str, policy: GitWorkflow) -> None:
-    if path.exists() or path.is_symlink():
-        raise ConfigError(f"目标路径已存在：{path}")
-    trees = _run(root, "worktree", "list", "--porcelain", "-z").split("\0\0")
-    if any(path.is_relative_to(Path(tree.split("\0")[0].removeprefix("worktree "))) for tree in trees if tree):
-        raise ConfigError("请在已有工作树之外指定新的工作树目录。")
-    if _sha(root, f"refs/heads/{name}") is not None:
-        raise ConfigError(f"分支 {name} 已存在，请进入原工作树继续开发。")
-    _run(root, "worktree", "add", "-b", name, "--", str(path), base)
-    worktree_tasks.register(root, name, path, policy)
-    print(f"进入工作树：cd {shlex.quote(str(path))}", flush=True)
-
-
 def start(config: Config, name: str, destination: Path | None = None) -> int:
     root, policy = _layout(config)
     ref = f"refs/heads/{name}"
@@ -130,15 +113,9 @@ def start(config: Config, name: str, destination: Path | None = None) -> int:
         remote = _fetch(root, policy)
         base = _sync_base(root, policy, remote)
         worktree_tasks.reconcile(root, policy)
-        previous = worktree_tasks.lookup(root, name)
-        path = destination.resolve() if destination else previous or worktree_tasks.managed_path(root, name)
-        if previous is None:
-            _new_tree(root, name, path, base, policy)
-        elif path != previous or _branch(previous) != ref:
-            raise ConfigError(f"任务 {name} 已登记在 {previous}，请核对工作树。")
-    print(f"{name} 工作树：{path}", flush=True)
-    with locked(_task_lock(path)):
-        worktree_deps.prepare(path)
+        path = worktree_tasks.create(root, name, destination.resolve() if destination else None, base, policy)
+    print(f"{name} 工作树：{path}\n进入工作树：cd {shlex.quote(str(path))}", flush=True)
+    worktree_deps.prepare(path)
     return 0
 
 
@@ -406,7 +383,8 @@ def finish(config: Config, push: bool, name: str | None = None, *, retarget: boo
     _, task_policy = _layout(load_config(root))
     if policy != task_policy:
         raise ConfigError("任务与调用目录的 Git 工作流配置不同，请在任务目录核对交付目标。")
-    with locked(_task_lock(root)):
+    admin = Path(_run(root, "rev-parse", "--absolute-git-dir"))
+    with worktree_lock(admin):
         _clean(root)
         branch = _branch(root)
         short = branch.removeprefix("refs/heads/")
