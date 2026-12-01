@@ -114,6 +114,18 @@ def plan_config(before: Config | None, after: Config) -> Config:
     return after
 
 
+def _workflow_flags(before: Config, after: Config) -> list[str]:
+    found = []
+    if before.dependency_roots != after.dependency_roots:
+        found.append("dependency_root 更换依赖准备策略")
+    if before.development_plans:
+        if not after.development_plans:
+            found.append(PLANS_DISABLED)
+        elif after.development_plans.git_tracked and not before.development_plans.git_tracked:
+            found.append("development_plans.git_tracked 允许跟踪")
+    return found
+
+
 def _flags(before: Config, after: Config) -> list[str]:
     found = []
     for label, was, now in (
@@ -129,11 +141,7 @@ def _flags(before: Config, after: Config) -> list[str]:
     ):
         if was and not now:
             found.append(f"{label} 关闭")
-    if before.development_plans:
-        if not after.development_plans:
-            found.append(PLANS_DISABLED)
-        elif after.development_plans.git_tracked and not before.development_plans.git_tracked:
-            found.append("development_plans.git_tracked 允许跟踪")
+    found += _workflow_flags(before, after)
     if DOCSTRING_MODES.index(after.docstrings) < DOCSTRING_MODES.index(before.docstrings):
         found.append(f"rules.docstrings 放宽为 {after.docstrings}")
     if SHELLCHECK_SEVERITIES.index(after.shellcheck_severity) < SHELLCHECK_SEVERITIES.index(before.shellcheck_severity):

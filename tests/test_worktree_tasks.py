@@ -1,0 +1,206 @@
+import json
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from vibe_engine import worktree_tasks as tasks
+from vibe_engine.config import ConfigError, GitWorkflow
+
+NAME = "feat/reports"
+LOCAL = GitWorkflow("local", "upstream", "trunk")
+PR = GitWorkflow("pr", "upstream", "trunk")
+URL = "https://example.test/team/project/pull/42"
+
+
+def git(path: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=path, capture_output=True, check=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "root"
+    root.mkdir()
+    git(root, "init", "-b", "trunk")
+    git(root, "config", "user.email", "test@example.test")
+    git(root, "config", "user.name", "Test")
+    (root / ".gitignore").write_text(".env\n.venv/\n")
+    git(root, "add", ".gitignore")
+    git(root, "commit", "-m", "base")
+    git(root, "remote", "add", "upstream", "git@example.test:team/project.git")
+    return root
+
+
+def start(root: Path, policy: GitWorkflow = LOCAL) -> tuple[Path, str]:
+    path = tasks.managed_path(root, NAME)
+    git(root, "worktree", "add", "-b", NAME, str(path), "trunk")
+    tasks.register(root, NAME, path, policy)
+    (path / "report").write_text("content")
+    git(path, "add", "report")
+    git(path, "commit", "-m", "add report")
+    return path, git(path, "rev-parse", "HEAD")
+
+
+def test_register_private_and_shared(repo: Path) -> None:
+    path, sha = start(repo)
+    assert tasks.managed_path(path, NAME) == path != tasks.managed_path(repo, "feat-reports")
+    assert tasks.lookup(path, NAME) == path
+    receipt = next((repo / ".git/vibe-engine-tasks").glob("*.json"))
+    assert stat.S_IMODE(receipt.stat().st_mode) == 0o600
+    assert stat.S_IMODE(receipt.parent.stat().st_mode) == 0o700
+    assert tasks.lookup(repo, "not-registered") is None
+    with pytest.raises(ConfigError, match="已登记"):
+        tasks.register(repo, NAME, path, LOCAL)
+    with pytest.raises(ConfigError, match="SHA"):
+        tasks.delivered(repo, NAME, sha[:7], LOCAL)
+    with pytest.raises(ConfigError, match="SHA"):
+        tasks.delivered(repo, NAME, git(repo, "rev-parse", "HEAD"), LOCAL)
+    with pytest.raises(ConfigError, match="目标不符"):
+        tasks.delivered(repo, NAME, sha, PR, URL)
+    with pytest.raises(ConfigError, match="路径或分支"):
+        tasks.register(repo, "other", repo, LOCAL)
+
+
+def test_local_checks_base_and_cleanup_is_idempotent(repo: Path) -> None:
+    path, sha = start(repo)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    assert tasks.reconcile(repo, LOCAL, NAME) == 1
+    assert path.exists()
+    git(repo, "merge", "--no-ff", "-m", "integrate", NAME)
+    assert tasks.reconcile(repo, LOCAL) == 0
+    assert not path.exists()
+    assert not git(repo, "branch", "--list", NAME)
+    assert tasks.lookup(repo, NAME) is None
+    git(repo, "branch", NAME, sha)
+    assert tasks.reconcile(repo, LOCAL, NAME) == 0
+    assert git(repo, "rev-parse", NAME) == sha
+
+
+@pytest.mark.parametrize("reason", ["cwd", "untracked", "modified", "ignored", "unknown-env", "new-tip", "locked", "assume"])
+def test_local_protects_task(repo: Path, reason: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    path, sha = start(repo)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    git(repo, "merge", "--ff-only", NAME)
+    if reason == "cwd":
+        (path / "child").mkdir()
+        monkeypatch.chdir(path / "child")
+    elif reason == "new-tip":
+        git(path, "commit", "--allow-empty", "-m", "new")
+    elif reason == "locked":
+        git(repo, "worktree", "lock", str(path))
+    elif reason == "unknown-env":
+        (path / ".venv").mkdir()
+        (path / ".venv/private").write_text("keep")
+    else:
+        relative = {"assume": "report", "modified": "report", "ignored": ".env", "untracked": "notes"}[reason]
+        if reason == "assume":
+            git(path, "update-index", "--assume-unchanged", "report")
+        (path / relative).write_text("keep")
+    assert tasks.reconcile(repo, LOCAL, NAME) == 1
+    assert path.exists() and tasks.lookup(repo, NAME) == path
+
+
+def test_recognized_environment_can_be_removed(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vibe_engine import worktree_deps
+
+    path, sha = start(repo)
+    git(repo, "merge", "--ff-only", NAME)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    env = path / ".venv"
+    env.mkdir()
+    (env / "package").write_text("installed")
+    monkeypatch.setattr(worktree_deps, "regenerable_dirs", lambda root: (env,))
+    assert tasks.reconcile(repo, LOCAL, NAME) == 0
+    assert not path.exists()
+
+
+def test_active_preparation_lock_postpones_cleanup(repo: Path) -> None:
+    from vibe_engine.install_state import locked
+
+    path, sha = start(repo)
+    git(repo, "merge", "--ff-only", NAME)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    lock = Path(git(path, "rev-parse", "--absolute-git-dir")) / "vibe-engine-operation"
+    lock.mkdir()
+    with locked(lock):
+        assert tasks.reconcile(repo, LOCAL, NAME) == 1
+        assert tasks.lookup(repo, NAME) == path
+    assert tasks.reconcile(repo, LOCAL, NAME) == 0
+
+
+def test_bad_receipt_does_not_block_other_tasks(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path, sha = start(repo)
+    git(repo, "merge", "--ff-only", NAME)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    (repo / ".git/vibe-engine-tasks/000.json").write_text("bad")
+    assert tasks.reconcile(repo, LOCAL) == 0
+    message = capsys.readouterr().out
+    assert "无法读取工作树登记" in message and "已回收" in message
+    assert not path.exists()
+
+
+def test_replaced_worktree_never_adopted(repo: Path) -> None:
+    path, sha = start(repo)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    git(repo, "merge", "--ff-only", NAME)
+    git(repo, "worktree", "remove", str(path))
+    git(repo, "worktree", "add", str(path), NAME)
+    assert tasks.reconcile(repo, LOCAL, NAME) == 1
+    assert path.exists() and git(path, "rev-parse", "HEAD") == sha
+
+
+@pytest.mark.parametrize("outcome", ["merged", "squash", "open", "closed", "query-error", "bad-json", "fork", "wrong-repo", "wrong-base", "wrong-tip", "wrong-branch"])
+def test_deferred_pr(repo: Path, outcome: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    path, sha = start(repo, PR)
+    with pytest.raises(ConfigError, match="仓库"):
+        tasks.delivered(repo, NAME, sha, PR, URL.replace("team/", "other/"))
+    tasks.delivered(repo, NAME, sha, PR, URL)
+    if outcome == "merged":
+        git(repo, "merge", "--no-ff", "-m", "platform merge", NAME)
+    elif outcome == "squash":
+        git(repo, "merge", "--squash", NAME)
+        git(repo, "commit", "-m", "platform squash")
+        assert git(repo, "merge-base", "trunk", sha) != sha
+    data = {"url": URL, "state": "MERGED", "headRefOid": sha, "headRefName": NAME,
+            "baseRefName": "trunk", "isCrossRepository": False}
+    changes = {"open": {"state": "OPEN"}, "closed": {"state": "CLOSED"}, "fork": {"isCrossRepository": True},
+               "wrong-base": {"baseRefName": "main"}, "wrong-tip": {"headRefOid": "0" * 40},
+               "wrong-repo": {"url": URL.replace("team/", "other/")}, "wrong-branch": {"headRefName": "other"}}
+
+    def query(root: Path, *args: str) -> str:
+        assert args[:6] == ("gh", "pr", "view", "42", "--repo", "example.test/team/project")
+        if outcome == "query-error":
+            raise ConfigError("offline")
+        return "invalid JSON" if outcome == "bad-json" else json.dumps({**data, **changes.get(outcome, {})})
+
+    monkeypatch.setattr(tasks.wf, "_network", query)
+    assert path.is_dir() and git(repo, "rev-parse", NAME) == sha
+    assert tasks.reconcile(repo, PR) == 0
+    kept = outcome not in {"merged", "squash"}
+    assert path.exists() == kept
+    assert bool(git(repo, "branch", "--list", NAME)) == kept
+    assert tasks.reconcile(repo, PR) == 0
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+def test_interrupted_ref_deletion(repo: Path, monkeypatch: pytest.MonkeyPatch, reuse: bool) -> None:
+    path, sha = start(repo)
+    git(repo, "merge", "--ff-only", NAME)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    run = tasks.wf._run
+
+    def interrupt(root: Path, *args: str) -> str:
+        if args[0] == "update-ref":
+            raise ConfigError("interrupted")
+        return run(root, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tasks.wf, "_run", interrupt)
+        assert tasks.reconcile(repo, LOCAL, NAME) == 1
+    assert not path.exists() and git(repo, "rev-parse", NAME) == sha
+    if reuse:
+        git(repo, "branch", "-D", NAME)
+        git(repo, "branch", NAME, sha)
+    assert tasks.reconcile(repo, LOCAL, NAME) == int(reuse)
+    assert bool(git(repo, "branch", "--list", NAME)) == reuse

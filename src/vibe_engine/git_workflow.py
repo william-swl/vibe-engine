@@ -1,46 +1,25 @@
 from __future__ import annotations
 
 import json
-import re
+import shlex
 import shutil
-import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
 
+from . import worktree_tasks, worktree_deps
 from .agents import PREPARE_TIMEOUT
 from .config import Config, ConfigError, GitWorkflow, load_config
-from .files import git, write_atomic
+from .files import write_atomic
 from .guard import run_guard
 from .install_state import locked
 from .report import render
-from .runner import command_env, run_check
+from .runner import run_check
+from .git_workflow_git import NETWORK_TIMEOUT, _ancestor, _branch, _github_repo, _idle, _is_sha, _network, _run, _sha
 
-NETWORK_TIMEOUT = 30
 PREPARE_BUDGET = PREPARE_TIMEOUT - 5
-
-
-def _run(root: Path, *args: str) -> str:
-    result = git(root, *args)
-    if result.returncode:
-        raise ConfigError(result.stderr.strip() or f"Git 操作失败：{args[0]}")
-    return result.stdout.rstrip("\n")
-
-
-def _network(root: Path, *args: str, timeout: float = NETWORK_TIMEOUT) -> str:
-    try:
-        result = subprocess.run(args, cwd=root, env=command_env({"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}),
-                                capture_output=True, text=True, errors="replace", timeout=timeout, check=False)
-    except subprocess.TimeoutExpired as error:
-        raise ConfigError(f"{args[0]} 网络操作超时，请核对远端状态后重试。") from error
-    except OSError as error:
-        raise ConfigError(f"无法启动 {args[0]}：{error}") from error
-    if result.returncode:
-        raise ConfigError(result.stderr.strip() or f"{args[0]} 操作失败。")
-    return result.stdout.strip()
 
 
 def _layout(config: Config) -> tuple[Path, GitWorkflow]:
@@ -55,22 +34,6 @@ def _layout(config: Config) -> tuple[Path, GitWorkflow]:
     return root, policy
 
 
-def _sha(root: Path, ref: str) -> str | None:
-    result = git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}")
-    if result.returncode == 1:
-        return None
-    if result.returncode:
-        raise ConfigError(result.stderr.strip() or f"无法读取提交 {ref}。")
-    return result.stdout.strip()
-
-
-def _ancestor(root: Path, older: str, newer: str) -> bool:
-    result = git(root, "merge-base", "--is-ancestor", older, newer)
-    if result.returncode not in (0, 1):
-        raise ConfigError(result.stderr.strip() or "无法比较 Git 历史。")
-    return result.returncode == 0
-
-
 def _fetch(root: Path, policy: GitWorkflow, *, timeout: float = NETWORK_TIMEOUT) -> str:
     _network(root, "git", "fetch", "--no-tags", "--no-write-fetch-head", "--", policy.remote,
              f"+{policy.base_ref}:{policy.remote_ref}", timeout=timeout)
@@ -78,19 +41,6 @@ def _fetch(root: Path, policy: GitWorkflow, *, timeout: float = NETWORK_TIMEOUT)
     if commit is None:
         raise ConfigError(f"没有取得 {policy.remote}/{policy.base}。")
     return commit
-
-
-def _branch(root: Path) -> str:
-    result = git(root, "symbolic-ref", "--quiet", "HEAD")
-    if result.returncode:
-        raise ConfigError("当前没有检出分支。请先检出命名分支。")
-    return result.stdout.strip()
-
-
-def _idle(root: Path) -> None:
-    for operation in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer", "BISECT_START"):
-        if (root / _run(root, "rev-parse", "--git-path", operation)).exists():
-            raise ConfigError(f"{root} 有尚未结束的 Git 操作（{operation}）。")
 
 
 def _clean(root: Path) -> None:
@@ -107,7 +57,7 @@ def _base_worktree(root: Path, policy: GitWorkflow) -> Path | None:
     return None
 
 
-def _sync_base(root: Path, policy: GitWorkflow, remote: str, *, other_worktree: bool = True) -> None:
+def _sync_base(root: Path, policy: GitWorkflow, remote: str) -> None:
     local = _sha(root, policy.base_ref)
     if local == remote:
         return
@@ -120,13 +70,11 @@ def _sync_base(root: Path, policy: GitWorkflow, remote: str, *, other_worktree: 
             _run(root, "branch", "--", policy.base, remote)
         else:
             _run(root, "update-ref", "-m", "vibe-engine: 同步基准", policy.base_ref, remote, local)
-    elif checked == root or other_worktree:
+    else:
         _clean(checked)
         if _branch(checked) != policy.base_ref or _sha(checked, "HEAD") != local:
             raise ConfigError("基准工作树已变化，请重新同步。")
-        _run(checked, "merge", "--ff-only", remote)
-    else:
-        print(f"已刷新远程基准。{checked} 中的 {policy.base} 可用 `vibe-engine git sync` 更新。")
+        _run(checked, "merge", "--no-overwrite-ignore", "--ff-only", remote)
 
 
 @contextmanager
@@ -141,24 +89,49 @@ def sync(config: Config) -> int:
     with _operation(root):
         remote = _fetch(root, policy)
         _sync_base(root, policy, remote)
+        worktree_tasks.reconcile(root, policy)
     print(f"已同步 {policy.base} 到 {policy.remote}/{policy.base}（{remote}）。")
     return 0
 
 
-def start(config: Config, name: str) -> int:
+def _task_lock(root: Path) -> Path:
+    directory = Path(_run(root, "rev-parse", "--absolute-git-dir")) / "vibe-engine-operation"
+    directory.mkdir(exist_ok=True)
+    return directory
+
+
+def _new_tree(root: Path, name: str, path: Path, remote: str, policy: GitWorkflow) -> None:
+    if path.exists() or path.is_symlink():
+        raise ConfigError(f"目标路径已存在：{path}")
+    trees = _run(root, "worktree", "list", "--porcelain", "-z").split("\0\0")
+    if any(path.is_relative_to(Path(tree.split("\0")[0].removeprefix("worktree "))) for tree in trees if tree):
+        raise ConfigError("请在已有工作树之外指定新的工作树目录。")
+    if _sha(root, f"refs/heads/{name}") is not None:
+        raise ConfigError(f"分支 {name} 已存在，请进入原工作树继续开发。")
+    _run(root, "worktree", "add", "-b", name, "--", str(path), remote)
+    worktree_tasks.register(root, name, path, policy)
+    print(f"进入工作树：cd {shlex.quote(str(path))}", flush=True)
+
+
+def start(config: Config, name: str, destination: Path | None = None) -> int:
     root, policy = _layout(config)
     ref = f"refs/heads/{name}"
     _run(root, "check-ref-format", ref)
     if name.startswith("-") or ref == policy.base_ref:
         raise ConfigError("请指定有效的功能分支名。")
     with _operation(root):
-        _clean(root)
-        if _sha(root, ref) is not None:
-            raise ConfigError(f"分支 {name} 已存在。")
         remote = _fetch(root, policy)
-        _sync_base(root, policy, remote, other_worktree=False)
-        _run(root, "switch", "--no-track", "-c", name, remote)
-    print(f"已从 {policy.remote}/{policy.base}（{remote}）创建 {name}。")
+        _sync_base(root, policy, remote)
+        worktree_tasks.reconcile(root, policy)
+        previous = worktree_tasks.lookup(root, name)
+        path = destination.resolve() if destination else previous or worktree_tasks.managed_path(root, name)
+        if previous is None:
+            _new_tree(root, name, path, remote, policy)
+        elif path != previous or _branch(previous) != ref:
+            raise ConfigError(f"任务 {name} 已登记在 {previous}，请核对工作树。")
+    print(f"{name} 工作树：{path}", flush=True)
+    with locked(_task_lock(path)):
+        worktree_deps.prepare(path)
     return 0
 
 
@@ -212,10 +185,6 @@ def _prepared(root: Path, receipt: Path, key: list[str], head: str) -> bool:
     return isinstance(base, str) and _is_sha(base) and bool(_sha(root, base)) and _ancestor(root, base, head)
 
 
-def _is_sha(value: str) -> bool:
-    return len(value) in (40, 64) and all(character in "0123456789abcdef" for character in value)
-
-
 @contextmanager
 def _checkout(root: Path, commit: str) -> Iterator[Path]:
     with TemporaryDirectory(prefix="vibe-engine-git-") as folder:
@@ -232,11 +201,18 @@ def _validate(root: Path, base: str) -> None:
     ok, messages = run_guard(root, base)
     if not ok:
         raise ConfigError("\n".join(messages))
-    result = run_check(load_config(root), "ci")
+    branch = _run(root, "rev-parse", "--symbolic-full-name", "HEAD")
+    worktree_deps.prepare(root)
+    _clean(root)
+    if _sha(root, "HEAD") != head:
+        raise ConfigError("依赖准备期间候选提交已变化。")
+    config = load_config(root)
+    with worktree_tasks.track_evidence(config):
+        result = run_check(config, "ci")
     print(render(result))
     if not result.ok:
         raise ConfigError("待交付提交未通过 CI 关卡。")
-    if _sha(root, "HEAD") != head:
+    if _sha(root, "HEAD") != head or _run(root, "rev-parse", "--symbolic-full-name", "HEAD") != branch:
         raise ConfigError("检查期间候选提交已变化。")
     _clean(root)
 
@@ -249,33 +225,47 @@ def _install(root: Path, policy: GitWorkflow, before: str, candidate: str) -> No
         _clean(checked)
         if _branch(checked) != policy.base_ref or _sha(checked, "HEAD") != before:
             raise ConfigError("基准工作树已变化，请重试交付。")
-        _run(checked, "merge", "--ff-only", candidate)
+        _run(checked, "merge", "--no-overwrite-ignore", "--ff-only", candidate)
 
 
-def _finish_local(root: Path, policy: GitWorkflow, feature: str, remote: str, push: bool) -> None:
+def _integrate(root: Path, base: str, branch: str, policy: GitWorkflow) -> str:
+    if not _ancestor(root, base, "HEAD"):
+        _run(root, "merge", "--no-overwrite-ignore", "-m", "chore: 同步交付基准", base)
+    if load_config(root).git_workflow != policy:
+        raise ConfigError("整合后 Git 交付目标或模式已变化，请核对配置并重新交付。")
+    candidate = _sha(root, "HEAD")
+    if candidate is None or _branch(root) != branch:
+        raise ConfigError("候选分支已变化，请重试。")
+    return candidate
+
+
+def _local_base(root: Path, policy: GitWorkflow, remote: str) -> tuple[str, str]:
     local = _sha(root, policy.base_ref)
     if local is None:
         raise ConfigError(f"本地尚无 {policy.base}，请先运行 `vibe-engine git sync`。")
-    if not _ancestor(root, remote, local) and not _ancestor(root, local, remote):
-        raise ConfigError(f"{policy.base} 与远程已分叉：本地 {local}，远程 {remote}。请先集成远程提交后重试。")
-    checked = _base_worktree(root, policy)
-    if checked is not None:
-        _clean(checked)
-    base = local if _ancestor(root, remote, local) else remote
-    with _checkout(root, base) as checkout:
-        if not _ancestor(root, feature, base):
-            _run(checkout, "merge", "-m", "feat: 合并功能分支", feature)
-        candidate = _sha(checkout, "HEAD")
-        if candidate is None:
-            raise ConfigError("没有生成候选提交。")
-        _validate(checkout, remote)
-        if _sha(root, policy.base_ref) != local:
-            raise ConfigError("检查期间本地基准已变化，请重试。")
+    if _ancestor(root, remote, local):
+        return local, local
+    if not _ancestor(root, local, remote):
+        raise ConfigError(f"{policy.base} 与远程已分叉，请先集成远程提交。")
+    return local, remote
+
+
+def _finish_local(root: Path, policy: GitWorkflow, branch: str, remote: str, push: bool) -> str:
+    with _operation(root):
+        local, base = _local_base(root, policy, remote)
+    candidate = _integrate(root, base, branch, policy)
+    _validate(root, remote)
+    with _operation(root):
+        if _fetch(root, policy) != remote or _sha(root, policy.base_ref) != local:
+            raise ConfigError("验证期间基准已变化，请重新运行 git finish 以整合并重验。")
+        if _sha(root, branch) != candidate or _branch(root) != branch:
+            raise ConfigError("验证期间特性分支已变化，请重新交付。")
         if candidate != local:
             _install(root, policy, local, candidate)
     print(f"本地 {policy.base} 已验证（{candidate}）。")
     if push and candidate != remote:
         _push_local(root, policy, candidate)
+    return candidate
 
 
 def _push_local(root: Path, policy: GitWorkflow, candidate: str) -> None:
@@ -289,30 +279,7 @@ def _push_local(root: Path, policy: GitWorkflow, candidate: str) -> None:
     print(f"远程 {policy.remote}/{policy.base} 已确认（{candidate}）。")
 
 
-def _github_repo(url: str) -> tuple[str, str]:
-    try:
-        if "://" in url:
-            parsed = urlsplit(url)
-            host, path = parsed.hostname or "", parsed.path.lstrip("/")
-        else:
-            match = re.fullmatch(r"(?:[^@/:]+@)?([^/:]+):([^:]+)", url)
-            host, path = match.groups() if match else ("", "")
-    except ValueError as error:
-        raise ConfigError("无法识别 PR 远程地址。") from error
-    path = path.removesuffix("/").removesuffix(".git")
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", host) or not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", path):
-        raise ConfigError("PR 模式需要可识别为 GitHub 仓库的 HTTPS 或 SSH 远程。")
-    return host, f"{host}/{path}"
-
-
-def _finish_pr(root: Path, policy: GitWorkflow, branch: str, feature: str, remote: str, push: bool) -> None:
-    if branch == policy.base_ref or feature == remote or not _ancestor(root, remote, feature):
-        raise ConfigError(f"PR 功能分支必须包含当前远程基准 {remote}，并有待交付的提交。")
-    with _checkout(root, feature) as checkout:
-        _validate(checkout, remote)
-    if not push:
-        print("功能分支已验证。加 --push 可推送并创建或复用 PR。")
-        return
+def _publish_pr(root: Path, policy: GitWorkflow, branch: str, feature: str, remote: str) -> str:
     if not shutil.which("gh"):
         raise ConfigError("创建 PR 需要安装并登录 GitHub CLI（gh）。")
     url = _run(root, "remote", "get-url", "--push", "--", policy.remote)
@@ -326,28 +293,62 @@ def _finish_pr(root: Path, policy: GitWorkflow, branch: str, feature: str, remot
     existing = _network(root, "gh", "pr", "list", "--repo", repository, "--head", name, "--base", policy.base,
                         "--json", "url,isCrossRepository", "--jq", ".[] | select(.isCrossRepository == false) | .url")
     if existing:
-        print(existing)
-        return
+        return existing
     title = _run(root, "log", "-1", "--format=%s", feature)
     body = _run(root, "log", "--reverse", "--format=- %s", f"{remote}..{feature}")
-    print(_network(root, "gh", "pr", "create", "--repo", repository, "--head", name, "--base", policy.base,
-                   "--title", title, "--body", body))
+    return _network(root, "gh", "pr", "create", "--repo", repository, "--head", name, "--base", policy.base,
+                   "--title", title, "--body", body)
 
 
-def finish(config: Config, push: bool) -> int:
-    root, policy = _layout(config)
-    with _operation(root):
+def _finish_pr(root: Path, policy: GitWorkflow, branch: str, remote: str, push: bool) -> tuple[str, str]:
+    feature = _integrate(root, remote, branch, policy)
+    if feature == remote:
+        raise ConfigError("当前功能分支没有待交付的提交。")
+    _validate(root, remote)
+    if _fetch(root, policy) != remote or _sha(root, branch) != feature:
+        raise ConfigError("验证期间基准或功能分支已变化，请重新交付。")
+    if push:
+        url = _publish_pr(root, policy, branch, feature, remote)
+        print(url)
+        return feature, url
+    print("功能分支已验证。加 --push 可推送并创建或复用 PR。")
+    return feature, ""
+
+
+def finish(config: Config, push: bool, name: str | None = None) -> int:
+    origin, policy = _layout(config)
+    root = worktree_tasks.lookup(origin, name) if name else origin
+    if root is None:
+        raise ConfigError(f"找不到受管任务 {name}。")
+    _, task_policy = _layout(load_config(root))
+    if policy != task_policy:
+        raise ConfigError("任务与调用目录的 Git 工作流配置不同，请在任务目录核对交付目标。")
+    with locked(_task_lock(root)):
         _clean(root)
         branch = _branch(root)
-        feature = _sha(root, "HEAD")
-        if feature is None:
-            raise ConfigError("当前分支没有可交付的提交。")
-        remote = _fetch(root, policy)
+        short = branch.removeprefix("refs/heads/")
+        if branch == policy.base_ref or (name and short != name):
+            raise ConfigError("请在特性工作树执行，或在主目录指定已登记的特性分支。")
+        with _operation(root):
+            remote = _fetch(root, policy)
         if policy.mode == "local":
-            _finish_local(root, policy, feature, remote, push)
+            sha, url = _finish_local(root, policy, branch, remote, push), ""
         else:
-            _finish_pr(root, policy, branch, feature, remote, push)
+            sha, url = _finish_pr(root, policy, branch, remote, push)
+        with _operation(root):
+            managed = worktree_tasks.lookup(origin, short) == root
+            if managed and (url or policy.mode == "local"):
+                worktree_tasks.delivered(origin, short, sha, policy, url)
+    if managed and policy.mode == "local":
+        with _operation(origin):
+            worktree_tasks.reconcile(origin, policy, short)
     return 0
+
+
+def cleanup(config: Config, name: str) -> int:
+    root, policy = _layout(config)
+    with _operation(root):
+        return worktree_tasks.reconcile(root, policy, name)
 
 
 def pre_push(config: Config, remote_name: str, refs: str) -> int:

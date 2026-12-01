@@ -281,8 +281,23 @@ def _ci_mypy_setup(root: Path) -> str:
     )
 
 
-def workflow_template(root: Path, mypy_enabled: bool, base: str = "main") -> str:
+def _ci_dependency_setup(deps: tuple[str, ...], mypy_enabled: bool) -> str:
+    setup = "      - uses: astral-sh/setup-uv@v7\n" if "uv" in deps else ""
+    if "pnpm" in deps:
+        setup += "      - uses: actions/setup-node@v4\n        with:\n          node-version: '22'\n      - run: corepack enable pnpm\n"
+    setup += "      - run: vibe-engine deps prepare\n"
+    if mypy_enabled:
+        install = "uv pip install --python .venv/bin/python mypy" if "uv" in deps else ".venv/bin/python -m pip install mypy"
+        setup += ("      - run: |\n          if [ -x .venv/bin/python ]; then\n"
+                  f"            .venv/bin/python -m mypy --version || {install}\n"
+                  "          else\n            python -m pip install mypy\n          fi\n")
+    return setup
+
+
+def workflow_template(root: Path, mypy_enabled: bool, base: str = "main", *, deps: tuple[str, ...] = ()) -> str:
     setup = _ci_mypy_setup(root) if mypy_enabled else ""
+    if deps:
+        setup = _ci_dependency_setup(deps, mypy_enabled)
     branch = "main" if base == "main" else json.dumps(base)
     return _template("workflow.yml").replace("__MYPY_SETUP__", setup).replace("branches: [main]", f"branches: [{branch}]")
 
@@ -290,7 +305,13 @@ def workflow_template(root: Path, mypy_enabled: bool, base: str = "main") -> str
 def _ci_gate(config: Config, install_spec: str | None, force: bool) -> list[str]:
     root = config.root
     path = root / install_state.WORKFLOW
-    workflow = workflow_template(root, config.mypy.enabled, config.git_workflow.base)
+    deps: tuple[str, ...] = ()
+    if config.git_workflow.mode != "off" or config.dependency_roots:
+        try:
+            deps = tuple(item.manager for item in detect.dependency_roots(config))
+        except ConfigError:
+            deps = ("unresolved",)
+    workflow = workflow_template(root, config.mypy.enabled, config.git_workflow.base, deps=deps)
     content = workflow.replace(SPEC_MARKER, shlex.quote(install_spec or f"vibe-engine=={__version__}"))
     lines = ["CI 关卡：" + _create(path, content, root, overwrite=force)]
     others = [item for item in onboarding.github_workflows(root) if item != path]

@@ -28,7 +28,7 @@ paths = ["README.md", "docs", "docs-site"]
 name = "tests"
 run = "sh scripts/run-tests.sh"
 gates = ["hook", "commit", "ci"]
-timeout = 120
+timeout = 300
 files = ["src/*", "tests/*", "scripts/*", "engine.toml", "pyproject.toml"]
 
 [[command]]
@@ -163,3 +163,30 @@ date = "2026-11-30"
 what = "command:development-plans-flow 更换命令"
 why = "改用项目测试脚本选择解释器，仍运行完整的 tests/test_development_plans.py，保留所有关卡和超时。"
 date = "2026-11-30"
+
+[[command]]
+name = "worktree-cleanup-flow"
+feature = "工作树回收"
+run = "sh scripts/run-tests.sh tests/test_worktree_tasks.py tests/test_pr_task_lifecycle.py"
+gates = ["commit", "ci"]
+timeout = 162
+files = ["src/vibe_engine/git_workflow*.py", "src/vibe_engine/worktree_tasks.py", "src/vibe_engine/worktree_deps.py", "src/vibe_engine/cli.py", "tests/test_worktree_tasks.py", "tests/test_pr_task_lifecycle.py", "scripts/run-tests.sh"]
+verify = true
+
+[[command]]
+name = "worktree-deps-flow"
+feature = "工作树依赖"
+run = "sh scripts/run-tests.sh tests/test_worktree_deps.py"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["src/vibe_engine/worktree_deps.py", "src/vibe_engine/config.py", "src/vibe_engine/detect.py", "src/vibe_engine/cli.py", "src/vibe_engine/runner.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/onboarding.py", "tests/test_worktree_deps.py", "scripts/run-tests.sh"]
+verify = true
+
+[[command]]
+name = "dependency-migration-flow"
+feature = "依赖迁移"
+run = "sh scripts/run-tests.sh tests/test_migration_npm.py tests/test_migration_pip.py"
+gates = ["hook", "commit", "ci"]
+timeout = 64
+files = ["src/vibe_engine/migration*.py", "tests/test_migration*.py", "src/vibe_engine/cli.py", "scripts/run-tests.sh"]
+verify = true

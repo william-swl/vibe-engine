@@ -1,14 +1,27 @@
 from __future__ import annotations
 
+import fnmatch
 import json
+import os
 import re
 import shlex
 import shutil
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import CONFIG_NAME, Command, Config, parse_config, tomllib
+from .config import (
+    CONFIG_NAME,
+    JS_BUILD_DIRS,
+    SKIP_DIRS,
+    Command,
+    Config,
+    ConfigError,
+    DependencyRoot,
+    parse_config,
+    tomllib,
+)
 from .evidence import matches
 from .files import all_files, write_atomic
 from .runner import _run_shell
@@ -60,6 +73,64 @@ def has_mypy_config(root: Path) -> bool:
         or isinstance(tool, dict) and "mypy" in tool
         or re.search(r"^\s*\[mypy\]\s*$", _read(root / "setup.cfg"), re.MULTILINE) is not None
     )
+
+
+def dependency_folders(root: Path) -> Iterator[tuple[Path, set[str]]]:
+    skip = SKIP_DIRS | JS_BUILD_DIRS | {"example", "examples", "fixtures", "vendor", "site"}
+    for folder, dirs, files in os.walk(root):
+        base = Path(folder)
+        dirs[:] = sorted(name for name in dirs if not name.startswith(".") and name not in skip
+                         and not (base / name / ".git").exists())
+        yield base, set(files)
+
+
+def _workspace_member(rel: str, spec: dict) -> bool:
+    return any(fnmatch.fnmatchcase(rel, pattern) for pattern in spec.get("members", [])) and not any(
+        fnmatch.fnmatchcase(rel, pattern) for pattern in spec.get("exclude", []))
+
+
+def _pip_args(base: Path, files: set[str]) -> tuple[str, ...]:
+    args = [arg for name in ("requirements.txt", "requirements-dev.txt") if name in files for arg in ("-r", name)]
+    project = pyproject(base) if "pyproject.toml" in files else {}
+    if "setup.py" in files or "[metadata]" in _read(base / "setup.cfg") or {"project", "build-system"} & project.keys():
+        extras = project.get("project", {}).get("optional-dependencies", {})
+        args.append(".[dev]" if "dev" in extras else ".")
+    return tuple(args)
+
+
+def _js_roots(base: Path, path: str, files: set[str]) -> list[DependencyRoot]:
+    locks = {"pnpm-lock.yaml": "pnpm", "package-lock.json": "npm", "npm-shrinkwrap.json": "npm",
+             "yarn.lock": "yarn", "bun.lock": "bun", "bun.lockb": "bun"}
+    managers = {manager for name, manager in locks.items() if name in files}
+    if managers and "package.json" in files:
+        try:
+            declared = json.loads(_read(base / "package.json")).get("packageManager", "")
+        except (AttributeError, ValueError) as error:
+            raise ConfigError(f"无法读取 {path}/package.json：{error}") from error
+        if isinstance(declared, str) and declared and declared.split("@", 1)[0] not in managers:
+            raise ConfigError(f"{path} packageManager 与锁文件不一致；请确认 [[dependency_root]]。")
+    if len(managers) > 1 or managers - {"pnpm", "npm"}:
+        raise ConfigError(f"{path} 锁文件管理器：{', '.join(sorted(managers))}；请显式配置 [[dependency_root]]。")
+    return [DependencyRoot(path, manager) for manager in managers]
+
+
+def dependency_roots(config: Config) -> tuple[DependencyRoot, ...]:
+    if config.dependency_roots is not None:
+        return config.dependency_roots
+    found = []
+    workspaces: list[tuple[Path, dict]] = []
+    for base, files in dependency_folders(config.root):
+        path = base.relative_to(config.root).as_posix()
+        if "uv.lock" in files:
+            workspace = pyproject(base).get("tool", {}).get("uv", {}).get("workspace", {})
+            found.append(DependencyRoot(path, "uv", ("--all-packages",) if workspace.get("members") else ()))
+            if workspace:
+                workspaces.append((base, workspace))
+        elif not any(base.is_relative_to(parent) and _workspace_member(base.relative_to(parent).as_posix(), spec)
+                     for parent, spec in workspaces) and (args := _pip_args(base, files)):
+            found.append(DependencyRoot(path, "pip", args))
+        found.extend(_js_roots(base, path, files))
+    return tuple(found)
 
 
 def _python(root: Path) -> str:

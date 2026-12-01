@@ -224,6 +224,13 @@ class GitWorkflow:
 
 
 @dataclass(frozen=True)
+class DependencyRoot:
+    path: str
+    manager: str
+    args: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class DevelopmentPlans:
     directory: str = "internal"
     git_tracked: bool = False
@@ -266,6 +273,7 @@ class Config:
     extends: tuple[str, ...] = ()
     shared_digests: tuple[tuple[str, str], ...] = ()
     staged_paths: tuple[str, ...] | None = None
+    dependency_roots: tuple[DependencyRoot, ...] | None = None
     git_workflow: GitWorkflow = GitWorkflow()
     development_plans: DevelopmentPlans | None = None
 
@@ -634,6 +642,28 @@ def _docs(table: dict) -> Docs:
     return Docs(enabled, tuple(Path(path).as_posix() for path in paths), tuple(Path(path).as_posix() for path in exclude), absolute)
 
 
+def _dependency_roots(data: dict) -> tuple[DependencyRoot, ...] | None:
+    if "dependency_root" not in data:
+        return None
+    where = "[[dependency_root]]"
+    roots: list[DependencyRoot] = []
+    for item in _tables(data, "dependency_root"):
+        _known(item, {"path", "manager", "args"}, where)
+        path = Path(_string(item, "path", where))
+        if path.is_absolute() or ".." in path.parts or ".git" in path.parts:
+            raise ConfigError(f"{where} path 必须位于仓内：{path}")
+        manager = _string(item, "manager", where)
+        if manager not in {"pip", "uv", "pnpm", "npm", "script"}:
+            raise ConfigError(f"{where} 不支持管理器：{manager}")
+        args = _strings(item, "args", (), where)
+        if manager == "script" and not args:
+            raise ConfigError(f"{where} script 需要 args 命令参数列表")
+        if any(old.path == path.as_posix() and old.manager == manager for old in roots):
+            raise ConfigError(f"{where} 重复：{path} {manager}")
+        roots.append(DependencyRoot(path.as_posix(), manager, args))
+    return tuple(roots)
+
+
 def _git_workflow(table: dict) -> GitWorkflow:
     where = "[git_workflow]"
     _known(table, {"mode", "remote", "base"}, where)
@@ -738,6 +768,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
             "hook",
             "git_workflow",
             "development_plans",
+            "dependency_root",
             "banned",
             "boundary",
             "frozen",
@@ -796,6 +827,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
         frozen=tuple(_frozen(item) for item in _tables(data, "frozen")),
         mypy=_mypy(_table(data, "mypy"), paths, languages),
         docs=_docs(_table(data, "docs")),
+        dependency_roots=_dependency_roots(data),
         git_workflow=_git_workflow(_table(data, "git_workflow")),
         development_plans=_development_plans(_table(data, "development_plans")) if "development_plans" in data else None,
         exclude=_strings(data, "exclude", (), CONFIG_NAME),

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from . import baseline, detect
+from . import baseline, detect, worktree_deps
 from .checks import mypy
 from .config import CONFIG_NAME, Config, ConfigError, parse_config, under
 from .files import discover, python_stubs, write_atomic
@@ -23,6 +23,33 @@ RULE_GUIDANCE = {
     "ANN": "为函数参数和公开函数返回值标注具体类型，按实际契约选择类型。",
     "PT": "用 pytest.raises 验证预期异常，只在上下文中执行会抛出该异常的操作；显式失败时用 pytest.fail。",
 }
+
+
+def dependency_preview(config: Config) -> list[str]:
+    mode = f"Git 交付模式：{config.git_workflow.mode} · {config.git_workflow.remote}/{config.git_workflow.base}"
+    try:
+        roots = detect.dependency_roots(config)
+    except ConfigError as error:
+        return [f"依赖准备待确认：{error}", mode]
+    if not roots:
+        return [mode, "工作树依赖：未配置准备动作。"]
+    return [mode, *(f"工作树依赖：{item.path} · {item.manager} · " + " && ".join(
+        shlex.join(cmd) for cmd in worktree_deps.commands(item, config.root / item.path)) for item in roots)]
+
+
+def register_dependency_roots(text: str, config: Config) -> str:
+    if config.git_workflow.mode == "off" or config.dependency_roots is not None:
+        return text
+    try:
+        roots = detect.dependency_roots(config)
+    except ConfigError:
+        return text
+    for item in roots:
+        text = text.rstrip() + "\n\n[[dependency_root]]\n"
+        text += f"path = {json.dumps(item.path, ensure_ascii=False)}\nmanager = {json.dumps(item.manager)}\n"
+        if item.args:
+            text += f"args = {json.dumps(item.args, ensure_ascii=False)}\n"
+    return text
 
 
 def profile_rules(text: str, *, typed: bool, pytest: bool, strict: bool) -> str:

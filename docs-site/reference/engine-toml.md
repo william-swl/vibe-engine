@@ -132,6 +132,22 @@ base = "main"
 
 首次启用时运行 `vibe-engine init` 接入当前克隆。已安装的钩子会读取最新模式。更改基准分支后，还需核对已有 GitHub Actions 的 push 触发分支。`init` 保留已有工作流。见 [Git 工作流命令](commands.md#git-工作流)。
 
+## `[[dependency_root]]`
+
+混合语言仓库可以按独立锁文件登记依赖根。例如 Python 服务和 pnpm 工作区分别安装：
+
+```toml
+[[dependency_root]]
+path = "services/api"
+manager = "uv"
+
+[[dependency_root]]
+path = "web"
+manager = "pnpm"
+```
+
+显式列表替代自动发现，请列全需要准备的根。共享一份锁文件的 workspace 只登记工作区根。`manager` 支持 `uv`、`pnpm`、`pip`、`npm` 和 `script`。`args` 是参数数组；选择 `script` 时写完整的可执行程序及其参数。通过 `vibe-engine deps prepare` 可单独验证配置。
+
 ## `[development_plans]`
 
 加入此表即可启用开发计划约定。各字段均可省略。「项目工作流」页可切换保存策略并调整目录。

@@ -279,7 +279,7 @@ def select(
     agent_override: tuple[str, ...] | None = None,
 ) -> tuple[str, bool, list[str]]:
     if not (fresh or interactive):
-        return text, True, []
+        return text, True, onboarding.dependency_preview(config)
     plan_directory = tomllib.loads(text).get("development_plans", {}).get("directory", DevelopmentPlans().directory)
     choices = pages(config, candidates, fresh, explicit_mypy, agent_override, plan_directory)
     active = {option.key for _, options in choices for option in options if option.active}
@@ -302,6 +302,13 @@ def select(
     if any(agent in changes for agent in agents.AGENTS):
         updated = init_toml.set_key(updated, "init", "agents", [agent for agent in agents.AGENTS if agent in selected])
     updated = _workflow_settings(updated, config, selected, changes, plan_directory)
+    planned = parse_config(updated, config.root)
+    updated = onboarding.register_dependency_roots(updated, planned)
+    preview = onboarding.dependency_preview(planned)
+    if interactive:
+        print("\n".join(preview))
+    else:
+        notes.extend(preview)
     return updated, "mypy" in selected or explicit_mypy, notes
 
 

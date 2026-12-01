@@ -8,11 +8,11 @@ from contextlib import contextmanager
 
 import pytest
 import yaml
+from conftest import Repo
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from conftest import Repo
 from vibe_engine import agents, baseline, detect, doctor, init_toml, rules_verify
 from vibe_engine.cli import main
 from vibe_engine.config import DEFAULT_RUFF_SELECT, load_config
@@ -95,6 +95,20 @@ def test_init_generates_dependency_setup_for_enabled_mypy(
         assert steps[check - 2] == {"uses": "astral-sh/setup-uv@v7"}
         assert "uv pip install --python .venv/bin/python mypy" in script
         assert '>> "$GITHUB_PATH"' in script
+
+
+def test_init_previews_mixed_roots_and_wires_ci_without_installing(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.configure('[git_workflow]\nmode = "local"\n')
+    repo.git("init", "-q", "-b", "main")
+    repo.write("backend/uv.lock", "")
+    repo.write("web/pnpm-lock.yaml", "")
+    assert _init(repo, "--yes", "--no-commands") == 0
+    output = capsys.readouterr().out
+    assert "backend · uv · uv sync --locked" in output
+    assert "web · pnpm · pnpm install --frozen-lockfile" in output
+    steps = yaml.safe_load((repo.root / ".github/workflows/vibe-engine.yml").read_text())["jobs"]["check"]["steps"]
+    assert steps.index({"run": "vibe-engine deps prepare"}) < steps.index({"run": "vibe-engine check --gate ci"})
+    assert not (repo.root / "backend/.venv").exists() and not (repo.root / "web/node_modules").exists()
 
 
 def test_existing_wizard_preserves_unchanged_file_and_only_baselines_new_rules(

@@ -102,7 +102,7 @@ def collect_full(
     if config.mypy.enabled and with_mypy and restrict is None and not graph_only:
         type_files = {path for path in (*discovered["python"], *python_stubs(config)) if config.mypy.covers(path)}
         files.update(type_files)
-        typed, error, type_notices = mypy.check(config, type_files, command_env(snapshot_env(config) if staged else None), staged)
+        typed, error, type_notices = mypy.check(config, type_files, _shell_env(config.root, snapshot_env(config) if staged else None), staged)
         violations += typed
         notices += type_notices
         if error:
@@ -141,12 +141,36 @@ def command_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def project_env(root: Path, *, python: bool) -> dict[str, str]:
+    env = command_env()
+    previous = env.pop("VIRTUAL_ENV", "")
+    bins = [entry for entry in env.get("PATH", os.defpath).split(os.pathsep)
+            if not previous or Path(entry) != Path(previous) / "bin"]
+    for name in ("PYTHONHOME", "PYTHONPATH", "UV_PROJECT_ENVIRONMENT", "PIP_TARGET", "PIP_PREFIX", "PIP_USER",
+                 "UV_WORKING_DIR", "UV_PROJECT", "UV_ACTIVE", "NODE_PATH", "npm_config_prefix"):
+        env.pop(name, None)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONNOUSERSITE"] = "1"
+    if python:
+        venv = root / ".venv"
+        env.update(VIRTUAL_ENV=str(venv), UV_PROJECT_ENVIRONMENT=str(venv), PIP_REQUIRE_VIRTUALENV="true")
+        bins.insert(0, str(venv / "bin"))
+    env["PATH"] = os.pathsep.join(bins)
+    return env
+
+
+def _shell_env(cwd: Path, extra: dict[str, str] | None) -> dict[str, str]:
+    if (cwd / ".venv/pyvenv.cfg").is_file() and not (cwd / ".venv").is_symlink():
+        return {**project_env(cwd, python=True), **(extra or {})}
+    return command_env(extra)
+
+
 def _run_shell(command: str, cwd: Path, timeout: int, extra_env: dict[str, str] | None = None) -> tuple[int, str, bool]:
     try:
         process = subprocess.Popen(
             ["/bin/sh", "-c", command],
             cwd=cwd,
-            env=command_env(extra_env),
+            env=_shell_env(cwd, extra_env),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             encoding="utf-8",

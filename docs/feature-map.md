@@ -120,6 +120,24 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 验证命令：`git-workflow-flow`
 - 证据：临时裸远程和两个克隆覆盖过期基准、工作树隔离、候选校验、拒绝后重试、模式切换和钩子安装卸载。
 
+## 工作树回收
+
+- 入口：`vibe-engine git start`、`git sync`、`git finish` 和 `git cleanup`。
+- 验证命令：`worktree-cleanup-flow`
+- 什么结果算通过：远端 PR 合并后，下一次 start 或 sync 安全快进基准并核对已验证的分支提交。含用户文件、额外提交或平台状态不明的工作树保留。
+
+## 工作树依赖
+
+- 入口：`vibe-engine deps prepare`、`git start` 和 `git finish`。
+- 验证命令：`worktree-deps-flow`
+- 什么结果算通过：独立工作树可以离线安装各自指定的版本，安装失败可以重试，workspace 依赖按锁文件根准备。
+
+## 依赖迁移
+
+- 入口：`vibe-engine deps migrate`。
+- 验证命令：`dependency-migration-flow`
+- 什么结果算通过：在隔离副本中完成冻结安装和项目验证，成功后应用；验证失败或源文件变化时保留原项目。
+
 ## 开发计划目录
 
 - 入口：`[development_plans]`、`vibe-engine init` 及 Agent 的会话、写入前和收工钩子。

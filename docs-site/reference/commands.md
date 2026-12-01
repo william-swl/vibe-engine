@@ -110,13 +110,28 @@ vibe-engine commands [--apply]
 vibe-engine git start feat/example
 ```
 
-`git start` 先取回远程基准，再从该提交创建分支。基准分支落后且可安全更新时会快进。独立 worktree 开工时可以先更新远程跟踪引用，随后用 `git sync` 同步另一个干净 worktree 里的本地基准。未提交改动和分叉会保留并报告。
+`git start` 刷取远程基准，安全同步本地基准，从远程基准提交创建特性分支及专用 worktree，并准备依赖。按输出的 `cd` 命令进入目录。`--path PATH` 可指定新目录。准备失败后，用同一分支名重试即可复用已登记的目录。
 
 | 命令 | 行为 |
 |---|---|
-| `vibe-engine git sync` | 刷新远程基准并安全快进本地基准。 |
-| `vibe-engine git finish` | `local` 在临时 worktree 验证合并候选，验证通过才推进本地基准。`pr` 检查功能分支。 |
-| `vibe-engine git finish --push` | `local` 推送已验证的提交。`pr` 使用已登录的 `gh` 推送功能分支并创建或复用同仓库 PR。 |
+| `vibe-engine git sync` | 刷新远程基准，安全快进本地基准，并检查已登记任务能否回收。 |
+| `vibe-engine git finish [分支]` | 在特性 worktree 整合基准并执行 guard 和 CI。从主目录交付时传入已登记的分支名。`local` 验证通过才推进本地基准，`pr` 验证通过后可发布。 |
+| `vibe-engine git finish [分支] --push` | `local` 推送已验证的提交。`pr` 使用已登录的 `gh` 推送功能分支并创建或复用同仓库 PR。 |
+| `vibe-engine git cleanup 分支` | 从其他目录重试回收已交付的受管任务。工作树含改动、存在未知忽略文件或分支已有新提交时会保留。 |
+
+PR 在远端合并后，下次执行 `git start` 或 `git sync` 才会同步并检查回收条件。即使 PR 使用 squash 合并，也会核对平台记录的分支提交。需要保留或正在使用的工作树不会阻止其他安全回收。
+
+### 依赖准备与迁移
+
+新 Python 项目建议用 uv 创建并提交 `uv.lock`，新 JavaScript 项目建议用 pnpm 创建并提交 `pnpm-lock.yaml`。接入时会识别这些锁文件。`vibe-engine deps prepare` 按依赖根准备当前 worktree。不同 worktree 各自使用 `.venv` 或 `node_modules`，包管理器缓存可共享。现有 pip 和 npm 项目可以继续使用原工具。
+
+```bash
+vibe-engine deps migrate --root frontend --to pnpm
+```
+
+默认预览变更文件、待审查的脚本入口和源文件指纹。确认后给同一命令加 `--apply --expect 指纹`；Python 项目选 `--to uv`。可以重复传 `--verify '命令'` 加入项目自己的验收。工具在副本中生成锁文件并验证，再核对源文件是否变化，成功后才写回。
+
+已有仓库升级时，依赖旧版 `git start` 会切换当前分支的脚本需要调整。可以约定 `--path` 并让后续开发命令在该目录运行，从主目录用 `git finish 分支` 交付。升级前已创建的特性分支或手工创建的 worktree 可以在原目录运行 `git finish`，由创建者自行决定何时删除。
 
 推送被拒后，本地提交保留。处理远程拒绝原因后可重试。如果远程与本地已经分叉，先保留两边的提交并集成远程变更，再继续交付。
 

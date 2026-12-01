@@ -55,14 +55,62 @@ def prepare(repo: Repo, target: Path, *, code: int = 0, session: str = "test-ses
     }))
 
 
+def start_feature(repo: Repo, name: str) -> Repo:
+    path = repo.root.parent / name.replace("/", "-")
+    engine(repo, "git", "start", name, "--path", str(path))
+    return Repo(path)
+
+
 def test_start_refreshes_remote_and_fast_forwards_main(clones: tuple[Repo, Repo, Repo]) -> None:
     seed, repo, _ = clones
     remote = advance(seed)
     assert repo.git("rev-parse", "main") != remote
-    engine(repo, "git", "start", "feat/new")
-    assert repo.git("branch", "--show-current") == "feat/new"
+    feature = start_feature(repo, "feat/new")
+    assert repo.git("branch", "--show-current") == "main"
+    assert feature.git("branch", "--show-current") == "feat/new"
+    assert feature.git("rev-parse", "HEAD") == remote
     assert repo.git("rev-parse", "HEAD", "main", "origin/main").splitlines() == [remote] * 3
     assert (repo.root / "upstream.txt").read_text() == "remote change\n"
+
+
+def test_parallel_features_integrate_validate_and_recover(clones: tuple[Repo, Repo, Repo]) -> None:
+    _, main, _ = clones
+    first = start_feature(main, "feat/first")
+    second = start_feature(main, "feat/second")
+    first.write("installed.txt", "installed\n")
+    first.commit_all("enable feature A")
+    config = second.root / "engine.toml"
+    config.write_text(config.read_text() + '\n[[command]]\nname = "compatibility"\nrun = "test ! -f installed.txt || test -f adapter.txt"\n')
+    second.commit_all("feature B before integration")
+    installed = first.git("rev-parse", "HEAD")
+    engine(main, "git", "finish", "feat/first")
+    assert main.git("rev-parse", "HEAD") == installed
+    assert not first.root.exists()
+    assert "待交付提交未通过" in engine(main, "git", "finish", "feat/second", code=2)
+    assert main.git("rev-parse", "HEAD") == installed
+    assert (second.root / "installed.txt").exists()
+    second.write("adapter.txt", "compatible\n")
+    second.commit_all("adapt feature B")
+    candidate = second.git("rev-parse", "HEAD")
+    engine(main, "git", "finish", "feat/second")
+    assert main.git("rev-parse", "HEAD") == candidate
+    assert not second.root.exists()
+    assert main.git("branch", "--list", "feat/*") == ""
+
+
+def test_finish_rechecks_delivery_mode_after_integration(clones: tuple[Repo, Repo, Repo]) -> None:
+    seed, main, _ = clones
+    feature = start_feature(main, "feat/mode")
+    feature.write("feature.txt", "feature\n")
+    feature.commit_all()
+    before = main.git("rev-parse", "HEAD")
+    config = seed.root / "engine.toml"
+    config.write_text(config.read_text().replace('mode = "local"', 'mode = "pr"'))
+    seed.commit_all("require pull requests")
+    seed.git("push", "origin", "main")
+    assert "模式已变化" in engine(main, "git", "finish", "feat/mode", code=2)
+    assert main.git("rev-parse", "HEAD") == before
+    assert feature.git("branch", "--show-current") == "feat/mode"
 
 
 def test_sync_preserves_dirty_and_divergent_main(clones: tuple[Repo, Repo, Repo]) -> None:
@@ -146,25 +194,25 @@ def test_prepare_checks_actual_worktree_before_editing(clones: tuple[Repo, Repo,
 def test_finish_checks_candidate_before_updating_main(clones: tuple[Repo, Repo, Repo]) -> None:
     _, repo, remote = clones
     base = repo.git("rev-parse", "main")
-    engine(repo, "git", "start", "feat/broken")
+    repo = start_feature(repo, "feat/broken")
     config = repo.root / "engine.toml"
     config.write_text(config.read_text() + '\n[[command]]\nname = "fail"\nrun = "false"\n')
     repo.commit_all("check must fail")
     assert "待交付提交未通过" in engine(repo, "git", "finish", code=2)
     assert repo.git("rev-parse", "main") == remote.git("rev-parse", "main") == base
     assert repo.git("branch", "--show-current") == "feat/broken"
-    assert repo.git("worktree", "list").count("\n") == 0
+    assert repo.git("worktree", "list").count("\n") == 1
 
 
 def test_finish_merges_and_retries_after_rejected_push(clones: tuple[Repo, Repo, Repo]) -> None:
     seed, repo, remote = clones
-    engine(repo, "git", "start", "feat/new")
+    repo = start_feature(repo, "feat/new")
     repo.write("feature.txt", "feature\n")
     repo.commit_all("feature")
     upstream = advance(seed)
     engine(repo, "git", "finish")
     local = repo.git("rev-parse", "main")
-    assert local != repo.git("rev-parse", "HEAD")
+    assert local == repo.git("rev-parse", "HEAD")
     assert remote.git("rev-parse", "main") == upstream
     reject = remote.write("hooks/pre-receive", "#!/bin/sh\nexit 1\n")
     reject.chmod(0o755)
