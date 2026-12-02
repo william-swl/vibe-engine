@@ -279,3 +279,12 @@ date = "2026-12-02"
 what = "command:dependency-migration-flow 关卡减少"
 why = "实际迁移用例只在提交和 CI 执行，收工不再等待。"
 date = "2026-12-02"
+
+[[command]]
+name = "package-manager-migration-skill-flow"
+feature = "包管理器迁移 skill"
+run = "sh scripts/run-tests.sh tests/test_agents.py -k 'init_installs_package_manager_migration_skill or committed_skill_copies_match'"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["src/vibe_engine/templates/skills/package-manager-migration/SKILL.md", ".claude/skills/package-manager-migration/SKILL.md", ".agents/skills/package-manager-migration/SKILL.md", "src/vibe_engine/agents.py", "src/vibe_engine/scaffold.py", "tests/test_agents.py", "docs-site/reference/commands.md"]
+verify = true

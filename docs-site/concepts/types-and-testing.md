@@ -128,7 +128,7 @@ AI 写单元测试最常见的两大毛病是：**① 测试挂了就加 `skip`/
 
 ### 2. 代码级指引层：内置 Skill 对 `test_*.py` 写法的 4 条明确准则
 
-`vibe-engine init` 安装的两个内置 Skill（`correction-to-rule` 和 `verify-feature`）直接面向 AI 给出了写单元测试的硬准则：
+`vibe-engine init` 安装的 `correction-to-rule` 和 `verify-feature` Skill 为 AI 提供了写单元测试的准则：
 
 1. **断言“使用者可见的结果”，不断言内部实现**
    - 判断标准：*故意把外部行为改坏，测试必须失败；只重构内部实现，测试必须继续通过。*

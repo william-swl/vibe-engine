@@ -165,6 +165,12 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 验证命令：`dependency-migration-flow`
 - 什么结果算通过：在隔离副本中完成冻结安装和项目验证，成功后应用；验证失败或源文件变化时保留原项目。
 
+## 包管理器迁移 skill
+
+- 入口：`vibe-engine init` 安装 `package-manager-migration`，在 Claude Code 或 Codex 中加载。
+- 验证命令：`package-manager-migration-skill-flow`
+- 什么结果算通过：通过初始化入口为两个 Agent 安装完整的迁移指引，仓库中的副本与发布模板一致。
+
 ## 开发计划目录
 
 - 入口：`[development_plans]`、`vibe-engine init` 及 Agent 的会话、写入前和收工钩子。

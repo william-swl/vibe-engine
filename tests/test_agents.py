@@ -563,6 +563,22 @@ def test_comment_exclude_only_silences_the_comment_ban(repo: Repo) -> None:
     assert sorted(found) == [("engine:comment-ban", "src/a.py"), ("engine:no-suppression", "tests/t.py")]
 
 
+def test_init_installs_package_manager_migration_skill(repo: Repo) -> None:
+    name = "package-manager-migration"
+    legacy = "correction-to-rule|verify-feature"
+    settings = repo.write(".claude/settings.json", json.dumps({"hooks": {"UserPromptExpansion": [
+        {"matcher": legacy, "hooks": [{"type": "command", "command": "vibe-engine hook skill", "timeout": 30}]},
+    ]}}))
+    args = ["init", "--root", str(repo.root), "--agents", "claude,codex", "--yes"]
+    assert main(args) == 0
+    assert main(args) == 0
+    template = (scaffold.TEMPLATES / scaffold.template_skill(name)).read_text(encoding="utf-8")
+    for agent in agents.AGENTS:
+        assert (repo.root / agents.skill_path(agent, name)).read_text(encoding="utf-8") == template
+    expansions = json.loads(settings.read_text(encoding="utf-8"))["hooks"]["UserPromptExpansion"]
+    assert [group["matcher"] for group in expansions] == [legacy, name]
+
+
 def test_committed_skill_copies_match_the_template() -> None:
     root = Path(__file__).resolve().parent.parent
     if not (root / agents.SKILL_DIRS[agents.CLAUDE]).is_dir():

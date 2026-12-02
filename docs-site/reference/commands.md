@@ -46,7 +46,7 @@ flowchart TD
 | `.engine/.gitignore` | 将报告 `report.html`、事件日志 `events.jsonl` 及其锁文件和验证记录目录 `evidence/` 和本地安装记录 `init-state.json` 排除出 Git |
 | `.githooks/pre-commit` 和 `core.hooksPath` | git 提交前跑检查 |
 | `.github/workflows/vibe-engine.yml` | 自动生成。已有文件时保留，`--force` 才覆盖 |
-| `.claude/skills/` 和 `.agents/skills/` 下的 `correction-to-rule`、`verify-feature` | 引导 agent 把纠正写成规则、为功能补验证的 skill，每次 `init` 都会更新 |
+| `.claude/skills/` 和 `.agents/skills/` 下的 `correction-to-rule`、`verify-feature`、`package-manager-migration` | 引导 agent 把纠正写成规则、为功能补验证、迁移包管理器，每次 `init` 都会更新 |
 | `docs/feature-map.md` | 功能地图模板（每个功能一节，写验证命令），已存在则保留 |
 
 `init` 不会修改 AGENTS.md。没有钩子的场景由提交关卡和 CI 兜底。
@@ -124,6 +124,8 @@ PR 在远端合并后，下次执行 `git start` 或 `git sync` 才会同步并�
 ### 依赖准备与迁移
 
 新 Python 项目建议用 uv 创建并提交 `uv.lock`，新 JavaScript 项目建议用 pnpm 创建并提交 `pnpm-lock.yaml`。接入时会识别这些锁文件。`vibe-engine deps prepare` 按依赖根准备当前 worktree。不同 worktree 各自使用 `.venv` 或 `node_modules`，包管理器缓存可共享。现有 pip 和 npm 项目可以继续使用原工具。受管工作树的 `.venv/`、`node_modules/` 等依赖目录应被 Git 忽略；否则先更新并提交 `.gitignore`，再准备依赖或交付。没有 Git 的项目也可以运行 `deps prepare`，引擎将安装快照保存在 `.engine/vibe-engine-deps.json`，供下次安全重试。
+
+用 Agent 评估、实施或复核 pip → uv 或 npm → pnpm 时，可以调用 `/package-manager-migration`。这个 skill 会盘点 CI、容器、脚本和 worktree 的安装入口，并用干净环境验收。日常按锁文件准备环境仍用 `vibe-engine deps prepare`。
 
 ```bash
 vibe-engine deps migrate --root frontend --to pnpm

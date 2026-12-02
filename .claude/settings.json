@@ -77,6 +77,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "package-manager-migration",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "repo_root=$(git rev-parse --show-toplevel) && exec sh \"$repo_root/scripts/vibe-engine.sh\" hook skill",
+            "timeout": 30
+          }
+        ]
       }
     ]
   }

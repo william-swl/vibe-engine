@@ -92,9 +92,9 @@ vibe-engine init
 │   └── .gitignore                      # 忽略本地安装记录、报告、事件日志及验证记录
 ├── .claude/
 │   ├── settings.json                   # Claude Code 钩子（SessionStart/Prompt/Edit/Stop）
-│   └── skills/                         # correction-to-rule、verify-feature
+│   └── skills/                         # correction-to-rule、verify-feature、package-manager-migration
 ├── .codex/hooks.json                   # Codex 钩子（需在 Codex 中信任后生效）
-├── .agents/skills/                     # 给 Codex 的同名两个 skill
+├── .agents/skills/                     # 给 Codex 的同名 skill
 ├── .githooks/pre-commit                # 本地提交关卡（并设置 git core.hooksPath）
 ├── .github/workflows/vibe-engine.yml   # 自动生成，已存在时保留
 └── docs/feature-map.md                 # 功能地图模板（已存在则保留）
