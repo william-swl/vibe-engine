@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import subprocess
 from pathlib import Path
@@ -116,6 +117,84 @@ def test_invalid_worktree_symlink_leaves_no_git_state(repo: Path, kind: str) -> 
     assert not git(repo, "branch", "--list", NAME)
     assert tasks.lookup(repo, NAME) is None
     assert not target.exists()
+
+
+def test_failed_creation_can_retry_at_another_path(repo: Path) -> None:
+    parent = repo.parent / "read-only"
+    parent.mkdir()
+    parent.chmod(0o500)
+    try:
+        if os.access(parent, os.W_OK):
+            pytest.skip("current user can write to a read-only directory")
+        base = git(repo, "rev-parse", "trunk")
+        worktrees = git(repo, "worktree", "list", "--porcelain")
+        with pytest.raises(ConfigError, match="Permission denied"):
+            tasks.create(repo, NAME, parent / "task", base, LOCAL)
+    finally:
+        parent.chmod(0o700)
+
+    assert git(repo, "worktree", "list", "--porcelain") == worktrees
+    assert not git(repo, "branch", "--list", NAME)
+    assert tasks.lookup(repo, NAME) is None
+    retry = repo.parent / "writable"
+    assert tasks.create(repo, NAME, retry, base, LOCAL) == retry
+    assert git(retry, "rev-parse", "HEAD") == base
+
+
+@pytest.mark.parametrize("custom_path", [False, True])
+def test_retry_interrupted_creation_uses_current_base_path_and_policy(repo: Path, custom_path: bool) -> None:
+    first_base = git(repo, "rev-parse", "trunk")
+    file = tasks._file(repo, NAME)
+    file.parent.mkdir()
+    old_path = repo.parent / "old"
+    tasks._save(file, tasks._Task(NAME, str(old_path), "a" * 32, LOCAL.mode, LOCAL.remote, LOCAL.base,
+                                 creating=first_base))
+    git(repo, "commit", "--allow-empty", "-m", "advance base")
+    current_base = git(repo, "rev-parse", "trunk")
+    destination = repo.parent / "new" if custom_path else None
+
+    path = tasks.create(repo, NAME, destination, current_base, PR)
+
+    assert path == (destination or tasks.managed_path(repo, NAME))
+    assert tasks.lookup(repo, NAME) == path
+    assert git(path, "rev-parse", "HEAD") == current_base
+    tasks.delivered(repo, NAME, current_base, PR, URL)
+    assert not old_path.exists()
+
+
+@pytest.mark.parametrize("outcome", ["new-branch", "changed-branch", "registered-worktree"])
+def test_failed_creation_rolls_back_only_unoccupied_branch_at_base(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, outcome: str,
+) -> None:
+    base = git(repo, "rev-parse", "trunk")
+    git(repo, "commit", "--allow-empty", "-m", "advance base")
+    path = tasks.managed_path(repo, NAME)
+    run = tasks.wf._run
+
+    def fail(root: Path, *args: str) -> str:
+        if args[:2] == ("worktree", "add"):
+            if outcome == "registered-worktree":
+                run(root, *args)
+            else:
+                git(root, "branch", NAME, "trunk" if outcome == "changed-branch" else base)
+            raise ConfigError("worktree add failed")
+        return run(root, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tasks.wf, "_run", fail)
+        with pytest.raises(ConfigError, match="worktree add failed"):
+            tasks.create(repo, NAME, None, base, LOCAL)
+
+    if outcome == "new-branch":
+        assert not git(repo, "branch", "--list", NAME)
+        assert tasks.lookup(repo, NAME) is None
+    elif outcome == "changed-branch":
+        assert git(repo, "rev-parse", NAME) == git(repo, "rev-parse", "trunk")
+        assert tasks._load(tasks._file(repo, NAME)).creating == base
+    else:
+        assert git(path, "rev-parse", "HEAD") == base
+        assert tasks.create(repo, NAME, None, base, LOCAL) == path
+        assert tasks.lookup(repo, NAME) == path
 
 
 @pytest.mark.parametrize("ours", [True, False])

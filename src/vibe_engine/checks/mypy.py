@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .. import engine_dir
 from ..config import Config, under
 from ..files import python_inputs
 from ..model import Violation
@@ -97,6 +98,13 @@ def _violations(
     return found, None
 
 
+def _cache_args(root: Path, snapshot: bool) -> list[str]:
+    if snapshot:
+        return ["--cache-dir", os.devnull]
+    admin = engine_dir.managed_admin(root)
+    return ["--cache-dir", str(admin / "vibe-engine-mypy-cache")] if admin is not None else []
+
+
 def check(
     config: Config, files: set[str], env: dict[str, str], snapshot: bool,
 ) -> tuple[list[Violation], str | None, list[str]]:
@@ -104,9 +112,7 @@ def check(
     targets = [name for name in config.mypy.targets if any(under(path, name) for path in sources)]
     if not targets:
         return [], None, []
-    argv = list(command(config))
-    if snapshot:
-        argv += ["--cache-dir", os.devnull]
+    argv = [*command(config), *_cache_args(config.root, snapshot)]
     try:
         result = _run(config, env, [*argv, "--output", "json", "--", *targets])
         legacy = result.returncode == 2 and "unrecognized arguments: --output" in result.stderr

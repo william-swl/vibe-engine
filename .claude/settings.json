@@ -61,7 +61,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "vibe-engine hook prepare",
+            "command": "repo_root=$(git rev-parse --show-toplevel) && exec sh \"$repo_root/scripts/vibe-engine.sh\" hook prepare",
             "timeout": 45
           }
         ]

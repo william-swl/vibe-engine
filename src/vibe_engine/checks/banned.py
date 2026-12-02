@@ -231,7 +231,8 @@ class _Scanner(ast.NodeVisitor):
             for condition in generator.ifs:
                 self.visit(condition)
         for part in (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,):
-            self.visit(part)
+            if part is not None:
+                self.visit(part)
         self.scopes.pop()
 
     visit_ListComp = _comprehension

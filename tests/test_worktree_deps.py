@@ -90,12 +90,72 @@ def test_two_branches_have_independent_installed_versions(repo: Repo, monkeypatc
     cache_bytes = user_cache.read_bytes()
     worktree_deps.prepare(second)
     assert user_cache.read_bytes() == cache_bytes and not worktree_deps.regenerable_dirs(second)
+    Repo(second).write("requirements.txt", "sampledep-1.0-py3-none-any.whl")
+    with pytest.raises(ConfigError, match="需要更新依赖"):
+        worktree_deps.prepare(second)
+    assert user_cache.read_bytes() == cache_bytes
+    Repo(second).write("requirements.txt", "sampledep-2.0-py3-none-any.whl")
     saved = second / ".venv/local-notes"
     saved.write_text("not regenerable")
     assert not worktree_deps.regenerable_dirs(second)
     with pytest.raises(ConfigError, match="无匹配快照"):
         worktree_deps.prepare(second)
     assert saved.exists() and not worktree_deps.regenerable_dirs(second)
+
+
+_PIP_BUILD_BACKEND = '''\
+import json
+import zipfile
+from pathlib import Path
+
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    project = dict(line.split(" = ", 1) for line in Path("pyproject.toml").read_text().splitlines() if " = " in line)
+    version = json.loads(project["version"])
+    dependencies = json.loads(project["dependencies"])
+    wheel = f"demo-{version}-py3-none-any.whl"
+    info = f"demo-{version}.dist-info"
+    metadata = f"Metadata-Version: 2.1\\nName: demo\\nVersion: {version}\\n"
+    metadata += "".join(f"Requires-Dist: {requirement}\\n" for requirement in dependencies)
+    with zipfile.ZipFile(Path(wheel_directory) / wheel, "w") as archive:
+        archive.writestr("demo.py", "VALUE = 1\\n")
+        archive.writestr(f"{info}/METADATA", metadata)
+        archive.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n")
+        archive.writestr(f"{info}/RECORD", "")
+    return wheel
+'''
+
+
+@pytest.mark.parametrize("version, dependencies", [("2.0", ["pip>=1"]), ("1.0", ["pip>=2"])])
+def test_pip_reuses_local_project_with_bytecode_until_metadata_changes(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, version: str, dependencies: list[str],
+) -> None:
+    def project(project_version: str, requirements: list[str]) -> None:
+        repo.write("pyproject.toml", '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n'
+                   f'[project]\nname = "demo"\nversion = "{project_version}"\ndependencies = {json.dumps(requirements)}\n')
+
+    monkeypatch.setenv("PIP_NO_INDEX", "1")
+    monkeypatch.setenv("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+    repo.configure()
+    repo.write(".gitignore", ".venv/\n")
+    repo.write("backend.py", _PIP_BUILD_BACKEND)
+    project("1.0", ["pip>=1"])
+    repo.commit_all()
+    worktree_deps.prepare(repo.root)
+    assert worktree_deps.regenerable_dirs(repo.root) == (repo.root / ".venv",)
+
+    subprocess.run([str(repo.root / ".venv/bin/python"), "-I", "-O", "-c", "import demo"], cwd=repo.root, check=True)
+    cache, = (repo.root / ".venv").rglob("demo.*.opt-1.pyc")
+    content = cache.read_bytes()
+    worktree_deps.prepare(repo.root)
+    project("1.0", ["Pip >= 1"])
+    worktree_deps.prepare(repo.root)
+    assert cache.read_bytes() == content and not worktree_deps.regenerable_dirs(repo.root)
+
+    project(version, dependencies)
+    with pytest.raises(ConfigError, match="需要更新依赖"):
+        worktree_deps.prepare(repo.root)
+    assert cache.read_bytes() == content
 
 
 @pytest.mark.parametrize("manager", ["npm", "pnpm", "uv"])
@@ -136,6 +196,52 @@ def test_frozen_installs_offline_and_retry(repo: Repo, manager: str, monkeypatch
         if manager == "pnpm":
             assert (repo.root / "packages/web/node_modules/local/package.json").is_file()
             assert set(worktree_deps.regenerable_dirs(repo.root)) == {repo.root / "node_modules", repo.root / "packages/web/node_modules"}
+
+
+def test_pnpm_checks_only_actual_workspace_members(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CI", "true")
+    repo.configure()
+    repo.write(".gitignore", "node_modules/\n")
+    repo.write("pnpm-workspace.yaml", "packages: ['examples/*']\n")
+    repo.write("package.json", '{"name":"demo","dependencies":{"local":"file:./pkg"}}')
+    repo.write("pkg/package.json", '{"name":"local","version":"1.0.0"}')
+    repo.write("examples/app/package.json", '{"name":"app","dependencies":{"local":"file:../../pkg"}}')
+    repo.write("tools/other/package.json", '{"name":"other"}')
+    subprocess.run(["pnpm", "install", "--offline", "--lockfile-only"], cwd=repo.root, check=True)
+    repo.commit_all()
+
+    other = repo.write("tools/other/node_modules/notes", "unrelated data")
+    notes = repo.write("examples/app/node_modules/notes", "user data")
+    with pytest.raises(ConfigError, match=r"无匹配快照.*examples/app/node_modules"):
+        worktree_deps.prepare(repo.root)
+    assert notes.read_text() == "user data"
+    assert not (repo.root / "node_modules").exists()
+
+    repo.git("add", "-f", "examples/app/node_modules/notes")
+    with pytest.raises(ConfigError, match=r"Git 已跟踪.*examples/app/node_modules/notes"):
+        worktree_deps.prepare(repo.root)
+    assert notes.read_text() == "user data"
+    assert not (repo.root / "node_modules").exists()
+    repo.git("rm", "-f", "examples/app/node_modules/notes")
+
+    worktree_deps.prepare(repo.root)
+    assert (notes.parent / "local/package.json").is_file()
+    assert other.read_text() == "unrelated data"
+    assert set(worktree_deps.regenerable_dirs(repo.root)) == {repo.root / "node_modules", notes.parent}
+
+
+@pytest.mark.parametrize("listing", ["raise SystemExit(1)", "print('{}')", "print('[{}]')"])
+def test_pnpm_stops_if_workspace_members_cannot_be_confirmed(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, listing: str,
+) -> None:
+    repo.configure()
+    repo.write("pnpm-workspace.yaml", "packages: ['examples/*']\n")
+    repo.write("pnpm-lock.yaml", "")
+    mock_pnpm = f"import sys\nfrom pathlib import Path\nif sys.argv[1] == 'list':\n    {listing}\nelse:\n    Path('installed').touch()"
+    monkeypatch.setattr(worktree_deps, "_pnpm", lambda _: [sys.executable, "-c", mock_pnpm])
+    with pytest.raises(ConfigError, match="无法安全确认.*pnpm workspace 成员"):
+        worktree_deps.prepare(repo.root)
+    assert not (repo.root / "installed").exists()
 
 
 def _npm_workspace(repo: Repo, monkeypatch: pytest.MonkeyPatch, *, nested_install: bool = True) -> None:

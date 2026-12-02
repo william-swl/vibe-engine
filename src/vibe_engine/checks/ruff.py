@@ -5,9 +5,9 @@ import os
 import subprocess
 import sys
 
+from .. import engine_dir
 from ..config import Config
 from ..model import Fix, Violation
-
 
 CHUNK = 400
 
@@ -27,6 +27,8 @@ def check(config: Config, sources: dict[str, list[str]]) -> tuple[list[Violation
 
 def _check(config: Config, sources: dict[str, list[str]], paths: list[str]) -> tuple[list[Violation], str | None]:
     command = [sys.executable, "-m", "ruff", "check", "--output-format", "json", "--exit-zero", "--force-exclude", "--no-fix"]
+    if (admin := engine_dir.managed_admin(config.root)) is not None:
+        command += ["--cache-dir", str(admin / "vibe-engine-ruff-cache")]
     if config.ruff_select == ():
         command += ["--config", "lint.select=[]"]
     elif config.ruff_select is not None:

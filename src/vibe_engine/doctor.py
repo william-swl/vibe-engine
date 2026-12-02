@@ -61,7 +61,7 @@ def _item(level: str, title: str, detail: str = "", command: str = "") -> dict[s
 
 
 _PRE_PUSH_ENTRY = re.compile(
-    r'(exec[ \t]+)?(?:[\w./-]*/)?vibe-engine[ \t]+git[ \t]+pre-push'
+    r'(exec[ \t]+)?(?:(?:[\w./-]*/)?vibe-engine|sh[ \t]+scripts/vibe-engine\.sh)[ \t]+git[ \t]+pre-push'
     r'[ \t]+(?:--[ \t]+)?(?:"\$@"|"\$\{@\}"|"\$1"[ \t]+"\$2")'
     r'([ \t]*\|\|[ \t]*exit[ \t]+"?\$\?"?)?(?:[ \t]+#.*)?'
 )

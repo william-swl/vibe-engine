@@ -156,14 +156,36 @@ def _npm_members(base: Path, env: dict[str, str]) -> list[Path]:
         raise ConfigError(f"无法安全确认 {base} 的 npm workspace 成员：{error}") from error
 
 
+def _pnpm_members(base: Path, env: dict[str, str]) -> list[Path]:
+    if not (base / "pnpm-workspace.yaml").is_file():
+        return []
+    try:
+        cmd = [*_pnpm(base), "list", "-r", "--depth", "-1", "--json"]
+        result = subprocess.run(cmd, cwd=base, env=env, capture_output=True, text=True, check=False)
+        if result.returncode:
+            detail = result.stderr.strip() or result.stdout.strip()
+            raise ValueError(f"退出码 {result.returncode}：{detail}")
+        projects = json.loads(result.stdout)
+        if not isinstance(projects, list):
+            raise TypeError("pnpm list 未返回成员列表")
+        members = []
+        for project in projects:
+            path = project["path"]
+            if not isinstance(path, str) or "\0" in path or not Path(path).is_absolute():
+                raise ValueError("pnpm list 返回了无效的成员路径")
+            members.append(Path(path))
+        return members
+    except (OSError, TypeError, ValueError, KeyError) as error:
+        raise ConfigError(f"无法安全确认 {base} 的 pnpm workspace 成员：{error}") from error
+
+
 def _targets(base: Path, item: DependencyRoot, env: dict[str, str]) -> list[Path]:
     if item.manager in {"pip", "uv"}:
         return [base / ".venv"]
     if item.manager == "npm":
         return list(dict.fromkeys(folder / "node_modules" for folder in (base, *_npm_members(base, env))))
     if item.manager == "pnpm":
-        return [base / "node_modules", *(folder / "node_modules" for folder, files in detect.dependency_folders(base)
-                                         if folder != base and "package.json" in files)]
+        return list(dict.fromkeys(folder / "node_modules" for folder in (base, *_pnpm_members(base, env))))
     return []
 
 
@@ -246,6 +268,59 @@ def _check_ignored_dirs(root: Path, targets: list[Path]) -> None:
     _unignored({os.fsdecode(key) for key in keys - set(result.stdout.split(b"\0"))}, directories=True)
 
 
+_PIP_LOCAL_MATCHES = """
+import json
+import sys
+from importlib.metadata import distribution
+
+from pip._vendor.packaging.requirements import Requirement
+from pip._vendor.packaging.utils import canonicalize_name
+
+
+def requirements(values):
+    if not isinstance(values, list):
+        raise ValueError("expected a list of requirements")
+    return {
+        (canonicalize_name(req.name), frozenset(map(canonicalize_name, req.extras)),
+         req.specifier, str(req.marker), req.url)
+        for req in map(Requirement, values)
+    }
+
+
+def local_matches(entry):
+    source = entry["download_info"]
+    directory = source.get("dir_info")
+    if not isinstance(directory, dict) or not source["url"].startswith("file://"):
+        return False
+    metadata = entry["metadata"]
+    installed = distribution(metadata["name"])
+    if not metadata["version"] or installed.version != metadata["version"]:
+        return False
+    direct_url = json.loads(installed.read_text("direct_url.json"))
+    editable = directory.get("editable", False)
+    return (isinstance(editable, bool) and direct_url["url"] == source["url"]
+            and direct_url["dir_info"].get("editable", False) is editable
+            and requirements(installed.requires or []) == requirements(metadata.get("requires_dist", [])))
+
+
+sys.exit(0 if all(map(local_matches, json.load(sys.stdin))) else 1)
+"""
+
+
+def _pip_plan_matches(base: Path, report: Path, env: dict[str, str]) -> bool:
+    try:
+        entries = json.loads(report.read_bytes())["install"]
+        if not isinstance(entries, list):
+            return False
+        if not entries:
+            return True
+        result = subprocess.run([".venv/bin/python", "-I", "-B", "-c", _PIP_LOCAL_MATCHES], cwd=base, env=env,
+                                input=json.dumps(entries), text=True, capture_output=True, check=False)
+        return result.returncode == 0
+    except (OSError, TypeError, ValueError, KeyError):
+        return False
+
+
 def _check_python(base: Path, item: DependencyRoot, env: dict[str, str]) -> None:
     cmd = commands(item, base)[-1]
     if item.manager == "uv":
@@ -254,7 +329,7 @@ def _check_python(base: Path, item: DependencyRoot, env: dict[str, str]) -> None
     with tempfile.TemporaryDirectory() as temp:
         report = Path(temp) / "plan.json"
         _run(base, [*cmd[:4], "--dry-run", "--report", str(report), *cmd[4:]], env)
-        if json.loads(report.read_bytes())["install"]:
+        if not _pip_plan_matches(base, report, env):
             raise ConfigError(f"{base} 需要更新依赖；虚拟环境含后续生成的字节码，请移开 .venv 并重试。")
 
 
