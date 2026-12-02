@@ -55,6 +55,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "vibe-engine hook prepare",
+            "timeout": 45
+          }
+        ]
       }
     ],
     "UserPromptExpansion": [

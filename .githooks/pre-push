@@ -1,0 +1,2 @@
+#!/bin/sh
+exec vibe-engine git pre-push -- "$@"

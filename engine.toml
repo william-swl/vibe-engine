@@ -1,3 +1,4 @@
+extends = ["preset:python-test-integrity"]
 # vibe-engine 用自己检查自己。
 
 paths = ["src", "tests", "scripts"]
@@ -5,13 +6,14 @@ exclude = []
 source_roots = ["src", "tests"]
 
 [rules]
+import_cycles = "on"
 comment_ban = true
 no_suppression = true
 allow_comment_patterns = []
 
 [ruff]
 enabled = true
-extend_select = ["B", "SIM"]
+extend_select = ["B", "SIM", "E722", "S110", "S112", "T100", "PT010", "PT011", "PT012", "PT015", "PT017", "ANN001", "ANN201", "S506", "S602", "S307", "UP", "C901"]
 
 [mypy]
 enabled = true
@@ -163,6 +165,20 @@ date = "2026-11-30"
 what = "command:development-plans-flow 更换命令"
 why = "改用项目测试脚本选择解释器，仍运行完整的 tests/test_development_plans.py，保留所有关卡和超时。"
 date = "2026-11-30"
+
+[[guidance]]
+rule = "ruff:ANN"
+instead = "为函数参数和公开函数返回值标注具体类型，按实际契约选择类型。"
+
+[[guidance]]
+rule = "ruff:PT"
+instead = "用 pytest.raises 验证预期异常，只在上下文中执行会抛出该异常的操作；显式失败时用 pytest.fail。"
+
+[init]
+commit_msg = true
+
+[git_workflow]
+mode = "local"
 
 [[command]]
 name = "worktree-cleanup-flow"

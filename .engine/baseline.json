@@ -1,11 +1,18 @@
 {
   "version": 1,
   "tools": {
-    "vibe-engine": "0.1.0",
+    "vibe-engine": "0.3.0",
     "ruff": "0.17.6",
     "ast-grep": "0.51.3",
     "shellcheck": "0.11.0.1",
+    "extends:preset:python-test-integrity": "bc47027e7358",
     "mypy": "2.4.1"
   },
-  "entries": {}
+  "entries": {},
+  "shared_rules": {
+    "preset:python-test-integrity": [
+      "banned:pytest.mark.skip",
+      "banned:pytest.mark.xfail"
+    ]
+  }
 }
