@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from . import baseline, detect, worktree_deps
+from . import baseline, detect, install_state, worktree_deps
 from .checks import mypy
 from .config import CONFIG_NAME, Config, ConfigError, parse_config, under
 from .files import discover, python_stubs, write_atomic
@@ -72,6 +72,53 @@ class Task:
         return f"{self.text}：{self.command}" if self.command else self.text
 
 
+_COMMIT_CHECK = re.compile(
+    r"(?:exec[ \t]+)?(?:"
+    r"(?:[^# \t]*/)?vibe-engine|"
+    r"(?:sh[ \t]+)?(?:\./)?scripts/vibe-engine\.sh|"
+    r"(?:[^# \t]*/)?python(?:3(?:\.\d+)?)?[ \t]+-m[ \t]+vibe_engine\.cli"
+    r")[ \t]+check[ \t]+--gate(?:[ \t]+|=)commit(?:[ \t]+#.*)?"
+)
+_COMMIT_MESSAGE = re.compile(r"(?:sh[ \t]+)?(?:\./)?\.githooks/commit-msg")
+
+
+def direct_commit(text: str) -> bool:
+    return any(_COMMIT_CHECK.fullmatch(line.strip()) for line in text.splitlines())
+
+
+def _framework_hooks(repo: object) -> list[dict]:
+    if not isinstance(repo, dict) or not isinstance(repo.get("hooks"), list):
+        return []
+    return [hook for hook in repo["hooks"] if isinstance(hook, dict)]
+
+
+def _framework_has_entry(path: Path, stage: str, command: re.Pattern[str]) -> bool:
+    data = _yaml_mapping(path)
+    repos = data.get("repos")
+    if not isinstance(repos, list):
+        return False
+    stages = data.get("default_stages", [])
+    accepted = {"pre-commit", "commit"} if stage == "pre-commit" else {stage}
+    for repo in repos:
+        for hook in _framework_hooks(repo):
+            entry = hook.get("entry")
+            selected = hook.get("stages", [])
+            if selected == []:
+                selected = stages
+            if (isinstance(entry, str) and command.fullmatch(entry.strip()) and isinstance(selected, list)
+                    and (not selected or any(isinstance(item, str) and item in accepted for item in selected))):
+                return True
+    return False
+
+
+def framework_commit(path: Path) -> bool:
+    return _framework_has_entry(path, "pre-commit", _COMMIT_CHECK)
+
+
+def framework_commit_message(path: Path) -> bool:
+    return _framework_has_entry(path, "commit-msg", _COMMIT_MESSAGE)
+
+
 def github_workflows(root: Path) -> list[Path]:
     folder = root / ".github" / "workflows"
     return sorted(path for path in folder.glob("*.y*") if path.suffix in (".yml", ".yaml") and path.is_file())
@@ -83,7 +130,7 @@ _CI_CHECK = re.compile(r"vibe-engine[ \t]+check[ \t]+--gate(?:[ \t]+|=)ci(?:[ \t
 _CI_GUARD = re.compile(r"vibe-engine[ \t]+guard[ \t]+--base(?:[ \t]+|=)[\w./\"'$:{}-]+(?:[ \t]+#[^\r\n]*)?")
 
 
-def _workflow(path: Path) -> dict:
+def _yaml_mapping(path: Path) -> dict:
     try:
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError):
@@ -123,14 +170,44 @@ def _commands(workflow: dict, *, pr: bool) -> list[str]:
 
 
 def direct_ci_checks(root: Path, workflows: list[Path]) -> list[Path]:
-    return [path.relative_to(root) for path in workflows if any(_CI_CHECK.fullmatch(cmd) for cmd in _commands(_workflow(path), pr=False))]
+    return [path.relative_to(root) for path in workflows if any(_CI_CHECK.fullmatch(cmd) for cmd in _commands(_yaml_mapping(path), pr=False))]
+
+
+def _literal_branch_filter(push: dict, key: str) -> list[str]:
+    branches = push.get(key)
+    if isinstance(branches, list) and all(isinstance(branch, str) and re.fullmatch(r"[^*?+\[\]!\\\s${}]+", branch) for branch in branches):
+        return branches
+    return []
+
+
+def ci_branch_warnings(config: Config) -> list[str]:
+    base = config.git_workflow.base
+    found = []
+    for path in github_workflows(config.root):
+        workflow = _yaml_mapping(path)
+        events = workflow.get("on", workflow.get(True))
+        push = events.get("push") if isinstance(events, dict) else None
+        if not isinstance(push, dict):
+            continue
+        relative = path.relative_to(config.root).as_posix()
+        if relative != install_state.WORKFLOW and not any(
+            _CI_CHECK.fullmatch(cmd) or _CI_GUARD.fullmatch(cmd) for cmd in _commands(workflow, pr=False)
+        ):
+            continue
+        branches = _literal_branch_filter(push, "branches")
+        ignored = _literal_branch_filter(push, "branches-ignore")
+        if branches and base not in branches:
+            found.append(f"{relative} 的 push 触发分支（{'、'.join(branches)}）未包含 [git_workflow].base（{base}）。请核对工作流触发条件。")
+        elif base in ignored:
+            found.append(f"{relative} 的 push 触发分支通过 branches-ignore 排除了 [git_workflow].base（{base}）。请核对工作流触发条件。")
+    return found
 
 
 def ci_gate(config: Config) -> dict[str, str]:
     workflows = github_workflows(config.root)
     checks, guards = [], []
     for path in workflows:
-        workflow = _workflow(path)
+        workflow = _yaml_mapping(path)
         if not _on_pull_request(workflow):
             continue
         commands = _commands(workflow, pr=True)

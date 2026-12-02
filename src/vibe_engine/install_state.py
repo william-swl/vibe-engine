@@ -24,6 +24,9 @@ LOCAL_COMMIT_MSG = "git:commit-msg"
 SHARED_PRE_PUSH = ".githooks/pre-push"
 LOCAL_PRE_PUSH = "git:pre-push"
 LOCAL_HOOKS = (LOCAL_HOOK, LOCAL_COMMIT_MSG, LOCAL_PRE_PUSH)
+SHARED_HOOKS = (SHARED_HOOK, SHARED_COMMIT_MSG, SHARED_PRE_PUSH)
+HOOKS_PATH = "core.hooksPath"
+SHARED_STATE = "vibe-engine-hooks.json"
 FEATURE_MAP = "docs/feature-map.md"
 DATA = (CONFIG_NAME, BASELINE_NAME, FEATURE_MAP)
 HOOKS = tuple(agents.HOOK_FILES.values())
@@ -129,12 +132,52 @@ def _checked_path(base: Path, key: str) -> Path:
 
 def target(root: Path, key: str) -> Path | None:
     if key in LOCAL_HOOKS:
-        result = git(root, "rev-parse", "--git-common-dir") if (root / ".git").exists() else None
-        if result is None or result.returncode or not result.stdout.strip():
-            return None
-        base = (root / result.stdout.strip()).resolve()
-        return _checked_path(base, "hooks/" + key.removeprefix("git:"))
+        base = _git_dir(root, "--git-common-dir")
+        return _checked_path(base, "hooks/" + key.removeprefix("git:")) if base is not None else None
     return _checked_path(root, key)
+
+
+def _git_dir(root: Path, option: str) -> Path | None:
+    if not (root / ".git").exists():
+        return None
+    result = git(root, "rev-parse", option)
+    return (root / result.stdout.rstrip("\n")).resolve() if result.returncode == 0 and result.stdout else None
+
+
+def worktrees(root: Path) -> list[Path]:
+    result = git(root, "worktree", "list", "--porcelain", "-z")
+    if result.returncode:
+        raise ConfigError("无法读取 Git 工作树列表：" + result.stderr.strip())
+    return [Path(value.removeprefix("worktree ")).resolve()
+            for record in result.stdout.split("\0\0")
+            if (value := record.partition("\0")[0]).startswith("worktree ")]
+
+
+def local_hooks_path(root: Path) -> str | None:
+    result = git(root, "config", "--local", "--no-includes", "--get-all", HOOKS_PATH)
+    if result.returncode == 1:
+        return None
+    if result.returncode:
+        raise ConfigError("无法读取本地 Git 钩子配置：" + result.stderr.strip())
+    return result.stdout
+
+
+def uses_local_hooks_path(root: Path) -> bool:
+    result = git(root, "config", "--show-scope", "--get", HOOKS_PATH)
+    return result.returncode == 0 and result.stdout == "local\t.githooks\n"
+
+
+@contextmanager
+def git_locked(root: Path) -> Iterator[SharedHooks | None]:
+    common = _git_dir(root, "--git-common-dir")
+    if common is None:
+        yield None
+        return
+    with locked(common):
+        own_dir = _git_dir(root, "--absolute-git-dir")
+        if own_dir is None:
+            raise ConfigError("无法查找当前 Git 工作树目录。")
+        yield SharedHooks.load(common, own_dir.relative_to(common).as_posix())
 
 
 @contextmanager
@@ -167,11 +210,85 @@ def _read_snapshot(value: object) -> Snapshot:
 
 
 @dataclass
+class SharedHooks:
+    common: Path
+    checkout: str
+    owns_path: bool = False
+    users: dict[str, set[str]] = field(default_factory=dict)
+    changes: dict[str, Change] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, common: Path, checkout: str) -> SharedHooks:
+        recorded = snapshot(_checked_path(common, SHARED_STATE))
+        if recorded is None:
+            return cls(common, checkout)
+        try:
+            data = object_from(recorded.text)
+            if data is None or data.get("version") != 1 or type(data["owns_path"]) is not bool:
+                raise ValueError
+            users = {}
+            for key, entries in data["users"].items():
+                if key not in (*LOCAL_HOOKS, HOOKS_PATH) or not isinstance(entries, list):
+                    raise ValueError
+                for entry in entries:
+                    parts = Path(entry).parts
+                    if entry != "." and (len(parts) != 2 or parts[0] != "worktrees" or parts[1] == ".."):
+                        raise ValueError
+                users[key] = {entry for entry in entries if (common / entry).is_dir()}
+            changes = {}
+            for key, row in data["changes"].items():
+                if key not in LOCAL_HOOKS:
+                    raise ValueError
+                changes[key] = Change(_read_snapshot(row["before"]) if row["before"] is not None else None,
+                                      _read_snapshot(row["after"]))
+            return cls(common, checkout, data["owns_path"], users, changes)
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            raise ConfigError(f"无法读取 Git 钩子安装记录 {common / SHARED_STATE}。") from error
+
+    def save(self) -> None:
+        path = _checked_path(self.common, SHARED_STATE)
+        if not self.owns_path and not self.changes:
+            path.unlink(missing_ok=True)
+            return
+        data = {"version": 1, "owns_path": self.owns_path,
+                "users": {key: sorted(entries) for key, entries in self.users.items() if entries},
+                "changes": {key: asdict(change) for key, change in self.changes.items()}}
+        write_atomic(path, json.dumps(data, indent=2) + "\n", mode=0o600)
+
+    def other_users(self, key: str) -> bool:
+        return bool(self.users.get(key, set()) - {self.checkout})
+
+    def claim(self, key: str) -> None:
+        self.users.setdefault(key, set()).add(self.checkout)
+        self.save()
+
+    def release(self, key: str) -> None:
+        self.users.get(key, set()).discard(self.checkout)
+
+    def finish_local(self, keys: set[str]) -> None:
+        for key in keys.intersection(LOCAL_HOOKS):
+            self.release(key)
+            if not self.other_users(key):
+                self.changes.pop(key, None)
+        self.save()
+
+    def track_local(self, key: str, before: Snapshot | None, after: Snapshot | None) -> None:
+        if after is None:
+            return
+        saved = self.changes.get(key)
+        if before != after:
+            self.changes[key] = Change(saved.before if saved and saved.after == before else before, after)
+        if self.changes.get(key) and self.changes[key].after == after:
+            self.claim(key)
+
+
+@dataclass
 class InstallState:
     root: Path
     changes: dict[str, list[Change]] = field(default_factory=dict)
     folders: set[str] = field(default_factory=set)
     hooks_path: bool = False
+    shared: SharedHooks | None = None
 
     @classmethod
     def load(cls, root: Path) -> InstallState | None:
@@ -213,6 +330,9 @@ class InstallState:
             dirty = False
             for key, path in paths.items():
                 latest = snapshot(path)
+                if self.shared is not None and key in LOCAL_HOOKS:
+                    self.shared.track_local(key, before[key], latest)
+                    continue
                 if latest is None or latest == before[key]:
                     continue
                 history = self.changes.setdefault(key, [])

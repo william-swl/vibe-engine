@@ -6,8 +6,6 @@ import shlex
 import sys
 from pathlib import Path
 
-import yaml
-
 from . import __version__, agents, astgrep, baseline, codex_status, events, freeze, onboarding
 from .checks import mypy
 from .config import BASELINE_NAME, Config, shared_path
@@ -62,25 +60,28 @@ def _item(level: str, title: str, detail: str = "", command: str = "") -> dict[s
     return {"level": level, "title": title, "detail": detail, "command": command}
 
 
-_COMMIT_CHECK = re.compile(
-    r"(?:exec[ \t]+)?(?:"
-    r"(?:[^# \t]*/)?vibe-engine|"
-    r"(?:sh[ \t]+)?(?:\./)?scripts/vibe-engine\.sh|"
-    r"(?:[^# \t]*/)?python(?:3(?:\.\d+)?)?[ \t]+-m[ \t]+vibe_engine\.cli"
-    r")[ \t]+check[ \t]+--gate(?:[ \t]+|=)commit(?:[ \t]+#.*)?"
+_PRE_PUSH_ENTRY = re.compile(
+    r'(exec[ \t]+)?(?:[\w./-]*/)?vibe-engine[ \t]+git[ \t]+pre-push'
+    r'[ \t]+(?:--[ \t]+)?(?:"\$@"|"\$\{@\}"|"\$1"[ \t]+"\$2")'
+    r'([ \t]*\|\|[ \t]*exit[ \t]+"?\$\?"?)?(?:[ \t]+#.*)?'
 )
+_SHELL_SHEBANG = re.compile(r"#![ \t]*\S*/(?:env[ \t]+)?(?:sh|bash|dash|ksh|zsh)")
 
 
-def _direct_commit(text: str) -> bool:
-    return any(_COMMIT_CHECK.fullmatch(line.strip()) for line in text.splitlines())
+def _shell_body(text: str) -> list[str]:
+    return [line for raw in text.splitlines() if (line := raw.strip()) and not line.startswith("#")]
 
 
-def _framework_commit(path: Path) -> bool:
-    try:
-        value = yaml.safe_load(path.read_text(encoding="utf-8"))
-        return any(_direct_commit(hook.get("entry", "")) for repo in value["repos"] for hook in repo.get("hooks", []))
-    except (OSError, UnicodeError, yaml.YAMLError, KeyError, AttributeError, TypeError):
+def _direct_pre_push(text: str) -> bool:
+    if text.startswith("#!") and not _SHELL_SHEBANG.fullmatch(text.splitlines()[0].strip()):
         return False
+    body = _shell_body(text)
+    for index, line in enumerate(body):
+        if re.fullmatch(r"set[ \t]+-[eu]+(?:[ \t]+#.*)?", line):
+            continue
+        entry = _PRE_PUSH_ENTRY.fullmatch(line)
+        return entry is not None and (index == len(body) - 1 or bool(entry[1] or entry[2]))
+    return False
 
 
 def _hook_text(path: Path) -> str:
@@ -106,12 +107,12 @@ def commit_gate(root: Path) -> dict:
         text = _hook_text(target)
         shared = git_root / ".githooks" / "pre-commit"
         framework = git_root / ".pre-commit-config.yaml"
-        framework_entry = _framework_commit(framework)
-        direct_entry = _direct_commit(text)
+        framework_entry = onboarding.framework_commit(framework)
+        direct_entry = onboarding.direct_commit(text)
         framework_hook = "pre_commit" in text and "hook-impl" in text and "--config=.pre-commit-config.yaml" in text
         if "pre-commit" in names and (direct_entry or (framework_hook and framework_entry)):
             return result("active", f"生效的 Git 钩子已接入 · {target}", configured=True)
-        shared_entry = _direct_commit(_hook_text(shared))
+        shared_entry = onboarding.direct_commit(_hook_text(shared))
         configured = direct_entry or shared_entry or framework_entry
         if target.is_file():
             return result("inactive", f"检查 {target} 的执行权限和提交检查命令。", configured=configured)
@@ -124,6 +125,44 @@ def commit_gate(root: Path) -> dict:
         return result("inactive", f"在当前 Git 钩子目录 {folder} 接入 vibe-engine 提交检查。", configured=configured)
     except OSError:
         return result("unknown", "无法读取 Git 钩子或其配置。")
+
+
+def _framework_message_hook(text: str) -> bool:
+    body = _shell_body(text)
+    options = "\n".join(body)
+    return (
+        "hook-impl" in options and "--config=.pre-commit-config.yaml" in options
+        and re.search(r"--hook-type(?:=|[ \t]+)commit-msg\b", options) is not None
+        and any(re.match(r'(?:exec[ \t]+)?(?:[^ \t]*/)?(?:python[\d.]*|"\$INSTALL_PYTHON")[ \t]+-m[ \t]*pre_commit[ \t]+', line)
+                for line in body)
+    )
+
+
+def _commit_message_gate(root: Path) -> dict[str, str]:
+    from .scaffold import _active_hooks, _template
+
+    try:
+        active = _active_hooks(root)
+        if active is None:
+            return {"status": "unknown", "detail": "无法定位 Git 生效的 commit-msg 钩子。"}
+        folder, names = active
+        target = folder / "commit-msg"
+        if "commit-msg" not in names:
+            detail = f"请检查 {target} 的执行权限。" if target.is_file() else f"未发现 {target}，可运行 init 或手动接入。"
+            return {"status": "inactive", "detail": detail}
+        text = _hook_text(target)
+        template = _template("commit-msg")
+        if text == template:
+            return {"status": "active", "detail": f"生效的 Git 钩子已接入 · {target}"}
+        if _framework_message_hook(text):
+            shared = root / ".githooks" / "commit-msg"
+            framework = root / ".pre-commit-config.yaml"
+            if onboarding.framework_commit_message(framework) and os.access(shared, os.X_OK) and _hook_text(shared) == template:
+                return {"status": "active", "detail": f"pre-commit 框架已接入提交标题校验 · {target}"}
+            return {"status": "inactive", "detail": "请核对 .pre-commit-config.yaml 的 commit-msg 条目及 .githooks/commit-msg 的执行权限。"}
+        return {"status": "unknown", "detail": f"请核对现有 {target} 是否执行提交标题校验。"}
+    except OSError:
+        return {"status": "unknown", "detail": "无法读取 Git 的 commit-msg 钩子或其配置。"}
 
 
 def _agent_notes(hooks: list[dict]) -> list[dict[str, str]]:
@@ -156,15 +195,22 @@ def _redact_home(value: str) -> str:
     return value.replace(str(Path.home()) + "/", "~/")
 
 
-def _workflow_status(config: Config) -> dict:
+def _pre_push_active(root: Path) -> bool:
     from .scaffold import _active_hooks
 
+    try:
+        active = _active_hooks(root)
+        return active is not None and "pre-push" in active[1] and _direct_pre_push(_hook_text(active[0] / "pre-push"))
+    except OSError:
+        return False
+
+
+def _workflow_status(config: Config) -> dict:
     policy = config.git_workflow
     prepare = any(agents.hook_entries(path, "PreToolUse", "hook prepare", agents.PREPARE_MATCHER) for path in (
         config.root / agents.HOOK_FILES[agents.CLAUDE], agents.user_hook_file(agents.CLAUDE),
     ))
-    active = _active_hooks(config.root) if policy.mode != "off" else None
-    push = active is not None and "pre-push" in active[1] and "vibe-engine git pre-push" in _hook_text(active[0] / "pre-push")
+    push = policy.mode != "off" and _pre_push_active(config.root)
     return {"mode": policy.mode, "remote": policy.remote, "base": policy.base,
             "claude_edit": prepare, "codex_edit": False, "pre_push": push}
 
@@ -208,8 +254,10 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     tasks = _tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")))
     tools = tool_checks(config, counts)
     warnings.extend(_mypy_version_notes(config.root, tools, stored is not None))
+    warnings.extend(onboarding.ci_branch_warnings(config))
     missing = [item for item in tools if item["status"] == "missing"]
     commit = commit_gate(config.root)
+    commit_msg = _commit_message_gate(config.root) if config.init_commit_msg is True else None
     workflow = _workflow_status(config)
     ci = onboarding.ci_gate(config)
     has_stop = any(row["event"] == "Stop" and row["present"] for row in active_hooks)
@@ -218,6 +266,8 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     items = [*(_item("serious", f"缺失必需工具 · {tool['name']}", tool["detail"]) for tool in missing)]
     if commit["status"] != "active":
         items.append(_item("serious" if commit["status"] == "inactive" else "warning", "本地提交关卡", commit["detail"], commit["command"]))
+    if commit_msg and commit_msg["status"] != "active":
+        items.append(_item("warning", "提交标题校验", commit_msg["detail"]))
     if ci["status"] == "unknown":
         items.append(_item("warning", "CI 接入待确认", ci["detail"]))
     if workflow["mode"] != "off" and not workflow["pre_push"]:
@@ -233,6 +283,7 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
         "gates": {
             "hook": {"status": hook_status, "detail": "按 Agent 显示配置及本机运行记录。"},
             "commit": {key: _redact_home(value) if key == "detail" else value for key, value in commit.items()},
+            **({"commit_msg": {**commit_msg, "detail": _redact_home(commit_msg["detail"])}} if commit_msg else {}),
             "ci": ci,
         },
         "git_workflow": workflow,
@@ -413,6 +464,8 @@ def report(config: Config, *, data: dict | None = None) -> tuple[list[str], bool
     for key, label in (("hook", "Agent 收工"), ("commit", "本地提交"), ("ci", "CI")):
         gate = data["gates"][key]
         lines.append(f"  {label} · {statuses[gate['status']]} · {gate['detail']}")
+    if commit_msg := data["gates"].get("commit_msg"):
+        lines.append(f"  提交标题校验 · {statuses[commit_msg['status']]} · {commit_msg['detail']}")
     workflow = data["git_workflow"]
     if workflow["mode"] != "off":
         edit = "已配置" if workflow["claude_edit"] else "未配置"

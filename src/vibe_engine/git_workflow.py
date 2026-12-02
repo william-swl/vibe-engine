@@ -1,23 +1,27 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shlex
 import shutil
+import stat
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import worktree_deps, worktree_tasks
+from . import candidate_snapshot, worktree_deps, worktree_tasks
 from .agents import PREPARE_TIMEOUT
-from .config import Config, ConfigError, GitWorkflow, load_config
+from .config import CONFIG_NAME, Config, ConfigError, GitWorkflow, load_config, parse_config
 from .files import write_atomic
 from .git_workflow_git import (
     NETWORK_TIMEOUT, _ancestor, _branch, _github_repo, _idle, _is_sha, _network, _run, _sha, worktree_lock,
 )
 from .guard import run_guard
 from .install_state import locked
+from .loosening import reader_at
 from .report import render
 from .runner import run_check
 
@@ -37,7 +41,7 @@ def _layout(config: Config) -> tuple[Path, GitWorkflow]:
 
 
 def _fetch(root: Path, policy: GitWorkflow, *, timeout: float = NETWORK_TIMEOUT) -> str:
-    _network(root, "git", "fetch", "--no-tags", "--no-write-fetch-head", "--", policy.remote,
+    _network(root, "git", "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", policy.remote,
              f"+{policy.base_ref}:{policy.remote_ref}", timeout=timeout)
     commit = _sha(root, policy.remote_ref)
     if commit is None:
@@ -79,7 +83,7 @@ def _sync_base(root: Path, policy: GitWorkflow, remote: str) -> str:
         _clean(checked)
         if _branch(checked) != policy.base_ref or _sha(checked, "HEAD") != local:
             raise ConfigError("基准工作树已变化，请重新同步。")
-        _run(checked, "merge", "--no-overwrite-ignore", "--ff-only", remote)
+        _run(checked, "-c", "submodule.recurse=false", "merge", "--no-squash", "--no-overwrite-ignore", "--ff-only", remote)
     return remote
 
 
@@ -103,6 +107,16 @@ def sync(config: Config) -> int:
     return 0
 
 
+def _start_policy(root: Path, base: str, remote: str, previous: GitWorkflow) -> GitWorkflow:
+    text = _run(root, "show", f"{base}:{CONFIG_NAME}")
+    policy = parse_config(text, root, reader_at(base)).git_workflow
+    if policy.mode == "off" or (policy.remote, policy.base) != (previous.remote, previous.base):
+        raise ConfigError("基准中的 Git 工作流已停用或更换目标。请核对同步后的配置，再重新开工。")
+    if policy.mode == "pr" and base != remote:
+        raise ConfigError("基准已切换到 PR 模式；请先处理领先远程的本地提交，再重新开工。")
+    return policy
+
+
 def start(config: Config, name: str, destination: Path | None = None) -> int:
     root, policy = _layout(config)
     ref = f"refs/heads/{name}"
@@ -112,10 +126,11 @@ def start(config: Config, name: str, destination: Path | None = None) -> int:
     with _operation(root):
         remote = _fetch(root, policy)
         base = _sync_base(root, policy, remote)
+        policy = _start_policy(root, base, remote, policy)
         worktree_tasks.reconcile(root, policy)
-        path = worktree_tasks.create(root, name, destination.resolve() if destination else None, base, policy)
+        path = worktree_tasks.create(root, name, destination, base, policy)
     print(f"{name} 工作树：{path}\n进入工作树：cd {shlex.quote(str(path))}", flush=True)
-    worktree_deps.prepare(path)
+    worktree_deps.prepare(path, require_ignored=True)
     return 0
 
 
@@ -170,12 +185,16 @@ def _prepared(root: Path, receipt: Path, key: list[str], head: str) -> bool:
 
 
 @contextmanager
-def _checkout(root: Path, commit: str) -> Iterator[Path]:
+def _checkout(root: Path, commit: str) -> Iterator[tuple[Path, tuple[str, ...]]]:
     with TemporaryDirectory(prefix="vibe-engine-git-") as folder:
         checkout = Path(folder).resolve() / "candidate"
-        _run(root, "worktree", "add", "--detach", str(checkout), commit)
+        _run(root, "worktree", "add", "--detach", "--no-checkout", str(checkout), commit)
         try:
-            yield checkout
+            reset = candidate_snapshot.local_git(checkout, "-c", "core.sparseCheckout=false", "-c", "index.sparse=false",
+                                                 "reset", "--hard", "--no-recurse-submodules", commit)
+            if reset.returncode:
+                raise ConfigError("无法完整检出交付候选：" + reset.stderr.strip())
+            yield checkout, candidate_snapshot.materialize_submodules(root, checkout, commit)
         finally:
             _run(root, "worktree", "remove", "--force", str(checkout))
 
@@ -186,22 +205,56 @@ def _require_candidate(root: Path, candidate: str, branch: str) -> None:
     _clean(root)
 
 
+def _file_stamp(path: Path) -> tuple[int, str]:
+    mode = path.lstat().st_mode
+    if stat.S_ISLNK(mode):
+        return mode, str(path.readlink())
+    if not stat.S_ISREG(mode):
+        raise ConfigError(f"候选子模块文件类型已变化：{path}")
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return mode, digest.hexdigest()
+
+
+def _submodule_stamps(root: Path, files: tuple[str, ...]) -> dict[str, tuple[int, str]]:
+    try:
+        return {file: _file_stamp(root / file) for file in files}
+    except OSError as error:
+        raise ConfigError(f"无法验证候选子模块文件：{error}") from error
+
+
+def _require_submodule_stamps(root: Path, before: dict[str, tuple[int, str]]) -> None:
+    if _submodule_stamps(root, tuple(before)) != before:
+        raise ConfigError("验证期间候选子模块文件已变化，请核对依赖或检查命令后重试。")
+
+
 def _validate(root: Path, base: str, candidate: str) -> None:
-    with _checkout(root, candidate) as checkout:
+    with _checkout(root, candidate) as (checkout, submodule_files):
         _require_candidate(checkout, candidate, "HEAD")
-        worktree_deps.prepare(checkout)
+        stamps = _submodule_stamps(checkout, submodule_files)
+        worktree_deps.prepare(checkout, require_ignored=True)
         _require_candidate(checkout, candidate, "HEAD")
+        _require_submodule_stamps(checkout, stamps)
         ok, messages = run_guard(checkout, base)
         if not ok:
             raise ConfigError("\n".join(messages))
-        result = run_check(load_config(checkout), "ci")
+        config = load_config(checkout)
+        if submodule_files:
+            tracked = _run(checkout, "ls-files", "-z").split("\0")
+            config = replace(config, staged_paths=tuple(sorted({path for path in (*tracked, *submodule_files) if path})))
+        result = run_check(config, "ci")
         print(render(result))
         if not result.ok:
             raise ConfigError("待交付提交未通过 CI 关卡。")
         _require_candidate(checkout, candidate, "HEAD")
+        _require_submodule_stamps(checkout, stamps)
 
 
 def _install(root: Path, policy: GitWorkflow, before: str, candidate: str) -> None:
+    if not _ancestor(root, before, candidate):
+        raise ConfigError(f"拒绝非快进更新本地 {policy.base}：候选 {candidate} 不包含原基准 {before}。")
     checked = _base_worktree(root, policy)
     if checked is None:
         _run(root, "update-ref", "-m", "vibe-engine: 本地交付", policy.base_ref, candidate, before)
@@ -209,7 +262,7 @@ def _install(root: Path, policy: GitWorkflow, before: str, candidate: str) -> No
         _clean(checked)
         if _branch(checked) != policy.base_ref or _sha(checked, "HEAD") != before:
             raise ConfigError("基准工作树已变化，请重试交付。")
-        _run(checked, "merge", "--no-overwrite-ignore", "--ff-only", candidate)
+        _run(checked, "-c", "submodule.recurse=false", "merge", "--no-squash", "--no-overwrite-ignore", "--ff-only", candidate)
 
 
 def _merge_signature(root: Path, merge_head: Path) -> list[str | int | None]:
@@ -239,7 +292,7 @@ def can_resolve_conflict(root: Path, path: Path) -> bool:
 
 def _merge_delivery_base(root: Path, base: str) -> None:
     try:
-        _run(root, "merge", "--no-overwrite-ignore", "-m", "chore: 同步交付基准", base)
+        _run(root, "-c", "submodule.recurse=false", "merge", "--no-squash", "--no-overwrite-ignore", "-m", "chore: 同步交付基准", base)
     except ConfigError as error:
         admin = Path(_run(root, "rev-parse", "--absolute-git-dir"))
         merge_head = admin / "MERGE_HEAD"
@@ -262,6 +315,8 @@ def _integrate(root: Path, base: str, branch: str, policy: GitWorkflow) -> str:
     candidate = _sha(root, "HEAD")
     if candidate is None or _branch(root) != branch:
         raise ConfigError("候选分支已变化，请重试。")
+    if not _ancestor(root, base, candidate):
+        raise ConfigError(f"整合没有将基准 {base} 纳入候选提交。请核对 Git 合并设置后重试。")
     return candidate
 
 
@@ -360,9 +415,11 @@ def _publish_pr(root: Path, policy: GitWorkflow, branch: str, feature: str, remo
 
 
 def _finish_pr(root: Path, policy: GitWorkflow, branch: str, remote: str, push: bool) -> tuple[str, str]:
-    feature = _integrate(root, remote, branch, policy)
-    if feature == remote:
+    if _ancestor(root, "HEAD", remote):
         raise ConfigError("当前功能分支没有待交付的提交。")
+    feature = _integrate(root, remote, branch, policy)
+    if _run(root, "rev-parse", f"{feature}^{{tree}}") == _run(root, "rev-parse", f"{remote}^{{tree}}"):
+        raise ConfigError("当前功能分支没有待交付的内容。")
     _validate(root, remote, feature)
     if _fetch(root, policy) != remote:
         raise ConfigError("验证期间远程基准已变化，请重新交付。")

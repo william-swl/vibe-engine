@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from .candidate_snapshot import active_index, index_tree, local_git as git, materialize_submodules, tree_entries
 from .config import (
     BASELINE_NAME,
     CONFIG_NAME,
@@ -16,10 +17,10 @@ from .config import (
     Config,
     ConfigError,
     _read_shared,
+    find_root as find_worktree_root,
     load_config,
     shared_path,
 )
-from .files import git
 
 SLOW_EXPORT_SECONDS = 2.0
 NOTICE = "提交关卡检查的是暂存区的内容（包括 [[command]]）：未暂存的改动和未跟踪的文件不参与。"
@@ -40,15 +41,45 @@ class Exported:
         return NOTICE + (f"导出暂存区用了 {self.seconds:.1f} 秒；仓很大时提交会变慢，到那时再考虑只导出改动的文件。" if self.slow else "")
 
 
+def find_root(start: Path) -> Path | None:
+    start = start.resolve()
+    top = git(start, "rev-parse", "--show-toplevel")
+    if top.returncode or not top.stdout:
+        return find_worktree_root(start)
+    git_root = Path(top.stdout.rstrip("\n")).resolve()
+    roots = [path for path in (start, *start.parents) if path.is_relative_to(git_root)]
+    if not roots:
+        return find_worktree_root(start)
+    names = [(path / CONFIG_NAME).relative_to(git_root).as_posix() for path in roots]
+    indexed = git(git_root, "ls-files", "--cached", "-z", "--", *(f":(literal){name}" for name in names))
+    if indexed.returncode:
+        raise ConfigError("无法读取提交配置的暂存区路径：" + indexed.stderr.strip())
+    present = set(indexed.stdout.split("\0"))
+    return next((path for path, name in zip(roots, names) if name in present or (path / CONFIG_NAME).is_file()), None) or find_worktree_root(start)
+
+
+def _has_hidden_entries(root: Path) -> bool:
+    result = git(root, "ls-files", "-v", "--stage", "-z", "--", ":(top)")
+    if result.returncode:
+        raise ConfigError("无法读取暂存区文件清单：" + result.stderr.strip())
+    return any(record[:1] in ("S", "s", "h") or record[2:8] == "160000" for record in result.stdout.split("\0"))
+
+
+def _existing_directory(root: Path) -> Path:
+    return next((path for path in (root, *root.parents) if path.is_dir()), root)
+
+
 def needs_snapshot(root: Path) -> bool:
-    inside = git(root, "rev-parse", "--is-inside-work-tree")
+    inside = git(_existing_directory(root), "rev-parse", "--is-inside-work-tree")
     if inside.returncode != 0:
         if any((folder / ".git").exists() for folder in (root, *root.parents)):
             raise ConfigError("提交关卡无法读取 Git 工作区：" + inside.stderr.strip())
         return False
     if inside.stdout.strip() != "true":
         return False
-    diff = git(root, "diff", "--quiet")
+    if not root.is_dir():
+        return True
+    diff = git(root, "diff", "--quiet", "--ignore-submodules=all")
     if diff.returncode == 1:
         return True
     if diff.returncode != 0:
@@ -56,7 +87,7 @@ def needs_snapshot(root: Path) -> bool:
     untracked = git(root, "ls-files", "--others", "--exclude-standard", "--", ":(top)")
     if untracked.returncode != 0:
         raise ConfigError("提交关卡无法列出未跟踪文件：" + untracked.stderr.strip())
-    return bool(untracked.stdout.strip())
+    return bool(untracked.stdout.strip()) or _has_hidden_entries(root)
 
 
 def _link(source: Path, target: Path, inner: Path) -> None:
@@ -152,9 +183,38 @@ def _snapshot_config(
 
     if (inner / CONFIG_NAME).is_file():
         return replace(load_config(inner, reader=read_shared), staged_paths=paths)
-    if config is not None:
+    if config is not None or (root / CONFIG_NAME).is_file():
         return replace(load_config(root, reader=read_shared), root=inner.resolve(), staged_paths=paths)
     raise ConfigError("暂存区里没有 engine.toml，工作区里的也无法解析")
+
+
+def _path_batches(paths: Iterator[str]) -> Iterator[list[str]]:
+    batch: list[str] = []
+    size = 0
+    for path in paths:
+        length = len(os.fsencode(path)) + 8
+        if size + length > 32_768 and batch:
+            yield batch
+            batch, size = [], 0
+        batch.append(path)
+        size += length
+    if batch:
+        yield batch
+
+
+def _export(root: Path, folder: Path, scratch: Path) -> tuple[str, ...]:
+    index = active_index(root)
+    original = index.read_bytes() if index.exists() else None
+    tree = index_tree(root, scratch, original)
+    entries = tree_entries(root, tree)
+    for batch in _path_batches(entry.path for entry in entries if not entry.gitlink):
+        exported = git(root, "checkout-index", "--force", "--ignore-skip-worktree-bits", f"--prefix={folder}{os.sep}", "--", *batch)
+        if exported.returncode:
+            raise ConfigError("无法导出暂存区：" + exported.stderr.strip())
+    if original != (index.read_bytes() if index.exists() else None):
+        raise ConfigError("导出时暂存区已变化，请重新运行提交检查。")
+    submodules = materialize_submodules(root, folder, tree, entries=entries)
+    return tuple(sorted([*(entry.path for entry in entries if not entry.gitlink), *submodules]))
 
 
 @contextmanager
@@ -163,30 +223,29 @@ def snapshot(root: Path, config: Config | None) -> Iterator[Exported]:
     if not needs_snapshot(root):
         yield found
         return
-    top = git(root, "rev-parse", "--show-toplevel")
-    top_path = top.stdout.strip()
+    top = git(_existing_directory(root), "rev-parse", "--show-toplevel")
+    top_path = top.stdout.rstrip("\n")
     if top.returncode or not top_path:
         found.error = "无法定位 Git 工作区：" + top.stderr.strip()
         yield found
         return
     git_root = Path(top_path).resolve()
     root = root.resolve()
-    listed = git(root, "ls-files", "-z", "--", ".")
-    if listed.returncode:
-        found.error = "无法读取暂存区文件清单：" + listed.stderr.strip()
-        yield found
-        return
-    paths = tuple(sorted({name for name in listed.stdout.split("\0") if name}))
-    folder = Path(tempfile.mkdtemp(prefix="vibe-engine-staged-"))
     started = time.monotonic()
-    try:
-        exported = git(git_root, "checkout-index", "--all", "--force", f"--prefix={folder}{os.sep}")
-        if exported.returncode != 0:
-            found.error = "无法导出暂存区：" + exported.stderr.strip()
+    with tempfile.TemporaryDirectory(prefix="vibe-engine-staged-") as temporary:
+        scratch = Path(temporary)
+        folder = scratch / "candidate"
+        folder.mkdir()
+        try:
+            listed = _export(git_root, folder, scratch / "index")
+        except (ConfigError, OSError) as error:
+            found.error = str(error)
             yield found
             return
-        inner = folder / root.relative_to(git_root)
+        relative = root.relative_to(git_root)
+        inner = folder / relative
         inner.mkdir(parents=True, exist_ok=True)
+        paths = tuple(Path(name).relative_to(relative).as_posix() for name in listed if Path(name).is_relative_to(relative))
         ledger = inner / BASELINE_NAME
         if not ledger.is_file() and (root / BASELINE_NAME).is_file():
             ledger.parent.mkdir(parents=True, exist_ok=True)
@@ -197,5 +256,3 @@ def snapshot(root: Path, config: Config | None) -> Iterator[Exported]:
         found.warnings = workspace_warnings(root)
         found.seconds = time.monotonic() - started
         yield found
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)

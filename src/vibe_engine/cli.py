@@ -57,7 +57,9 @@ from .runner import Result, collect, collect_full, run_check
 def _root(args: argparse.Namespace) -> Path:
     if args.root:
         return Path(args.root).resolve()
-    found = find_root(Path.cwd())
+    commit = getattr(args, "command", None) == "check" and getattr(args, "gate", None) == "commit"
+    locate = staged.find_root if commit else find_root
+    found = locate(Path.cwd())
     if found is None:
         raise ConfigError("找不到 engine.toml。先在仓库根目录运行 `vibe-engine init`。")
     return found
@@ -73,17 +75,11 @@ def _check(args: argparse.Namespace) -> int:
     root = _root(args)
     shown = None
     if args.gate == "commit":
-        failure: ConfigError | None = None
-        try:
-            config: Config | None = load_config(root)
-        except ConfigError as error:
-            config, failure = None, error
-        with staged.snapshot(root, config) as exported:
+        with staged.snapshot(root, None) as exported:
             if exported.error:
                 raise ConfigError(exported.error)
             if exported.config is None:
-                if config is None:
-                    raise failure or ConfigError("无法读取提交关卡的配置")
+                config = load_config(root)
                 result = run_check(config, args.gate)
             else:
                 config = replace(exported.config, root=root)

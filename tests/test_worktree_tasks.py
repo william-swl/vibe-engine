@@ -62,6 +62,86 @@ def test_register_private_and_shared(repo: Path) -> None:
         tasks.create(repo, "other", repo, base, LOCAL)
 
 
+def test_default_worktree_root_can_be_symlink(repo: Path) -> None:
+    storage = repo.parent / "storage"
+    storage.mkdir()
+    (storage / "notes").write_text("keep")
+    alias = repo.with_suffix(".worktrees")
+    alias.symlink_to(storage, target_is_directory=True)
+
+    path, sha = start(repo)
+    assert path.parent == storage.resolve()
+    assert tasks.create(repo, NAME, alias / path.name, git(repo, "rev-parse", "trunk"), LOCAL) == path
+    assert "locked" not in git(repo, "worktree", "list", "--porcelain")
+    git(repo, "merge", "--ff-only", NAME)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    assert tasks.reconcile(repo, LOCAL, NAME) == 0
+    assert not path.exists()
+    assert alias.is_symlink() and (storage / "notes").read_text() == "keep"
+
+
+def test_default_worktree_root_cannot_point_inside_checkout(repo: Path) -> None:
+    storage = repo / "storage"
+    storage.mkdir()
+    (storage / "notes").write_text("keep")
+    repo.with_suffix(".worktrees").symlink_to(storage, target_is_directory=True)
+    base = git(repo, "rev-parse", "trunk")
+    worktrees = git(repo, "worktree", "list", "--porcelain")
+
+    with pytest.raises(ConfigError, match="已有工作树之外"):
+        tasks.create(repo, NAME, None, base, LOCAL)
+    assert git(repo, "worktree", "list", "--porcelain") == worktrees
+    assert not git(repo, "branch", "--list", NAME)
+    assert tasks.lookup(repo, NAME) is None
+    assert (storage / "notes").read_text() == "keep"
+
+
+@pytest.mark.parametrize("kind", ["dangling-root", "loop", "dangling-destination"])
+def test_invalid_worktree_symlink_leaves_no_git_state(repo: Path, kind: str) -> None:
+    base = git(repo, "rev-parse", "trunk")
+    worktrees = git(repo, "worktree", "list", "--porcelain")
+    target = repo.parent / "missing"
+    alias = repo.with_suffix(".worktrees")
+    if kind == "dangling-destination":
+        alias.mkdir()
+        tasks.managed_path(repo, NAME).symlink_to(target)
+    else:
+        alias.symlink_to(alias if kind == "loop" else target, target_is_directory=True)
+
+    with pytest.raises(ConfigError):
+        tasks.create(repo, NAME, None, base, LOCAL)
+    assert git(repo, "worktree", "list", "--porcelain") == worktrees
+    assert not git(repo, "branch", "--list", NAME)
+    assert tasks.lookup(repo, NAME) is None
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("ours", [True, False])
+def test_resume_creation_through_old_symlink_receipt(repo: Path, ours: bool) -> None:
+    storage = repo.parent / "storage"
+    storage.mkdir()
+    alias = repo.with_suffix(".worktrees")
+    alias.symlink_to(storage, target_is_directory=True)
+    old_path = alias / tasks.managed_path(repo, NAME).name
+    base = git(repo, "rev-parse", "trunk")
+    file = tasks._file(repo, NAME)
+    file.parent.mkdir()
+    token = "a" * 32
+    tasks._save(file, tasks._Task(NAME, str(old_path), token, LOCAL.mode, LOCAL.remote, LOCAL.base, creating=base))
+    reason = f"vibe-engine: {token}" if ours else "user-owned"
+    git(repo, "worktree", "add", "--lock", "--reason", reason, "-b", NAME, "--", str(old_path), base)
+
+    if ours:
+        path = tasks.create(repo, NAME, None, base, LOCAL)
+        assert path == old_path.resolve() == tasks.lookup(repo, NAME)
+        assert "locked" not in git(repo, "worktree", "list", "--porcelain")
+    else:
+        with pytest.raises(ConfigError):
+            tasks.create(repo, NAME, None, base, LOCAL)
+        assert "locked user-owned" in git(repo, "worktree", "list", "--porcelain")
+        assert tasks._load(file).path == str(old_path)
+
+
 def test_local_checks_base_and_cleanup_is_idempotent(repo: Path) -> None:
     path, sha = start(repo)
     tasks.delivered(repo, NAME, sha, LOCAL)
@@ -75,6 +155,89 @@ def test_local_checks_base_and_cleanup_is_idempotent(repo: Path) -> None:
     git(repo, "branch", NAME, sha)
     assert tasks.reconcile(repo, LOCAL, NAME) == 0
     assert git(repo, "rev-parse", NAME) == sha
+
+
+@pytest.mark.parametrize("occupied", [None, "directory", "dangling-symlink", "git-registration", "other-worktree"])
+def test_cleanup_manually_removed_delivered_task(repo: Path, occupied: str | None) -> None:
+    path, sha = start(repo)
+    git(repo, "merge", "--ff-only", NAME)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    if occupied == "git-registration":
+        moved = path.with_name("moved")
+        path.rename(moved)
+        git(repo, "update-ref", "-d", f"refs/heads/{NAME}", sha)
+    else:
+        git(repo, "worktree", "remove", str(path))
+        git(repo, "branch", "-d", NAME)
+    if occupied == "directory":
+        path.mkdir()
+        (path / "notes").write_text("keep")
+    elif occupied == "dangling-symlink":
+        path.symlink_to(path.with_name("missing"))
+    elif occupied == "other-worktree":
+        git(repo, "worktree", "add", "--detach", str(path), sha)
+
+    receipt = tasks._file(repo, NAME)
+    if occupied is None:
+        assert tasks.reconcile(repo, LOCAL, NAME) == 0
+        assert not receipt.exists()
+        assert tasks.create(repo, NAME, None, sha, LOCAL) == path
+    else:
+        assert tasks.reconcile(repo, LOCAL, NAME) == 1
+        assert receipt.is_file()
+        if occupied == "directory":
+            assert (path / "notes").read_text() == "keep"
+        elif occupied == "dangling-symlink":
+            assert path.is_symlink()
+        elif occupied == "git-registration":
+            assert str(path) in git(repo, "worktree", "list", "--porcelain")
+            assert (moved / "report").read_text() == "content"
+        else:
+            assert git(path, "rev-parse", "HEAD") == sha
+
+
+def test_cleanup_does_not_leave_branch_settings_for_reuse(repo: Path) -> None:
+    path, sha = start(repo)
+    git(repo, "merge", "--ff-only", NAME)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    git(repo, "config", f"branch.{NAME}.remote", "upstream")
+    git(repo, "config", "--add", f"branch.{NAME}.merge", "refs/heads/trunk")
+    git(repo, "config", "--add", f"branch.{NAME}.merge", "refs/heads/other")
+    git(repo, "config", f"branch.{NAME}.mergeOptions", "--squash")
+    git(repo, "config", f"branch.{NAME}.draft.remote", "elsewhere")
+
+    assert tasks.reconcile(repo, LOCAL, NAME) == 0
+    assert tasks.create(repo, NAME, None, sha, LOCAL) == path
+    keys = git(repo, "config", "--local", "--name-only", "--list").splitlines()
+    assert [key for key in keys if key.rpartition(".")[0] == f"branch.{NAME}"] == []
+    assert git(repo, "config", "--get", f"branch.{NAME}.draft.remote") == "elsewhere"
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+def test_cleanup_retries_branch_config_when_git_config_is_locked(repo: Path, reuse: bool) -> None:
+    path, sha = start(repo)
+    git(repo, "merge", "--ff-only", NAME)
+    tasks.delivered(repo, NAME, sha, LOCAL)
+    git(repo, "config", f"branch.{NAME}.remote", "upstream")
+
+    lock = repo / ".git/config.lock"
+    lock.touch()
+    try:
+        assert tasks.reconcile(repo, LOCAL, NAME) == 1
+        assert tasks._file(repo, NAME).is_file()
+        assert git(repo, "config", "--get", f"branch.{NAME}.remote") == "upstream"
+    finally:
+        lock.unlink()
+    if reuse:
+        git(repo, "branch", NAME, sha)
+        git(repo, "config", f"branch.{NAME}.remote", "new-owner")
+        assert tasks.reconcile(repo, LOCAL, NAME) == 1
+        assert git(repo, "rev-parse", NAME) == sha
+        assert git(repo, "config", "--get", f"branch.{NAME}.remote") == "new-owner"
+    else:
+        assert tasks.reconcile(repo, LOCAL, NAME) == 0
+        assert tasks.create(repo, NAME, None, sha, LOCAL) == path
+        assert f"branch.{NAME}.remote" not in git(repo, "config", "--local", "--name-only", "--list").splitlines()
 
 
 @pytest.mark.parametrize("reason", ["cwd", "untracked", "modified", "ignored", "unknown-env", "new-tip", "locked", "assume"])
@@ -202,5 +365,8 @@ def test_interrupted_ref_deletion(repo: Path, monkeypatch: pytest.MonkeyPatch, r
     if reuse:
         git(repo, "branch", "-D", NAME)
         git(repo, "branch", NAME, sha)
+        git(repo, "config", f"branch.{NAME}.remote", "new-owner")
     assert tasks.reconcile(repo, LOCAL, NAME) == int(reuse)
     assert bool(git(repo, "branch", "--list", NAME)) == reuse
+    if reuse:
+        assert git(repo, "config", "--get", f"branch.{NAME}.remote") == "new-owner"

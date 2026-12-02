@@ -14,10 +14,10 @@ def _skipped(name: str, *, js: bool = False) -> bool:
     return name in SKIP_DIRS or name.endswith(".egg-info") or (js and name in JS_BUILD_DIRS)
 
 
-def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def git(root: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     command = ["git", *args]
     try:
-        return subprocess.run(command, cwd=root, capture_output=True, encoding="utf-8", errors="replace", check=False)
+        return subprocess.run(command, cwd=root, env=env, capture_output=True, encoding="utf-8", errors="surrogateescape", check=False)
     except OSError as error:
         return subprocess.CompletedProcess(command, 127, "", f"Git 无法启动：{error}")
 

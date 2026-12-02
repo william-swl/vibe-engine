@@ -40,10 +40,17 @@ def _trees(root: Path) -> list[tuple[Path, list[str]]]:
             if (items := entry.split("\0"))[0].startswith("worktree ")]
 
 
+def _resolve_parent(path: Path) -> Path:
+    parent = path.parent
+    if os.path.lexists(parent) and not parent.is_dir():
+        raise ConfigError(f"目标父目录不是可访问的目录：{parent}")
+    return path.resolve() if path.name == ".." else parent.resolve() / path.name
+
+
 def managed_path(root: Path, branch: str) -> Path:
     primary = _trees(root)[0][0]
     label = re.sub(r"[^a-zA-Z0-9_-]+", "-", branch).strip("-")[:48] or "task"
-    return primary.parent / f"{primary.name}.worktrees" / f"{label}-{_key(branch)[:16]}"
+    return _resolve_parent(primary.parent / f"{primary.name}.worktrees" / f"{label}-{_key(branch)[:16]}")
 
 
 def _registry(root: Path) -> Path:
@@ -94,17 +101,17 @@ def _marker(root: Path, path: Path, branch: str) -> Path:
 def _available(root: Path, branch: str, path: Path) -> None:
     if os.path.lexists(path):
         raise ConfigError(f"目标路径已存在：{path}")
-    if any(path.is_relative_to(tree) for tree, _ in _trees(root)):
+    if any(path.is_relative_to(tree.resolve()) for tree, _ in _trees(root)):
         raise ConfigError("请在已有工作树之外指定新的工作树目录。")
-    if wf._sha(root, f"refs/heads/{branch}") is not None:
+    if not _ref_is_missing(root, f"refs/heads/{branch}"):
         raise ConfigError(f"分支 {branch} 已存在，请进入原工作树继续开发。")
 
 
 def _complete_creation(root: Path, file: Path, task: _Task) -> Path:
-    path = Path(task.path)
+    path = _resolve_parent(Path(task.path))
     ref = f"refs/heads/{task.branch}"
     reason = f"vibe-engine: {task.token}"
-    if wf._sha(root, ref) is None and _unoccupied(root, path, ref):
+    if str(path) == task.path and _ref_is_missing(root, ref) and _unoccupied(root, path, ref):
         _available(root, task.branch, path)
         wf._run(root, "worktree", "add", "--lock", "--reason", reason, "-b", task.branch, "--", str(path), task.creating)
     marker = _marker(root, path, task.branch)
@@ -115,7 +122,7 @@ def _complete_creation(root: Path, file: Path, task: _Task) -> Path:
         write_atomic(marker, task.token, mode=0o600)
     if owned_lock:
         wf._run(root, "worktree", "unlock", "--", str(path))
-    task.creating = ""
+    task.path, task.creating = str(path), ""
     _save(file, task)
     return path
 
@@ -123,10 +130,15 @@ def _complete_creation(root: Path, file: Path, task: _Task) -> Path:
 def create(root: Path, branch: str, destination: Path | None, base: str, policy: GitWorkflow) -> Path:
     if branch == policy.base or branch.startswith("-"):
         raise ConfigError("不能登记基准或无效分支。")
+    if destination is not None:
+        destination = _resolve_parent(destination)
     file = _file(root, branch)
     if os.path.lexists(file):
         task = _load(file)
-        if destination is not None and str(destination) != task.path:
+        registered = Path(task.path)
+        if task.creating:
+            registered = _resolve_parent(registered)
+        if destination is not None and destination != registered:
             raise ConfigError(f"任务 {branch} 已登记在 {task.path}，请核对工作树。")
         if task.creating:
             _target(task, policy)
@@ -259,21 +271,40 @@ def _generation(root: Path, ref: str) -> str:
 
 
 def _unoccupied(root: Path, path: Path, ref: str) -> bool:
-    return not os.path.lexists(path) and not any(p == path or f"branch {ref}" in info for p, info in _trees(root))
+    if os.path.lexists(path):
+        return False
+    location = path.resolve()
+    return not any(p == path or p.resolve() == location or f"branch {ref}" in info for p, info in _trees(root))
+
+
+def _ref_is_missing(root: Path, ref: str) -> bool:
+    if git(root, "symbolic-ref", "--quiet", ref).returncode != 1:
+        return False
+    result = git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", ref)
+    return result.returncode == 1 and not result.stderr
+
+
+def _remove_branch_config(root: Path, task: _Task, path: Path, ref: str) -> None:
+    section = f"branch.{task.branch}"
+    keys = wf._run(root, "config", "--local", "--no-includes", "--null", "--name-only", "--list").split("\0")
+    if not _unoccupied(root, path, ref) or not _ref_is_missing(root, ref):
+        raise ConfigError("分支或工作树路径已被重新占用，保留分支配置。")
+    if any(key.rpartition(".")[0] == section for key in keys):
+        wf._run(root, "config", "--local", "--remove-section", section)
 
 
 def _remove(root: Path, task: _Task, policy: GitWorkflow, file: Path) -> str:
     path, ref = Path(task.path), f"refs/heads/{task.branch}"
     if Path.cwd().resolve().is_relative_to(path):
         raise ConfigError("当前目录位于任务工作树，请返回主目录后重试。")
-    tip = wf._sha(root, ref)
-    direct = git(root, "symbolic-ref", "--quiet", ref).returncode == 1
-    if tip is None and direct and (not task.sha or task.removing) and _unoccupied(root, path, ref):
+    if _unoccupied(root, path, ref) and _ref_is_missing(root, ref):
+        if task.removing:
+            _remove_branch_config(root, task, path, ref)
         file.unlink()
         return "已清除孤立任务登记"
     _target(task, policy)
     _confirmed(root, task, policy)
-    if tip != task.sha or not direct:
+    if wf._sha(root, ref) != task.sha or git(root, "symbolic-ref", "--quiet", ref).returncode != 1:
         raise ConfigError("本地分支已变化，不删除分支或目录。")
     generation = _generation(root, ref)
     if os.path.lexists(path) or not task.removing:
@@ -293,6 +324,7 @@ def _remove(root: Path, task: _Task, policy: GitWorkflow, file: Path) -> str:
     if _generation(root, ref) != generation:
         raise ConfigError("工作树移除后本地分支已变化。")
     wf._run(root, "update-ref", "--no-deref", "-d", ref, task.sha)
+    _remove_branch_config(root, task, path, ref)
     file.unlink()
     return "已回收工作树和分支"
 

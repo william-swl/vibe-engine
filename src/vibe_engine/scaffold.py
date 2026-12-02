@@ -66,7 +66,7 @@ def _create(path: Path, content: str, root: Path, overwrite: bool = False) -> st
 def _commit_gate(root: Path, state: install_state.InstallState) -> list[str]:
     framework = root / ".pre-commit-config.yaml"
     if framework.exists():
-        if "vibe-engine" in framework.read_text(encoding="utf-8"):
+        if onboarding.framework_commit(framework):
             return ["提交关卡：.pre-commit-config.yaml 里已接入"]
         return ["提交关卡：本仓用 pre-commit 框架，请把下面这段加进 .pre-commit-config.yaml 的 repos：", PRE_COMMIT_SNIPPET]
     if not (root / ".git").exists():
@@ -76,7 +76,13 @@ def _commit_gate(root: Path, state: install_state.InstallState) -> list[str]:
         return [*_shared_hook(root), "提交关卡：无法读取 Git 钩子配置：" + configured.stderr.strip()]
     current = configured.stdout.strip()
     if current == ".githooks":
-        return [*_shared_hook(root), "提交关卡：core.hooksPath 已指向 .githooks"]
+        lines = _shared_hook(root)
+        if state.shared and install_state.uses_local_hooks_path(root) and install_state.local_hooks_path(root) == ".githooks\n":
+            if state.hooks_path:
+                state.shared.owns_path = True
+            if state.shared.owns_path:
+                state.shared.claim(install_state.HOOKS_PATH)
+        return [*lines, "提交关卡：core.hooksPath 已指向 .githooks"]
     if configured.returncode == 0:
         return [*_shared_hook(root), f"提交关卡：core.hooksPath 已指向 {current}，请把 .githooks/pre-commit 的内容并入那里"]
     return _default_commit_gate(root, state)
@@ -88,11 +94,13 @@ def _default_commit_gate(root: Path, state: install_state.InstallState) -> list[
         return [*_shared_hook(root), "提交关卡：无法查找当前 Git 钩子，请手动接入 .githooks/pre-commit"]
     if not active[1]:
         lines = _shared_hook(root)
-        installed = git(root, "config", "--local", "core.hooksPath", ".githooks")
+        if state.shared is None or install_state.local_hooks_path(root) is not None:
+            return [*lines, "提交关卡：无法安全设置 Git 钩子配置，请手动接入 .githooks/pre-commit"]
+        installed = git(root, "config", "--local", "--add", install_state.HOOKS_PATH, ".githooks")
         if installed.returncode:
             return [*lines, "提交关卡：无法设置 Git 钩子配置：" + installed.stderr.strip()]
-        state.hooks_path = True
-        state.save()
+        state.shared.owns_path = True
+        state.shared.claim(install_state.HOOKS_PATH)
         return [*lines, "提交关卡：已设置 git core.hooksPath = .githooks（每个新克隆需重新运行 `vibe-engine init`）"]
     folder, names = active
     kept = "、".join(names)
@@ -147,8 +155,8 @@ def _commit_message_gate(state: install_state.InstallState) -> list[str]:
     content = _template("commit-msg")
     if existing is not None and existing.text != content:
         return [f"提交消息检查：保留已有 {hook}，请核对它是否已实现所需校验。"]
-    if existing is None or not existing.mode & 0o111:
-        with state.track(key):
+    with state.track(key):
+        if existing is None or not existing.mode & 0o111:
             write_atomic(hook, content, mode=0o755)
     label = key if key == install_state.SHARED_COMMIT_MSG else str(hook)
     return [f"提交消息检查：{'已生成' if note else '已启用'} {label}。", *([note] if note else [])]
@@ -167,8 +175,8 @@ def _pre_push_gate(state: install_state.InstallState) -> list[str]:
     manual = "请在实际的 pre-push 钩子中接入 `vibe-engine git pre-push -- \"$@\"`，并传递 Git 提供的标准输入。"
     if existing is not None and existing.text != PRE_PUSH_HOOK:
         return [f"推送关卡：保留已有 {target}。{manual}"]
-    if existing is None or not existing.mode & 0o111:
-        with state.track(key):
+    with state.track(key):
+        if existing is None or not existing.mode & 0o111:
             write_atomic(target, PRE_PUSH_HOOK, mode=0o755)
     if active is None or active[0] != target.parent:
         return [f"推送关卡：已生成 {target}。{manual}"]
@@ -209,10 +217,35 @@ def _restore_generated_file(state: install_state.InstallState, key: str, label: 
 def _restore_generated(state: install_state.InstallState, keys: tuple[str, ...], label: str) -> list[str]:
     lines = []
     for key in keys:
-        line = _restore_generated_file(state, key, label)
+        if key in install_state.LOCAL_HOOKS and state.shared and key in state.shared.changes:
+            line = _restore_local_gate(state, key, label)
+        else:
+            line = _restore_generated_file(state, key, label)
         if line is not None:
             lines.append(line)
     return lines
+
+
+def _restore_local_gate(state: install_state.InstallState, key: str, label: str) -> str | None:
+    shared = state.shared
+    if shared is None:
+        return None
+    if shared.other_users(key):
+        shared.finish_local({key})
+        return f"{label}：保留 {key}，其他工作树仍在使用。"
+    try:
+        hook = install_state.target(state.root, key)
+        current = install_state.snapshot(hook)
+    except ConfigError as error:
+        return f"{label}：{error}"
+    change = shared.changes[key]
+    if hook is None or current not in (None, change.before, change.after):
+        return f"{label}：保留安装后修改过的 {hook}，请手动核对。"
+    changed = current == change.after and current != change.before
+    if changed:
+        install_state.replace(hook, change.before)
+    shared.finish_local({key})
+    return f"{label}：已撤销对 {hook} 的安装。" if changed else None
 
 
 def selected_agents(config: Config, override: tuple[str, ...] | None) -> tuple[str, ...]:
@@ -328,8 +361,10 @@ def validate_install_spec(install_spec: str | None) -> None:
 @contextmanager
 def installation(root: Path) -> Iterator[install_state.InstallState]:
     root.mkdir(parents=True, exist_ok=True)
-    with install_state.locked(root):
-        yield install_state.InstallState.load(root) or install_state.InstallState(root)
+    with install_state.locked(root), install_state.git_locked(root) as shared:
+        state = install_state.InstallState.load(root) or install_state.InstallState(root)
+        state.shared = shared
+        yield state
 
 
 def init(

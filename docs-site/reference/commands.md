@@ -110,20 +110,20 @@ vibe-engine commands [--apply]
 vibe-engine git start feat/example
 ```
 
-`git start` 刷新远程基准，安全同步本地基准，创建特性分支和专用 worktree，并准备依赖。`pr` 从远程基准开工。`local` 从本地基准开工，因此上一项未推送的本地交付也会包含在新任务里。按输出的 `cd` 命令进入目录。`--path PATH` 可指定新目录。准备失败后，用同一分支名重试即可复用已登记的目录。
+`git start` 刷新远程基准，安全同步本地基准，按基准提交中已保存的策略创建特性分支和专用 worktree，并准备依赖。如果同步后的策略关闭了工作流或更换了远程或基准名称，命令会停止并提示核对配置。`pr` 从远程基准开工。`local` 从本地基准开工，因此上一项未推送的本地交付也会包含在新任务里。按输出的 `cd` 命令进入目录。`--path PATH` 可指定新目录。准备失败后，用同一分支名重试即可复用已登记的目录。
 
 | 命令 | 行为 |
 |---|---|
 | `vibe-engine git sync` | 刷新远程基准，安全快进落后的本地基准，并检查已登记任务能否回收。`local` 会保留领先的本地基准；基准分叉时停止。 |
-| `vibe-engine git finish [分支]` | 在特性 worktree 整合基准，然后在该候选提交的独立检出中准备依赖并运行 guard 和 CI。从主目录交付时传入已登记的分支名。`local` 验证通过才推进本地基准，`pr` 验证通过后可发布。 |
+| `vibe-engine git finish [分支]` | 在特性 worktree 整合基准，然后在完整的独立候选检出中准备依赖并运行 guard 和 CI，不沿用开发目录的稀疏范围。从主目录交付时传入已登记的分支名。`local` 验证通过才快进本地基准，`pr` 有待交付内容且验证通过后才可发布。 |
 | `vibe-engine git finish [分支] --push` | `local` 推送已验证的提交。`pr` 使用已登录的 `gh` 推送功能分支并创建或复用同仓库 PR。 |
 | `vibe-engine git cleanup 分支` | 从其他目录重试回收已交付的受管任务。工作树含改动、存在未知忽略文件或分支已有新提交时会保留。 |
 
-PR 在远端合并后，下次执行 `git start` 或 `git sync` 才会同步并检查回收条件。即使 PR 使用 squash 合并，也会核对平台记录的分支提交。需要保留或正在使用的工作树不会阻止其他安全回收。引擎在受管工作树写入的验证回执可一同回收，内容被修改的回执会保留。若已经用原生 Git 移除未交付任务的工作树和本地分支，运行 `git cleanup 分支` 清除剩余登记，然后可以复用该任务名。
+PR 在远端合并后，下次执行 `git start` 或 `git sync` 才会同步并检查回收条件。即使 PR 使用 squash 合并，也会核对平台记录的分支提交。需要保留或正在使用的工作树不会阻止其他安全回收。引擎在受管工作树写入的验证回执可一同回收，内容被修改的回执会保留。若已经用原生 Git 移除任务的工作树和本地分支，运行 `git cleanup 分支` 清除剩余登记，然后可以复用该任务名。
 
 ### 依赖准备与迁移
 
-新 Python 项目建议用 uv 创建并提交 `uv.lock`，新 JavaScript 项目建议用 pnpm 创建并提交 `pnpm-lock.yaml`。接入时会识别这些锁文件。`vibe-engine deps prepare` 按依赖根准备当前 worktree。不同 worktree 各自使用 `.venv` 或 `node_modules`，包管理器缓存可共享。现有 pip 和 npm 项目可以继续使用原工具。
+新 Python 项目建议用 uv 创建并提交 `uv.lock`，新 JavaScript 项目建议用 pnpm 创建并提交 `pnpm-lock.yaml`。接入时会识别这些锁文件。`vibe-engine deps prepare` 按依赖根准备当前 worktree。不同 worktree 各自使用 `.venv` 或 `node_modules`，包管理器缓存可共享。现有 pip 和 npm 项目可以继续使用原工具。受管工作树的 `.venv/`、`node_modules/` 等依赖目录应被 Git 忽略；否则先更新并提交 `.gitignore`，再准备依赖或交付。没有 Git 的项目也可以运行 `deps prepare`，引擎将安装快照保存在 `.engine/vibe-engine-deps.json`，供下次安全重试。
 
 ```bash
 vibe-engine deps migrate --root frontend --to pnpm
@@ -165,7 +165,8 @@ vibe-engine check [--gate hook|commit|ci] [--all] [--format json]
     - 命令运行时去掉 git 传给钩子的仓库绑定变量（`GIT_INDEX_FILE` 等，否则 `git commit -a` 时命令里的 `git add` 会写进提交用的临时索引）。
     - 快照里没有 `.git`，也不会让 git 往上找到别的仓库（设了 `GIT_CEILING_DIRECTORIES`），所以命令里的 git 会明确失败，而不是读到别的仓库。
     - `PYTHONPATH` 指向快照里的源码目录，可编辑安装的包导入的是暂存的版本。
-    - 工作区的 `engine.toml` 解析失败但暂存区的是好的，照常检查。
+    - 工作区的 `engine.toml` 解析失败或只在工作区删除，但暂存区里有有效配置时，照常检查。`git add -N` 标记为意向添加的文件尚未进入候选，不参与检查。
+    - 提交和交付检查按 Git 记录的子模块提交读取文件，不使用开发目录里其他版本的子模块。缺少本地对象时会列出路径和提交 SHA，并提示手动获取；检查不会自动获取子模块。
 
 ### graph
 

@@ -73,6 +73,52 @@ def test_start_refreshes_remote_and_fast_forwards_main(clones: tuple[Repo, Repo,
     assert (repo.root / "upstream.txt").read_text() == "remote change\n"
 
 
+def test_sync_does_not_fetch_or_update_initialized_submodules(
+    clones: tuple[Repo, Repo, Repo], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed, main, _ = clones
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    dep = Repo(tmp_path / "dependency")
+    dep.write("number.txt", "42\n")
+    dep.commit_all()
+    old = dep.git("rev-parse", "HEAD")
+    seed.git("submodule", "add", str(dep.root), "lib/dependency")
+    seed.commit_all("add dependency")
+    seed.git("push", "origin", "main")
+    engine(main, "git", "sync")
+    main.git("submodule", "update", "--init")
+    main.git("config", "fetch.recurseSubmodules", "on-demand")
+    main.git("config", "submodule.recurse", "true")
+    dep.write("number.txt", "43\n")
+    dep.commit_all("new dependency")
+    pin = dep.git("rev-parse", "HEAD")
+    Repo(seed.root / "lib/dependency").git("pull", "--ff-only")
+    seed.commit_all("advance pin")
+    seed.git("push", "origin", "main")
+    installed = Repo(main.root / "lib/dependency")
+
+    assert run(installed, "git", "cat-file", "-e", pin).returncode != 0
+    engine(main, "git", "sync")
+    assert main.git("rev-parse", "main") == seed.git("rev-parse", "HEAD")
+    assert run(installed, "git", "cat-file", "-e", pin).returncode != 0
+    assert installed.git("rev-parse", "HEAD") == old
+    assert (installed.root / "number.txt").read_text() == "42\n"
+
+
+def test_start_registers_the_policy_of_the_synced_base(clones: tuple[Repo, Repo, Repo]) -> None:
+    seed, repo, _ = clones
+    config = seed.root / "engine.toml"
+    config.write_text(config.read_text().replace('mode = "local"', 'mode = "pr"'))
+    seed.commit_all("switch remote to PR mode")
+    seed.git("push", "origin", "main")
+
+    task = start_feature(repo, "feat/switched-mode")
+    task.write("new-feature.txt", "feature\n")
+    task.commit_all("implement feature")
+
+    assert "功能分支已验证" in engine(repo, "git", "finish", "feat/switched-mode")
+
+
 @pytest.mark.parametrize("created", [False, True])
 def test_start_recovers_only_its_own_interrupted_worktree(
     clones: tuple[Repo, Repo, Repo], monkeypatch: pytest.MonkeyPatch, created: bool,
@@ -314,6 +360,22 @@ def test_prepare_checks_actual_worktree_before_editing(clones: tuple[Repo, Repo,
     assert repo.git("rev-parse", "main") == remote
 
 
+def test_finish_preserves_unchecked_base_with_squash_merge_options(clones: tuple[Repo, Repo, Repo]) -> None:
+    _, repo, _ = clones
+    feature = start_feature(repo, "feat/local")
+    feature.write("feature.txt", "feature\n")
+    feature.commit_all("feature")
+    repo.git("commit", "--allow-empty", "-m", "chore: release marker")
+    base = repo.git("rev-parse", "main")
+    repo.git("switch", "--detach")
+    feature.git("config", "branch.feat/local.mergeOptions", "--squash")
+
+    engine(feature, "git", "finish")
+
+    assert run(repo, "git", "merge-base", "--is-ancestor", base, "main").returncode == 0
+    assert repo.git("rev-parse", "main") == feature.git("rev-parse", "HEAD")
+
+
 def test_finish_checks_candidate_before_updating_main(clones: tuple[Repo, Repo, Repo]) -> None:
     _, repo, remote = clones
     base = repo.git("rev-parse", "main")
@@ -325,6 +387,56 @@ def test_finish_checks_candidate_before_updating_main(clones: tuple[Repo, Repo, 
     assert repo.git("rev-parse", "main") == remote.git("rev-parse", "main") == base
     assert repo.git("branch", "--show-current") == "feat/broken"
     assert repo.git("worktree", "list").count("\n") == 1
+
+
+def test_finish_checks_the_whole_candidate_from_sparse_worktree(clones: tuple[Repo, Repo, Repo]) -> None:
+    seed, repo, _ = clones
+    seed.write("app/main.txt", "app\n")
+    seed.write("service/input.txt", "bad\n")
+    seed.configure('[ruff]\nenabled = false\n[git_workflow]\nmode = "local"\n'
+                   '[[command]]\nname = "candidate"\nrun = "! grep -qs bad service/input.txt"\n')
+    seed.commit_all("define candidate check")
+    seed.git("push", "origin", "main")
+    feature = start_feature(repo, "feat/sparse")
+    feature.write("app/main.txt", "changed\n")
+    feature.commit_all("feature")
+    feature.git("sparse-checkout", "set", "app")
+    base = repo.git("rev-parse", "main")
+
+    assert "待交付提交未通过" in engine(feature, "git", "finish", code=2)
+    assert repo.git("rev-parse", "main") == base
+    assert feature.git("sparse-checkout", "list") == "app"
+    assert not (feature.root / "service/input.txt").exists()
+
+
+def test_finish_requires_local_submodule_objects_and_does_not_fetch(
+    clones: tuple[Repo, Repo, Repo], tmp_path: Path,
+) -> None:
+    seed, main, _ = clones
+    dep = Repo(tmp_path / "dependency")
+    dep.write("number.txt", "42\n")
+    dep.git("init", "-b", "main")
+    dep.commit_all("dependency version")
+    pin = dep.git("rev-parse", "HEAD")
+    seed.git("-c", "protocol.file.allow=always", "submodule", "add", str(dep.root), "lib/dependency")
+    seed.configure('[ruff]\nenabled = false\n[git_workflow]\nmode = "local"\n'
+                   '[[command]]\nname = "submodule-input"\nrun = "grep -qx 42 lib/dependency/number.txt"\n')
+    seed.commit_all("pin dependency")
+    seed.git("push", "origin", "main")
+    task = start_feature(main, "feat/use-submodule")
+    task.write("feature.txt", "feature\n")
+    task.commit_all("feature")
+    base = main.git("rev-parse", "main")
+
+    message = engine(task, "git", "finish", code=2)
+    assert pin in message and "lib/dependency" in message and "手动" in message
+    assert main.git("rev-parse", "main") == base
+    assert not (task.root / "lib/dependency/number.txt").exists()
+
+    task.git("-c", "protocol.file.allow=always", "submodule", "update", "--init")
+    assert "本地 main 已验证" in engine(task, "git", "finish")
+    assert main.git("rev-parse", "main") == task.git("rev-parse", "HEAD")
+    assert Repo(task.root / "lib/dependency").git("rev-parse", "HEAD") == pin
 
 
 def test_finish_merges_and_retries_after_rejected_push(clones: tuple[Repo, Repo, Repo]) -> None:
@@ -418,6 +530,22 @@ def test_finish_updates_checked_out_base_worktree(clones: tuple[Repo, Repo, Repo
     assert repo.git("rev-parse", "HEAD") == feature.git("rev-parse", "HEAD")
     assert (repo.root / "feature.txt").read_text() == "linked feature\n"
     assert remote.git("rev-parse", "main") == original
+
+
+def test_finish_rejects_empty_pr_without_merging_base(clones: tuple[Repo, Repo, Repo]) -> None:
+    seed, repo, _ = clones
+    config = seed.root / "engine.toml"
+    config.write_text(config.read_text().replace('mode = "local"', 'mode = "pr"'))
+    seed.commit_all("select PR mode")
+    seed.git("push", "origin", "main")
+    repo.git("pull", "--ff-only")
+    task = start_feature(repo, "feat/empty")
+    original = task.git("rev-parse", "HEAD")
+    task.git("config", "merge.ff", "false")
+    advance(seed)
+
+    assert "没有待交付" in engine(task, "git", "finish", code=2)
+    assert task.git("rev-parse", "HEAD") == original
 
 
 def test_pr_uses_explicit_target_and_reuses_open_pr(

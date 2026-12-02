@@ -138,6 +138,124 @@ def test_frozen_installs_offline_and_retry(repo: Repo, manager: str, monkeypatch
             assert set(worktree_deps.regenerable_dirs(repo.root)) == {repo.root / "node_modules", repo.root / "packages/web/node_modules"}
 
 
+def _npm_workspace(repo: Repo, monkeypatch: pytest.MonkeyPatch, *, nested_install: bool = True) -> None:
+    monkeypatch.setenv("npm_config_offline", "true")
+    monkeypatch.setenv("npm_config_audit", "false")
+    repo.configure()
+    repo.write("package.json", json.dumps({
+        "name": "demo", "version": "1.0.0", "workspaces": ["examples/{app,other}", "!examples/other"],
+        "dependencies": {"local": "file:./v1"},
+    }))
+    repo.write("v1/package.json", '{"name":"local","version":"1.0.0"}')
+    repo.write("v2/package.json", '{"name":"local","version":"2.0.0"}')
+    member_version = "v2" if nested_install else "v1"
+    repo.write("examples/app/package.json", json.dumps({"name": "app", "dependencies": {"local": f"file:../../{member_version}"}}))
+    repo.write("examples/other/package.json", '{"name":"other","version":"1.0.0"}')
+    subprocess.run(["npm", "install", "--package-lock-only"], cwd=repo.root, check=True)
+
+
+def test_npm_checks_actual_workspace_members_before_clean_install(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_git_workflow import engine
+
+    _npm_workspace(repo, monkeypatch)
+    repo.write(".gitignore", "node_modules/\n")
+    repo.commit_all()
+    notes = repo.write("examples/app/node_modules/notes", "user data")
+    other = repo.write("examples/other/node_modules/notes", "unrelated data")
+    monkeypatch.setenv("npm_config_workspaces", "false")
+    message = engine(repo, "deps", "prepare", code=2)
+    assert "examples/app/node_modules" in message and "无匹配快照" in message
+    assert notes.read_text() == "user data" and not (repo.root / "node_modules").exists()
+    monkeypatch.delenv("npm_config_workspaces")
+
+    notes.unlink()
+    notes.parent.rmdir()
+    engine(repo, "deps", "prepare")
+    assert json.loads((notes.parent / "local/package.json").read_bytes())["version"] == "2.0.0"
+    assert set(worktree_deps.regenerable_dirs(repo.root)) == {repo.root / "node_modules", notes.parent}
+    engine(repo, "deps", "prepare")
+    notes.write_text("new user data")
+    engine(repo, "deps", "prepare", code=2)
+    assert notes.read_text() == "new user data" and other.read_text() == "unrelated data"
+    assert worktree_deps.regenerable_dirs(repo.root) == (repo.root / "node_modules",)
+
+
+def test_npm_without_git_reuses_installation_and_preserves_user_files(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_git_workflow import engine
+
+    _npm_workspace(repo, monkeypatch)
+    notes = repo.write("examples/app/node_modules/notes", "user data")
+    assert "无匹配快照" in engine(repo, "deps", "prepare", code=2)
+    assert notes.read_text() == "user data"
+    assert not (repo.root / "node_modules").exists()
+    notes.unlink()
+    notes.parent.rmdir()
+
+    for _ in range(2):
+        engine(repo, "deps", "prepare")
+        assert json.loads((notes.parent / "local/package.json").read_bytes())["version"] == "2.0.0"
+    assert (repo.root / ".engine/vibe-engine-deps.json").is_file()
+    assert not (repo.root / ".git").exists()
+    notes.write_text("local changes")
+    assert "无匹配快照" in engine(repo, "deps", "prepare", code=2)
+    assert notes.read_text() == "local changes"
+
+
+def test_managed_npm_requires_ignore_rules_before_install(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    _npm_workspace(repo, monkeypatch)
+    repo.write(".gitignore", "/node_modules/\n")
+    repo.commit_all()
+    with pytest.raises(ConfigError, match=r"examples/app/node_modules/.*\.gitignore"):
+        worktree_deps.prepare(repo.root, require_ignored=True)
+    assert not (repo.root / "node_modules").exists()
+    assert not (repo.root / "examples/app/node_modules").exists()
+    repo.write(".gitignore", "node_modules/\n")
+    worktree_deps.prepare(repo.root, require_ignored=True)
+    assert (repo.root / "examples/app/node_modules/local/package.json").is_file()
+
+
+def test_managed_npm_does_not_require_ignore_for_hoisted_member(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    _npm_workspace(repo, monkeypatch, nested_install=False)
+    repo.write(".gitignore", "/node_modules/\n")
+    repo.commit_all()
+    worktree_deps.prepare(repo.root, require_ignored=True)
+    assert (repo.root / "node_modules/local/package.json").is_file()
+    assert not (repo.root / "examples/app/node_modules").exists()
+
+
+def test_npm_install_stays_in_the_explicit_dependency_root(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    _npm_workspace(repo, monkeypatch)
+    member = repo.root / "examples/app"
+    subprocess.run(["npm", "install", "--package-lock-only", f"--prefix={member}"], cwd=member, check=True)
+    repo.configure('[[dependency_root]]\npath = "examples/app"\nmanager = "npm"\n')
+    repo.commit_all()
+    notes = repo.write("node_modules/notes", "parent workspace data")
+    worktree_deps.prepare(repo.root)
+    assert notes.read_text() == "parent workspace data"
+    assert worktree_deps.regenerable_dirs(repo.root) == (member / "node_modules",)
+
+
+def test_npm_preserves_git_tracked_workspace_files_even_if_missing(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    _npm_workspace(repo, monkeypatch)
+    tracked = repo.write("examples/app/node_modules/notes", "tracked user data")
+    repo.commit_all()
+    tracked.unlink()
+    tracked.parent.rmdir()
+    with pytest.raises(ConfigError, match=r"Git 已跟踪.*examples/app/node_modules/notes"):
+        worktree_deps.prepare(repo.root)
+    assert not (repo.root / "node_modules").exists()
+    assert repo.git("show", "HEAD:examples/app/node_modules/notes") == "tracked user data"
+
+
+def test_managed_dependency_script_reports_new_unignored_output(repo: Repo) -> None:
+    script = [sys.executable, "-c", "from pathlib import Path; Path('generated.txt').touch()"]
+    repo.configure(f'[[dependency_root]]\npath = "."\nmanager = "script"\nargs = {json.dumps(script)}\n')
+    repo.commit_all()
+    with pytest.raises(ConfigError, match=r"未忽略的依赖安装产物：generated.txt.*\.gitignore"):
+        worktree_deps.prepare(repo.root, require_ignored=True)
+    assert (repo.root / "generated.txt").is_file()
+
+
 def test_explicit_script_order_and_no_directory_name_authority(repo: Repo) -> None:
     repo.git("init", "-q")
     repo.write("requirements.txt", "must-not-install-automatically")

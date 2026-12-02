@@ -9,13 +9,13 @@ import stat
 import subprocess
 import sys
 import tempfile
-from contextlib import nullcontext
 from pathlib import Path
 
 from . import detect
-from .config import ConfigError, DependencyRoot, load_config
-from .files import write_atomic
+from .config import BASELINE_NAME, ConfigError, DependencyRoot, load_config
+from .files import git, write_atomic
 from .git_workflow_git import worktree_lock
+from .install_state import locked
 from .runner import command_env, project_env
 
 
@@ -41,8 +41,11 @@ def commands(item: DependencyRoot, base: Path) -> list[list[str]]:
         return [args]
     if item.manager == "pnpm":
         return [[*_pnpm(base), "install", "--frozen-lockfile", *args]]
-    cmd = {"uv": ["uv", "sync", "--locked"], "npm": ["npm", "ci"]}[item.manager]
-    return [[*cmd, *args]]
+    if item.manager == "npm":
+        end_of_options = args.index("--") if "--" in args else len(args)
+        args.insert(end_of_options, f"--prefix={base}")
+        return [["npm", "ci", *args]]
+    return [["uv", "sync", "--locked", *args]]
 
 
 def _state_path(root: Path) -> Path | None:
@@ -119,10 +122,46 @@ def regenerable_dirs(root: Path) -> tuple[Path, ...]:
     return tuple(root / key for key, value in known.items() if _snapshot(root / key) == value)
 
 
-def _targets(base: Path, item: DependencyRoot) -> list[Path]:
+_NPM_WORKSPACES = """
+const [npm, cwd] = process.argv.slice(1)
+const requireNpm = require('node:module').createRequire(npm)
+const pkg = JSON.parse(require('node:fs').readFileSync(`${cwd}/package.json`, 'utf8').replace(/^\\uFEFF/, ''))
+requireNpm('@npmcli/map-workspaces')({ cwd, pkg }).then(
+  members => process.stdout.write(JSON.stringify([...members.values()])),
+  error => { console.error(error.message); process.exitCode = 1 },
+)
+"""
+
+
+def _npm_members(base: Path, env: dict[str, str]) -> list[Path]:
+    manifest = base / "package.json"
+    if not manifest.exists():
+        return []
+    try:
+        pkg = json.loads(manifest.read_text(encoding="utf-8-sig"))
+        if "workspaces" not in pkg:
+            return []
+        npm = shutil.which("npm", path=env.get("PATH", os.defpath))
+        if npm is None:
+            raise ValueError("未找到 npm")
+        npm_cli = Path(npm).resolve()
+        if npm_cli.name != "npm-cli.js":
+            raise ValueError(f"{npm_cli} 不是 npm-cli.js；请使用 Node.js 自带的 npm")
+        result = subprocess.run(["node", "-e", _NPM_WORKSPACES, str(npm_cli), str(base)], cwd=base,
+                                env=env, capture_output=True, text=True, check=False)
+        if result.returncode:
+            raise ValueError(result.stderr.strip() or f"退出码 {result.returncode}")
+        return [Path(path) for path in json.loads(result.stdout)]
+    except (OSError, TypeError, ValueError) as error:
+        raise ConfigError(f"无法安全确认 {base} 的 npm workspace 成员：{error}") from error
+
+
+def _targets(base: Path, item: DependencyRoot, env: dict[str, str]) -> list[Path]:
     if item.manager in {"pip", "uv"}:
         return [base / ".venv"]
-    if item.manager in {"npm", "pnpm"}:
+    if item.manager == "npm":
+        return list(dict.fromkeys(folder / "node_modules" for folder in (base, *_npm_members(base, env))))
+    if item.manager == "pnpm":
         return [base / "node_modules", *(folder / "node_modules" for folder, files in detect.dependency_folders(base)
                                          if folder != base and "package.json" in files)]
     return []
@@ -137,21 +176,74 @@ def _run(base: Path, cmd: list[str], env: dict[str, str]) -> None:
         raise ConfigError(f"依赖准备 {base}：{shlex.join(cmd)}；退出码 {code}。检查锁文件、工具版本和包缓存后重试。")
 
 
-def _claims(root: Path, base: Path, item: DependencyRoot, known: dict[str, str]) -> list[tuple[Path, str]] | None:
-    targets = _targets(base, item)
-    claim = []
+def _listed_files(root: Path, *options: str, paths: list[str] | None = None) -> set[str]:
+    cmd = ["git", "--literal-pathspecs", "ls-files", "-z", *options, "--", *(paths or [])]
+    result = subprocess.run(cmd, cwd=root, env=command_env(), capture_output=True, check=False)
+    if result.returncode:
+        raise ConfigError(f"无法确认 {root} 的依赖文件状态：{os.fsdecode(result.stderr).strip()}")
+    return {os.fsdecode(path) for path in result.stdout.split(b"\0") if path}
+
+
+def _claims(root: Path, base: Path, item: DependencyRoot, known: dict[str, str],
+            targets: list[Path], *, git_backed: bool) -> list[tuple[Path, str]] | None:
+    claim: list[tuple[Path, str]] = []
     for target in targets:
-        if target.resolve() != target or target.exists() and not target.is_dir():
+        if not target.is_relative_to(base) or target.is_symlink() or target.resolve() != target or target.exists() and not target.is_dir():
             raise ConfigError(f"依赖环境不是工作树中的独立目录：{target}")
-        key = target.relative_to(root).as_posix()
+        claim.append((target, target.relative_to(root).as_posix()))
+    tracked = _listed_files(root, "--cached", paths=[key for _, key in claim]) if git_backed and claim else set()
+    if tracked:
+        raise ConfigError(f"安装会覆盖 Git 已跟踪的依赖文件：{sorted(tracked)[:4]}。请先移开这些文件并更新 Git 索引后重试。")
+    for target, key in claim:
         current = _snapshot(target) if key in known else None
         if not target.exists() or current is not None and current == known[key]:
-            claim.append((target, key))
-        elif (item.manager in {"uv", "pip"} and current is not None and current.split(":")[1:] == known[key].split(":")[1:]):
+            continue
+        if item.manager in {"uv", "pip"} and current is not None and current.split(":")[1:] == known[key].split(":")[1:]:
             return None
-        else:
-            raise ConfigError(f"依赖目录已存在且无匹配快照：{target}。请移开并重试，以免安装器覆盖用户文件。")
+        raise ConfigError(f"依赖目录已存在且无匹配快照：{target}。请移开并重试，以免安装器覆盖用户文件。")
     return claim
+
+
+def _expected_dirs(base: Path, item: DependencyRoot, targets: list[Path]) -> list[Path]:
+    if item.manager != "npm":
+        return targets[:1]
+    lockfile = base / "npm-shrinkwrap.json"
+    if not lockfile.is_file():
+        lockfile = base / "package-lock.json"
+    try:
+        lock = json.loads(lockfile.read_bytes())
+        packages = lock.get("packages")
+        if not isinstance(packages, dict):
+            return targets[:1] if lock.get("dependencies") else []
+    except (OSError, ValueError, AttributeError):
+        return []
+    installed = set()
+    for package in packages:
+        parts = Path(package).parts
+        if "node_modules" in parts[:-1]:
+            installed.add(base.joinpath(*parts[:parts.index("node_modules") + 1]))
+    return [target for target in targets if target in installed]
+
+
+def _unignored(paths: set[str], *, directories: bool = False) -> None:
+    if not paths:
+        return
+    shown = "、".join(sorted(paths)[:4])
+    more = f"（另有 {len(paths) - 4} 项）" if len(paths) > 4 else ""
+    noun = "依赖安装目录" if directories else "依赖安装产物"
+    raise ConfigError(f"未忽略的{noun}：{shown}{more}。请在功能工作树的 .gitignore 加入相应忽略规则并提交。"
+                      "若 `git start` 已创建工作树，请进入其中运行 `vibe-engine deps prepare`；交付验证失败则重跑 `vibe-engine git finish`。")
+
+
+def _check_ignored_dirs(root: Path, targets: list[Path]) -> None:
+    if not targets:
+        return
+    keys = {os.fsencode(target.relative_to(root).as_posix() + "/") for target in targets}
+    result = subprocess.run(["git", "check-ignore", "--no-index", "--stdin", "-z"], cwd=root, env=command_env(),
+                            input=b"\0".join(sorted(keys)) + b"\0", capture_output=True, check=False)
+    if result.returncode not in {0, 1}:
+        raise ConfigError(f"无法确认 {root} 的依赖忽略规则：{os.fsdecode(result.stderr).strip()}")
+    _unignored({os.fsdecode(key) for key in keys - set(result.stdout.split(b"\0"))}, directories=True)
 
 
 def _check_python(base: Path, item: DependencyRoot, env: dict[str, str]) -> None:
@@ -166,14 +258,49 @@ def _check_python(base: Path, item: DependencyRoot, env: dict[str, str]) -> None
             raise ConfigError(f"{base} 需要更新依赖；虚拟环境含后续生成的字节码，请移开 .venv 并重试。")
 
 
-def prepare(root: Path) -> None:
+def _install(base: Path, item: DependencyRoot, env: dict[str, str], claim: list[tuple[Path, str]],
+             root: Path, receipt: Path, known: dict[str, str]) -> None:
+    if item.manager == "pnpm":
+        env.update(npm_config_modules_dir="node_modules", npm_config_virtual_store_dir=str(base / "node_modules/.pnpm"))
+    try:
+        for cmd in commands(item, base):
+            _run(base, cmd, env)
+    finally:
+        for target, key in claim:
+            known.pop(key, None)
+            snapshot = _snapshot(target)
+            if snapshot is not None:
+                known[key] = snapshot
+        write_atomic(receipt, json.dumps({"root": str(root), "inode": root.stat().st_ino, "dirs": known}))
+
+
+def _prepare_standalone(root: Path) -> None:
+    if git(root, "rev-parse", "--is-inside-work-tree").returncode == 0 or any(
+        os.path.lexists(path / ".git") for path in (root, *root.parents)
+    ):
+        raise ConfigError(f"无法定位依赖安装快照：{root}。请在 Git 工作树根目录运行依赖准备。")
+    folder = root / Path(BASELINE_NAME).parent
+    receipt = folder / "vibe-engine-deps.json"
+    if folder.is_symlink() or receipt.is_symlink() or receipt.exists() and not receipt.is_file():
+        raise ConfigError(f"依赖安装快照不是独立文件：{receipt}")
+    folder.mkdir(exist_ok=True)
+    with locked(folder):
+        _prepare(root, receipt, require_ignored=False, git_backed=False)
+
+
+def prepare(root: Path, *, require_ignored: bool = False) -> None:
     root = root.resolve()
     receipt = _state_path(root)
-    with worktree_lock(receipt.parent) if receipt is not None else nullcontext():
-        _prepare(root, receipt)
+    if receipt is not None:
+        with worktree_lock(receipt.parent):
+            _prepare(root, receipt, require_ignored=require_ignored)
+    elif require_ignored:
+        raise ConfigError(f"受管依赖准备需要 Git 工作树：{root}")
+    elif detect.dependency_roots(load_config(root)):
+        _prepare_standalone(root)
 
 
-def _prepare(root: Path, receipt: Path | None) -> None:
+def _prepare(root: Path, receipt: Path, *, require_ignored: bool, git_backed: bool = True) -> None:
     items = detect.dependency_roots(load_config(root))
     if not items:
         return
@@ -182,20 +309,16 @@ def _prepare(root: Path, receipt: Path | None) -> None:
         base = root / item.path
         if base.resolve() != base or not base.is_dir():
             raise ConfigError(f"依赖准备目录不存在或为符号链接：{base}")
-        claim = _claims(root, base, item, known)
         env = project_env(base, python=item.manager in {"pip", "uv"})
+        targets = _targets(base, item, env)
+        claim = _claims(root, base, item, known, targets, git_backed=git_backed)
+        if require_ignored:
+            _check_ignored_dirs(root, _expected_dirs(base, item, targets))
         if claim is None:
             _check_python(base, item, env)
             continue
-        if item.manager == "pnpm":
-            env.update(npm_config_modules_dir="node_modules", npm_config_virtual_store_dir=str(base / "node_modules/.pnpm"))
-        try:
-            for cmd in commands(item, base):
-                _run(base, cmd, env)
-        finally:
-            for target, key in claim:
-                snapshot = _snapshot(target)
-                if snapshot is not None:
-                    known[key] = snapshot
-            if receipt is not None:
-                write_atomic(receipt, json.dumps({"root": str(root), "inode": root.stat().st_ino, "dirs": known}))
+        untracked = ("--others", "--exclude-standard")
+        previous = _listed_files(root, *untracked) if require_ignored else set()
+        _install(base, item, env, claim, root, receipt, known)
+        if require_ignored:
+            _unignored(_listed_files(root, *untracked) - previous)

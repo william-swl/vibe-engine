@@ -37,7 +37,7 @@ feature = "检查和基线"
 run = "sh scripts/verify-engine.sh check"
 gates = ["hook", "commit", "ci"]
 timeout = 60
-files = ["scripts/verify-engine.sh", "src/vibe_engine/cli.py", "src/vibe_engine/runner.py", "src/vibe_engine/baseline.py", "src/vibe_engine/config.py", "src/vibe_engine/files.py", "src/vibe_engine/rules_edit.py", "src/vibe_engine/rules_verify.py", "src/vibe_engine/checks/**", "src/vibe_engine/languages/**", "src/vibe_engine/astgrep.py", "src/vibe_engine/jsresolve.py", "src/vibe_engine/modules.py", "src/vibe_engine/staged.py", "src/vibe_engine/report.py", "src/vibe_engine/rules_table.py", "src/vibe_engine/detect.py"]
+files = ["scripts/verify-engine.sh", "src/vibe_engine/cli.py", "src/vibe_engine/runner.py", "src/vibe_engine/baseline.py", "src/vibe_engine/config.py", "src/vibe_engine/files.py", "src/vibe_engine/rules_edit.py", "src/vibe_engine/rules_verify.py", "src/vibe_engine/checks/**", "src/vibe_engine/languages/**", "src/vibe_engine/astgrep.py", "src/vibe_engine/jsresolve.py", "src/vibe_engine/modules.py", "src/vibe_engine/staged.py", "src/vibe_engine/candidate_snapshot.py", "src/vibe_engine/report.py", "src/vibe_engine/rules_table.py", "src/vibe_engine/detect.py"]
 verify = true
 
 [[command]]
@@ -142,7 +142,7 @@ feature = "Git 工作流"
 run = "sh scripts/run-tests.sh tests/test_git_workflow.py"
 gates = ["hook", "commit", "ci"]
 timeout = 66
-files = ["scripts/run-tests.sh", "src/vibe_engine/git_workflow.py", "src/vibe_engine/agents.py", "src/vibe_engine/cli.py", "src/vibe_engine/config.py", "src/vibe_engine/doctor.py", "src/vibe_engine/hook.py", "src/vibe_engine/install_state.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/uninstall.py", "src/vibe_engine/templates/workflow.yml", "tests/test_git_workflow.py"]
+files = ["scripts/run-tests.sh", "src/vibe_engine/git_workflow.py", "src/vibe_engine/git_workflow_git.py", "src/vibe_engine/candidate_snapshot.py", "src/vibe_engine/agents.py", "src/vibe_engine/cli.py", "src/vibe_engine/config.py", "src/vibe_engine/doctor.py", "src/vibe_engine/hook.py", "src/vibe_engine/install_state.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/uninstall.py", "src/vibe_engine/templates/workflow.yml", "tests/test_git_workflow.py"]
 verify = true
 
 [[command]]
