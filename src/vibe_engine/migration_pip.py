@@ -176,8 +176,17 @@ def generate(root: Path, version: str) -> None:
 
 
 def verify(root: Path) -> None:
-    run(root, ['uv', 'sync', '--locked'], 'uv sync --locked')
     data = metadata(root)
+    args = ['uv', 'sync', '--locked']
+    extras = data.get('project', {}).get('optional-dependencies', {})
+    if isinstance(extras, dict):
+        for name in ('dev', 'test'):
+            if name in extras:
+                args += ['--extra', name]
+    groups = data.get('dependency-groups', {})
+    if isinstance(groups, dict) and 'test' in groups:
+        args += ['--group', 'test']
+    run(root, args, 'uv sync --locked')
     python = str(root / '.venv' / ('Scripts/python.exe' if sys.platform == 'win32' else 'bin/python'))
     if (root / 'tests').is_dir() or list(root.glob('test_*.py')) or 'pytest' in data.get('tool', {}):
         has_pytest = run(root, [python, '-c', 'import importlib.util; print(importlib.util.find_spec("pytest") is not None)'], '检查 pytest')

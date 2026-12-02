@@ -16,6 +16,17 @@ def manifest(root: Path) -> dict[str, Any]:
     return data
 
 
+def scripts(data: object, name: str) -> dict[str, str]:
+    if not isinstance(data, dict):
+        raise ConfigError(f'{name} 应为对象。')
+    commands = data.get('scripts')
+    if commands is None:
+        return {}
+    if not isinstance(commands, dict) or any(not isinstance(command, str) for command in commands.values()):
+        raise ConfigError(f'{name} scripts 必须是命令字符串的映射。')
+    return commands
+
+
 def workspaces(data: dict[str, Any]) -> list[str]:
     items = data.get('workspaces', [])
     if isinstance(items, dict) and set(items) == {'packages'}:
@@ -70,8 +81,9 @@ def generate(root: Path, version: str) -> None:
 def verify(root: Path) -> None:
     run(root, ['pnpm', 'install', '--frozen-lockfile', '--config.strict-dep-builds=true', '--config.engine-strict=true'], 'pnpm install --frozen-lockfile')
     data = manifest(root)
+    commands = scripts(data, 'package.json')
     for script in ('test', 'build'):
         if workspaces(data):
             run(root, ['pnpm', '-r', '--if-present', 'run', script], f'pnpm -r run {script}')
-        if script in data.get('scripts', {}):
+        if script in commands:
             run(root, ['pnpm', 'run', script], f'pnpm run {script}')

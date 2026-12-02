@@ -4,7 +4,7 @@ import hashlib
 import re
 import shlex
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
@@ -221,6 +221,7 @@ class GitWorkflow:
     mode: str = "off"
     remote: str = "origin"
     base: str = "main"
+    changed_checks: bool = field(default=False, compare=False)
 
     @property
     def base_ref(self) -> str:
@@ -675,7 +676,10 @@ def _dependency_roots(data: dict) -> tuple[DependencyRoot, ...] | None:
 
 def _git_workflow(table: dict) -> GitWorkflow:
     where = "[git_workflow]"
-    _known(table, {"mode", "remote", "base"}, where)
+    _known(table, {"mode", "remote", "base", "changed_checks"}, where)
+    changed_checks = table.get("changed_checks", False)
+    if not isinstance(changed_checks, bool):
+        raise ConfigError(f"{where} changed_checks 必须是布尔值。")
     mode = table.get("mode", "off")
     if mode not in ("off", "local", "pr"):
         raise ConfigError(f"{where} mode 只能取 off、local 或 pr。")
@@ -685,7 +689,7 @@ def _git_workflow(table: dict) -> GitWorkflow:
         if (not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", value) or ".." in value or value.endswith(".")
                 or any(not part or part.startswith(".") or part.endswith(".lock") for part in value.split("/"))):
             raise ConfigError(f"{where} {key} 不是支持的 Git 名称：{value}")
-    return GitWorkflow(mode, remote, base)
+    return GitWorkflow(mode, remote, base, changed_checks)
 
 
 def _development_plans(table: dict) -> DevelopmentPlans | None:

@@ -79,12 +79,10 @@ def _check(args: argparse.Namespace) -> int:
         with staged.snapshot(root, None) as exported:
             if exported.error:
                 raise ConfigError(exported.error)
-            if exported.config is None:
-                config = load_config(root)
-                result = run_check(config, args.gate)
-            else:
-                config = replace(exported.config, root=root)
-                result = run_check(config, args.gate, source=exported.config)
+            config = replace(exported.config, root=root) if exported.config else load_config(root)
+            changed = staged.command_paths(root, exported.tree) if config.git_workflow.changed_checks else None
+            result = run_check(config, args.gate, source=exported.config, command_paths=changed)
+            if exported.config is not None:
                 result.notices.insert(0, exported.notice())
                 result.warnings += exported.warnings
                 shown = exported.config

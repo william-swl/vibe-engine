@@ -35,7 +35,9 @@ TIMEOUT = 120
 STATUS = "vibe-engine 检查"
 MINIMAL_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 SKILL_DIRS = {CLAUDE: ".claude/skills", CODEX: ".agents/skills"}
-SKILL_NAMES = ("correction-to-rule", "verify-feature")
+CORE_SKILLS = ("correction-to-rule", "verify-feature")
+MIGRATION_SKILL = "package-manager-migration"
+SKILL_NAMES = (*CORE_SKILLS, MIGRATION_SKILL)
 
 
 def skill_path(agent: str, name: str) -> str:
@@ -155,13 +157,14 @@ def hook_group(agent: str, command: str, event: str, matcher: str | None) -> dic
 
 
 def project_groups(agent: str) -> dict[str, list[dict]]:
-    matchers = {"PostToolUse": EDIT_MATCHER, "PreToolUse": "Skill", "UserPromptExpansion": "|".join(SKILL_NAMES)}
+    matchers = {"PostToolUse": EDIT_MATCHER, "PreToolUse": "Skill", "UserPromptExpansion": "|".join(CORE_SKILLS)}
     groups = {
         event: [hook_group(agent, f"vibe-engine {command}", event, matchers.get(event))]
         for event, command in HOOK_WORDS.items() if event not in matchers or agent == CLAUDE
     }
     if agent == CLAUDE:
         groups["PreToolUse"].append(hook_group(agent, PREPARE_COMMAND, "PreToolUse", PREPARE_MATCHER))
+        groups["UserPromptExpansion"].append(hook_group(agent, "vibe-engine hook skill", "UserPromptExpansion", MIGRATION_SKILL))
     return groups
 
 
@@ -213,7 +216,8 @@ def ensure_hooks(
         lines.append(ensure_hook(path, agent, command, "PreToolUse", dry_run, "Skill"))
         prepare = PREPARE_COMMAND if stop_command == BARE_COMMAND else absolute_command("prepare")
         lines.append(ensure_hook(path, agent, prepare, "PreToolUse", dry_run, PREPARE_MATCHER, "hook prepare"))
-        lines.append(ensure_hook(path, agent, command, "UserPromptExpansion", dry_run, "|".join(SKILL_NAMES)))
+        lines.append(ensure_hook(path, agent, command, "UserPromptExpansion", dry_run, "|".join(CORE_SKILLS)))
+        lines.append(ensure_hook(path, agent, command, "UserPromptExpansion", dry_run, MIGRATION_SKILL, "hook skill"))
     return lines
 
 

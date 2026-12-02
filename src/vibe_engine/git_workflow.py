@@ -265,10 +265,13 @@ def _validate(root: Path, base: str, candidate: str, *, compact: bool = False) -
         if submodule_files:
             tracked = _run(checkout, "ls-files", "-z").split("\0")
             config = replace(config, staged_paths=tuple(sorted({path for path in (*tracked, *submodule_files) if path})))
-        result = run_check(config, "ci")
+        gate = "commit" if config.git_workflow.changed_checks else "ci"
+        changed = candidate_snapshot.changed_paths(checkout, base, candidate) if gate == "commit" else None
+        result = run_check(config, gate, command_paths=changed)
         print(render(result, compact=compact))
         if not result.ok:
-            raise ConfigError("待交付提交未通过 CI 关卡。")
+            label = "本地交付" if gate == "commit" else " CI "
+            raise ConfigError(f"待交付提交未通过{label}关卡。")
         _require_candidate(checkout, candidate, "HEAD")
         _require_submodule_stamps(checkout, stamps)
 
@@ -325,7 +328,7 @@ def _merge_delivery_base(root: Path, base: str) -> None:
         write_atomic(admin / "vibe-engine-finish-merge.json", json.dumps(_merge_signature(root, merge_head)), mode=0o600)
         files = "\n".join(f"  {shlex.quote(path)}" for path in conflicts)
         raise ConfigError(f"在 {root} 整合基准时出现冲突：\n{files}\n"
-                          "解决后暂存冲突文件、运行 `git merge --continue`，再重试原 finish 命令。可用 `git merge --abort` 中止。") from error
+                          "解决后暂存冲突文件、运行 `git commit --no-edit`，再重试原 finish 命令。可用 `git merge --abort` 中止。") from error
 
 
 def _integrate(root: Path, base: str, branch: str, policy: GitWorkflow) -> str:

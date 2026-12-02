@@ -113,7 +113,15 @@ def _complete_creation(root: Path, file: Path, task: _Task) -> Path:
     reason = f"vibe-engine: {task.token}"
     if str(path) == task.path and _ref_is_missing(root, ref) and _unoccupied(root, path, ref):
         _available(root, task.branch, path)
-        wf._run(root, "worktree", "add", "--lock", "--reason", reason, "-b", task.branch, "--", str(path), task.creating)
+        try:
+            wf._run(root, "worktree", "add", "--lock", "--reason", reason, "-b", task.branch,
+                    "--", str(path), task.creating)
+        except ConfigError as error:
+            try:
+                _rollback_creation(root, file, path, ref, task.creating)
+            except (ConfigError, OSError) as rollback_error:
+                raise ConfigError(f"{error}\n回滚工作树创建失败：{rollback_error}") from rollback_error
+            raise
     marker = _marker(root, path, task.branch)
     owned_lock = any(tree == path and f"locked {reason}" in info for tree, info in _trees(root))
     if not _matches_marker(marker, task):
@@ -135,15 +143,16 @@ def create(root: Path, branch: str, destination: Path | None, base: str, policy:
     file = _file(root, branch)
     if os.path.lexists(file):
         task = _load(file)
-        registered = Path(task.path)
-        if task.creating:
-            registered = _resolve_parent(registered)
-        if destination is not None and destination != registered:
-            raise ConfigError(f"任务 {branch} 已登记在 {task.path}，请核对工作树。")
-        if task.creating:
-            _target(task, policy)
-            return _complete_creation(root, file, task)
-        return _owned(root, task)
+        registered = _resolve_parent(Path(task.path)) if task.creating else Path(task.path)
+        ref = f"refs/heads/{branch}"
+        can_restart = task.creating and _ref_is_missing(root, ref) and _unoccupied(root, registered, ref)
+        if not can_restart:
+            if destination is not None and destination != registered:
+                raise ConfigError(f"任务 {branch} 已登记在 {task.path}，请核对工作树。")
+            if task.creating:
+                _target(task, policy)
+                return _complete_creation(root, file, task)
+            return _owned(root, task)
     path = destination or managed_path(root, branch)
     _available(root, branch, path)
     file.parent.mkdir(mode=0o700, exist_ok=True)
@@ -271,10 +280,12 @@ def _generation(root: Path, ref: str) -> str:
 
 
 def _unoccupied(root: Path, path: Path, ref: str) -> bool:
-    if os.path.lexists(path):
-        return False
+    return not os.path.lexists(path) and not _registered_worktree(root, path, ref)
+
+
+def _registered_worktree(root: Path, path: Path, ref: str) -> bool:
     location = path.resolve()
-    return not any(p == path or p.resolve() == location or f"branch {ref}" in info for p, info in _trees(root))
+    return any(p == path or p.resolve() == location or f"branch {ref}" in info for p, info in _trees(root))
 
 
 def _ref_is_missing(root: Path, ref: str) -> bool:
@@ -282,6 +293,15 @@ def _ref_is_missing(root: Path, ref: str) -> bool:
         return False
     result = git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", ref)
     return result.returncode == 1 and not result.stderr
+
+
+def _rollback_creation(root: Path, file: Path, path: Path, ref: str, base: str) -> None:
+    if _registered_worktree(root, path, ref):
+        return
+    if git(root, "symbolic-ref", "--quiet", ref).returncode == 1 and wf._sha(root, ref) == base:
+        wf._run(root, "update-ref", "--no-deref", "-d", ref, base)
+    if _ref_is_missing(root, ref):
+        file.unlink()
 
 
 def _remove_branch_config(root: Path, task: _Task, path: Path, ref: str) -> None:

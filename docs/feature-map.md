@@ -106,10 +106,10 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 分发包检查
 
-- 入口：`scripts/check-dist.sh`，由 CI 和发布流程调用。
-- 验证命令：`dist`
+- 入口：发布工作流的 `Build and test distributions` 步骤。
+- 怎么运行：发布时自动运行；也可手动运行 `sh scripts/check-dist.sh`。
 - 什么结果算通过：构建并检查源码包和 wheel 的内容，在独立环境安装解包后的源码，用两个独立进程运行随包测试。全部通过后，发布流程才会取得已验证的两个包。
-- 证据：`vibe-engine verify dist` 的包内容检查与测试结果；该 CI 命令不生成本地验证记录。
+- 证据：发布工作流的包内容检查与测试输出。
 
 ## 导入图与循环依赖
 
@@ -139,7 +139,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 - 入口：`vibe-engine git sync`、`vibe-engine git start`、`vibe-engine git finish`、编辑前钩子和 Git `pre-push`。
 - 验证命令：`git-workflow-flow`
-- 证据：临时裸远程和两个克隆覆盖过期基准、工作树隔离、候选校验、拒绝后重试、模式切换和钩子安装卸载。
+- 证据：临时裸远程和克隆覆盖过期基准、工作树隔离、候选校验、拒绝后重试、模式切换和钩子安装卸载。启用按改动验证时，提交检查使用暂存内容，交付和直推使用候选差异，远端 CI 执行全套命令。
 
 ## 本地推送验证复用
 
@@ -164,6 +164,12 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 入口：`vibe-engine deps migrate`。
 - 验证命令：`dependency-migration-flow`
 - 什么结果算通过：在隔离副本中完成冻结安装和项目验证，成功后应用；验证失败或源文件变化时保留原项目。
+
+## 包管理器迁移 skill
+
+- 入口：`vibe-engine init` 安装 `package-manager-migration`，在 Claude Code 或 Codex 中加载。
+- 验证命令：`package-manager-migration-skill-flow`
+- 什么结果算通过：通过初始化入口为两个 Agent 安装完整的迁移指引，仓库中的副本与发布模板一致。
 
 ## 开发计划目录
 

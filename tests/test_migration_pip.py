@@ -15,11 +15,11 @@ def invoke(root: Path, *flags: str) -> int:
     return main(['deps', 'migrate', '--root', str(root), *flags])
 
 
-def wheel(folder: Path, name: str) -> None:
+def wheel(folder: Path, name: str, source: str = 'value = 42\n') -> None:
     archive = folder / f'{name}-1.0-py3-none-any.whl'
     info = f'{name}-1.0.dist-info'
     with zipfile.ZipFile(archive, 'w') as out:
-        out.writestr(name + '.py', 'value = 42\n')
+        out.writestr(name + '.py', source)
         out.writestr(info + '/WHEEL', 'Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
         out.writestr(info + '/METADATA', f'Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n')
         out.writestr(info + '/RECORD', '\n'.join(f'{f},,' for f in [*out.namelist(), info + '/RECORD']))
@@ -66,6 +66,34 @@ def test_offline_uv_groups_constraints_and_consumer_list(tmp_path: Path, monkeyp
     (root / 'engine.toml').write_text('[ruff]\nenabled = false\n')
     assert main(['deps', 'prepare', '--root', str(root)]) == 0
     subprocess.run([str(root / '.venv/bin/python'), '-m', 'unittest', 'discover', '-s', 'tests'], cwd=root, check=True)
+
+
+@pytest.mark.parametrize('section', ['extra-dev', 'extra-test', 'group-test'])
+def test_migration_installs_declared_test_dependencies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], section: str,
+) -> None:
+    root = tmp_path / 'app'
+    root.mkdir()
+    wheelhouse = tmp_path / 'wheels'
+    wheelhouse.mkdir()
+    wheel(wheelhouse, 'pytest', 'from runpy import run_path\nrun_path("test_original.py")["test_value"]()\n')
+    wheel(wheelhouse, 'platformlib')
+    monkeypatch.setenv('UV_FIND_LINKS', str(wheelhouse))
+    monkeypatch.setenv('UV_NO_INDEX', '1')
+    monkeypatch.setenv('UV_OFFLINE', '1')
+    monkeypatch.setenv('UV_PYTHON', sys.executable)
+    extras = '[project.optional-dependencies]\nplatform = ["platformlib"]\n'
+    if section == 'group-test':
+        extras += '[dependency-groups]\ntest = ["pytest"]\n'
+    else:
+        extras += f'{section.removeprefix("extra-")} = ["pytest"]\n'
+    (root / 'pyproject.toml').write_text('[project]\nname = "sample"\nversion = "1.0"\nrequires-python = ">=3.9"\n' + extras)
+    (root / 'test_original.py').write_text('from importlib.util import find_spec\n\ndef test_value():\n'
+                                           '    assert find_spec("platformlib") is None\n')
+    assert invoke(root, '--apply') == 0
+    assert '验证阶段 python -m pytest' in capsys.readouterr().out
+    assert (root / 'uv.lock').is_file()
+    assert not (root / '.venv').exists()
 
 
 def test_generated_python_floor_comes_from_project_pin(

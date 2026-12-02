@@ -119,6 +119,8 @@ def plan_config(before: Config | None, after: Config) -> Config:
 
 def _workflow_flags(before: Config, after: Config) -> list[str]:
     found = []
+    if not before.git_workflow.changed_checks and after.git_workflow.changed_checks:
+        found.append("git_workflow.changed_checks 启用按改动验证")
     if before.dependency_roots != after.dependency_roots:
         found.append("dependency_root 更换依赖准备策略")
     if before.development_plans:

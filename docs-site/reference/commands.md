@@ -46,7 +46,7 @@ flowchart TD
 | `.engine/.gitignore` | 将报告 `report.html`、事件日志 `events.jsonl` 及其锁文件和验证记录目录 `evidence/` 和本地安装记录 `init-state.json` 排除出 Git |
 | `.githooks/pre-commit` 和 `core.hooksPath` | git 提交前跑检查 |
 | `.github/workflows/vibe-engine.yml` | 自动生成。已有文件时保留，`--force` 才覆盖 |
-| `.claude/skills/` 和 `.agents/skills/` 下的 `correction-to-rule`、`verify-feature` | 引导 agent 把纠正写成规则、为功能补验证的 skill，每次 `init` 都会更新 |
+| `.claude/skills/` 和 `.agents/skills/` 下的 `correction-to-rule`、`verify-feature`、`package-manager-migration` | 引导 agent 把纠正写成规则、为功能补验证、迁移包管理器，每次 `init` 都会更新 |
 | `docs/feature-map.md` | 功能地图模板（每个功能一节，写验证命令），已存在则保留 |
 
 `init` 不会修改 AGENTS.md。没有钩子的场景由提交关卡和 CI 兜底。
@@ -115,7 +115,7 @@ vibe-engine git start feat/example
 | 命令 | 行为 |
 |---|---|
 | `vibe-engine git sync` | 刷新远程基准，安全快进落后的本地基准，并检查已登记任务能否回收。`local` 会保留领先的本地基准；基准分叉时停止。 |
-| `vibe-engine git finish [分支]` | 在特性 worktree 整合基准，然后在完整的独立候选检出中准备依赖并运行 guard 和 CI，不沿用开发目录的稀疏范围。从主目录交付时传入已登记的分支名。`local` 验证通过才快进本地基准，`pr` 有待交付内容且验证通过后才可发布。 |
+| `vibe-engine git finish [分支]` | 整合基准，在完整的候选检出中准备依赖并执行基线守卫和检查。默认运行 `ci` 关卡。启用 `git_workflow.changed_checks` 后，按候选相对基准的改动选择 `commit` 命令。从主目录交付时传入已登记的分支名。`local` 验证通过才快进本地基准，`pr` 验证通过后才可发布待交付内容。 |
 | `vibe-engine git finish [分支] --push` | `local` 推送已验证的提交。`pr` 使用已登录的 `gh` 推送功能分支并创建或复用同仓库 PR。 |
 | `vibe-engine git cleanup 分支` | 从其他目录重试回收已交付的受管任务。工作树含改动、存在未知忽略文件或分支已有新提交时会保留。 |
 
@@ -126,6 +126,8 @@ PR 在远端合并后，下次执行 `git start` 或 `git sync` 才会同步并�
 ### 依赖准备与迁移
 
 新 Python 项目建议用 uv 创建并提交 `uv.lock`，新 JavaScript 项目建议用 pnpm 创建并提交 `pnpm-lock.yaml`。接入时会识别这些锁文件。`vibe-engine deps prepare` 按依赖根准备当前 worktree。不同 worktree 各自使用 `.venv` 或 `node_modules`，包管理器缓存可共享。现有 pip 和 npm 项目可以继续使用原工具。受管工作树的 `.venv/`、`node_modules/` 等依赖目录应被 Git 忽略；否则先更新并提交 `.gitignore`，再准备依赖或交付。没有 Git 的项目也可以运行 `deps prepare`，引擎将安装快照保存在 `.engine/vibe-engine-deps.json`，供下次安全重试。
+
+用 Agent 评估、实施或复核 pip → uv 或 npm → pnpm 时，可以调用 `/package-manager-migration`。这个 skill 会盘点 CI、容器、脚本和 worktree 的安装入口，并用干净环境验收。日常按锁文件准备环境仍用 `vibe-engine deps prepare`。
 
 ```bash
 vibe-engine deps migrate --root frontend --to pnpm
@@ -139,7 +141,7 @@ npm 迁移可更新使用兼容的官方 Node 镜像的单阶段 Dockerfile。�
 
 受管任务会在交付前核对开工时登记的模式、远程和基准分支。如果有意更改目标，请从任务目录核对 `engine.toml`，再用 `git finish --retarget` 更新尚无交付记录的任务。PR 推送前会核对同仓库、同 head 的开放 PR；已有 PR 指向其他基准时会停止。推送要求远程只有一个推送地址，local 还要求获取与推送使用相同地址。
 
-`finish` 整合基准遇到冲突时，会列出任务目录和冲突文件。写入前钩子允许编辑这次整合中尚未解决的文件。处理后暂存文件，运行 `git merge --continue`，再重试 `finish`。也可以用 `git merge --abort` 中止本次整合。
+`finish` 整合基准遇到冲突时，会列出任务目录和冲突文件。写入前钩子允许编辑这次整合中尚未解决的文件。处理后暂存文件，运行 `git commit --no-edit`，再重试 `finish`。也可以用 `git merge --abort` 中止本次整合。
 
 推送被拒后，本地提交保留。处理远程拒绝原因后可重试。如果远程与本地已经分叉，先保留两边的提交并集成远程变更，再继续交付。
 
