@@ -11,6 +11,7 @@ from vibe_engine.scaffold import PRE_COMMIT_SNIPPET, PRE_PUSH_HOOK
 
 @pytest.mark.parametrize(("body", "executable", "active"), [
     (PRE_PUSH_HOOK, True, True),
+    ('#!/bin/sh\nexec sh scripts/vibe-engine.sh git pre-push -- "$@"\n', True, True),
     (PRE_PUSH_HOOK, False, False),
     ('#!/bin/sh\nset -eu\nvibe-engine git pre-push -- "$@"\n', True, True),
     ('#!/bin/sh\n# exec vibe-engine git pre-push -- "$@"\nexit 0\n', True, False),

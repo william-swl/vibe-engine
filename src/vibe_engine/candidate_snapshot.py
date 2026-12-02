@@ -19,6 +19,13 @@ def local_git(root: Path, *args: str, env: dict[str, str] | None = None) -> subp
     return git(root, *args, env={**(os.environ if env is None else env), **_LOCAL_ONLY})
 
 
+def changed_paths(root: Path, *revisions: str) -> set[str]:
+    result = local_git(root, "diff", "--name-only", "--no-renames", "--relative", "--ignore-submodules=none", "-z", *revisions, "--", ".")
+    if result.returncode:
+        raise ConfigError("无法读取候选改动路径：" + result.stderr.strip())
+    return set(filter(None, result.stdout.split("\0")))
+
+
 def active_index(root: Path) -> Path:
     result = local_git(root, "rev-parse", "--path-format=absolute", "--git-path", "index")
     if result.returncode or not result.stdout:

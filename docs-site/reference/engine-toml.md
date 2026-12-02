@@ -127,6 +127,7 @@ base = "main"
 | `mode` | `off` | `local` 先验证并合入本地基准。`pr` 交付功能分支并通过 GitHub PR 合并。`off` 关闭工作流限制。 |
 | `remote` | `origin` | 已配置的 Git 远程名。 |
 | `base` | `main` | 基准分支名，如 `release/next`。 |
+| `changed_checks` | `false` | `true` 时，本地提交和交付按改动选择 `commit` 命令。没有 `files` 的命令始终运行，改动 `engine.toml` 时运行全部 `commit` 命令。远端 `ci` 保持全量检查。 |
 
 已启用工作流切换为 `off` 时须用 `[[loosened]]` 记录原因；在 `pr` 和 `local` 两种交付方式间切换不要求此记录。
 
@@ -220,7 +221,7 @@ Agent 在会话开始时收到约定，并根据内容判断要写的文件是�
 | `run` | 要执行的命令 | **必填** |
 | `gates` | 在哪些关卡运行：`hook`、`commit`、`ci`。不带 `--gate` 的 `vibe-engine check` 执行所有配置的命令 | `["commit", "ci"]` |
 | `timeout` | 超时秒数 | `120` |
-| `files` | 仅在改动匹配文件时触发（影响 `hook` 与 `verify` 范围），通配规则见 [功能验证](../guides/verification.md) | 无 |
+| `files` | 影响 `hook` 的命令选择与 `verify` 的验证范围。启用 `git_workflow.changed_checks` 后也用于本地 `commit` 和交付关卡的命令选择。通配规则见 [功能验证](../guides/verification.md) | 无 |
 | `feature` | 对应的功能名称（用于 `docs/feature-map.md` 核对） | 无 |
 | `verify` | `true` 表示开启基于文件内容哈希的功能验证 | `false` |
 | `pytest_batch` | 指向一个全量 pytest 命令的 `name` | 无 |

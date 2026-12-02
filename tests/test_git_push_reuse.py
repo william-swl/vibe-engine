@@ -14,6 +14,53 @@ from test_git_workflow import engine, run, start_feature
 clones = test_git_workflow.clones
 
 
+def test_changed_checks_select_staged_and_delivery_commands(clones: tuple[Repo, Repo, Repo], tmp_path: Path) -> None:
+    seed, repo, remote = clones
+    marker = tmp_path / "checks"
+    config = seed.root / "engine.toml"
+    policy = config.read_text() + "changed_checks = true\n"
+    for name, gates, files in (
+        ("fast", ["commit"], []),
+        ("git-feature", ["commit", "ci"], ["git.txt"]),
+        ("full", ["ci"], []),
+    ):
+        command = f"printf '%s\\n' {name} >> {shlex.quote(str(marker))}"
+        policy += f'\n[[command]]\nname = "{name}"\nrun = {json.dumps(command)}\ngates = {json.dumps(gates)}\nfiles = {json.dumps(files)}\n'
+    config.write_text(policy)
+    seed.write("git.txt", "tracked\n")
+    seed.commit_all("enable changed checks")
+    seed.git("push", "origin", "main")
+    feature = start_feature(repo, "feat/changed-checks")
+    hook = repo.write(".git/hooks/pre-push", '#!/bin/sh\nexec vibe-engine git pre-push -- "$@"\n')
+    hook.chmod(0o755)
+
+    feature.write("example.txt", "ordinary change\n")
+    feature.git("add", "example.txt")
+    feature.write("git.txt", "unstaged change\n")
+    assert "暂存区" in engine(feature, "check", "--gate", "commit")
+    assert marker.read_text().splitlines() == ["fast"]
+    feature.git("restore", "git.txt")
+    feature.commit_all("ordinary change")
+    first = feature.git("rev-parse", "HEAD")
+    engine(feature, "git", "finish", "--push")
+    assert marker.read_text().splitlines() == ["fast", "fast"]
+    assert remote.git("rev-parse", "main") == first
+
+    repo.git("mv", "git.txt", "renamed.txt")
+    engine(repo, "check", "--gate", "commit")
+    assert marker.read_text().splitlines()[-2:] == ["fast", "git-feature"]
+    repo.commit_all("rename Git input")
+    marker.unlink()
+    pushed = run(repo, "git", "push", "origin", "main")
+    assert pushed.returncode == 0, (pushed.stdout, pushed.stderr)
+    assert marker.read_text().splitlines() == ["fast", "git-feature"]
+    assert remote.git("rev-parse", "main") == repo.git("rev-parse", "HEAD")
+
+    marker.unlink()
+    engine(repo, "check", "--gate", "ci")
+    assert marker.read_text().splitlines() == ["git-feature", "full"]
+
+
 def _push_validation_probe(repo: Repo, marker: Path, *, condition: str = "true") -> None:
     config = repo.root / "engine.toml"
     command = f"printf 'validated\\n' >> {shlex.quote(str(marker))} && {condition}"

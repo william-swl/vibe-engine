@@ -27,9 +27,9 @@ paths = ["README.md", "docs", "docs-site"]
 [development_plans]
 
 [[command]]
-name = "tests"
+name = "tests-ci"
 run = "sh scripts/run-tests.sh"
-gates = ["commit", "ci"]
+gates = ["ci"]
 timeout = 300
 files = ["src/*", "tests/*", "scripts/*", "engine.toml", "pyproject.toml"]
 
@@ -38,7 +38,7 @@ name = "pytest-batch-flow"
 feature = "pytest 验证去重"
 run = "sh scripts/run-tests.sh tests/test_pytest_batch.py"
 gates = ["commit", "ci"]
-pytest_batch = "tests"
+pytest_batch = "tests-ci"
 timeout = 60
 files = ["engine.toml", "scripts/run-tests.sh", "src/vibe_engine/pytest_batch.py", "src/vibe_engine/config.py", "src/vibe_engine/runner.py", "src/vibe_engine/evidence.py", "src/vibe_engine/hook.py", "src/vibe_engine/export.py", "tests/test_pytest_batch.py", "docs-site/reference/engine-toml.md"]
 verify = true
@@ -48,7 +48,7 @@ name = "init-wizard-flow"
 feature = "仓库接入向导"
 run = "sh scripts/run-tests.sh tests/test_init_wizard.py"
 gates = ["hook", "commit", "ci"]
-pytest_batch = "tests"
+pytest_batch = "tests-ci"
 timeout = 60
 files = ["scripts/run-tests.sh", "src/vibe_engine/init_*.py", "src/vibe_engine/cli.py", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/templates/**", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/install_state.py", "src/vibe_engine/presets/*.toml", "scripts/verify-engine.sh", "tests/test_init_wizard.py"]
 verify = true
@@ -58,7 +58,7 @@ name = "git-workflow-flow"
 feature = "Git 工作流"
 run = "sh scripts/run-tests.sh tests/test_git_workflow.py"
 gates = ["commit", "ci"]
-pytest_batch = "tests"
+pytest_batch = "tests-ci"
 timeout = 66
 files = ["scripts/run-tests.sh", "src/vibe_engine/git_workflow.py", "src/vibe_engine/git_workflow_git.py", "src/vibe_engine/candidate_snapshot.py", "src/vibe_engine/agents.py", "src/vibe_engine/cli.py", "src/vibe_engine/config.py", "src/vibe_engine/doctor.py", "src/vibe_engine/hook.py", "src/vibe_engine/install_state.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/uninstall.py", "src/vibe_engine/templates/workflow.yml", "tests/test_git_workflow.py"]
 verify = true
@@ -68,7 +68,7 @@ name = "git-push-reuse-flow"
 feature = "本地推送验证复用"
 run = "sh scripts/run-tests.sh tests/test_git_push_reuse.py"
 gates = ["commit", "ci"]
-pytest_batch = "tests"
+pytest_batch = "tests-ci"
 timeout = 60
 files = ["scripts/run-tests.sh", "src/vibe_engine/git_workflow*.py", "tests/test_git_workflow.py", "tests/test_git_push_reuse.py"]
 verify = true
@@ -78,7 +78,7 @@ name = "development-plans-flow"
 feature = "开发计划目录"
 run = "sh scripts/run-tests.sh tests/test_development_plans.py"
 gates = ["hook", "commit", "ci"]
-pytest_batch = "tests"
+pytest_batch = "tests-ci"
 timeout = 60
 files = ["scripts/run-tests.sh", "src/vibe_engine/development_plans.py", "src/vibe_engine/config.py", "src/vibe_engine/hook.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/agents.py", "tests/test_development_plans.py", "docs-site/reference/engine-toml.md"]
 verify = true
@@ -88,7 +88,7 @@ name = "worktree-cleanup-flow"
 feature = "工作树回收"
 run = "sh scripts/run-tests.sh tests/test_worktree_tasks.py tests/test_pr_task_lifecycle.py"
 gates = ["commit", "ci"]
-pytest_batch = "tests"
+pytest_batch = "tests-ci"
 timeout = 162
 files = ["src/vibe_engine/git_workflow*.py", "src/vibe_engine/worktree_tasks.py", "src/vibe_engine/worktree_deps.py", "src/vibe_engine/cli.py", "tests/test_worktree_tasks.py", "tests/test_pr_task_lifecycle.py", "scripts/run-tests.sh"]
 verify = true
@@ -98,7 +98,7 @@ name = "worktree-deps-flow"
 feature = "工作树依赖"
 run = "sh scripts/run-tests.sh tests/test_worktree_deps.py"
 gates = ["commit", "ci"]
-pytest_batch = "tests"
+pytest_batch = "tests-ci"
 timeout = 60
 files = ["src/vibe_engine/worktree_deps.py", "src/vibe_engine/config.py", "src/vibe_engine/detect.py", "src/vibe_engine/cli.py", "src/vibe_engine/runner.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/onboarding.py", "tests/test_worktree_deps.py", "scripts/run-tests.sh"]
 verify = true
@@ -108,7 +108,7 @@ name = "dependency-migration-flow"
 feature = "依赖迁移"
 run = "sh scripts/run-tests.sh tests/test_migration_npm.py tests/test_migration_pip.py"
 gates = ["commit", "ci"]
-pytest_batch = "tests"
+pytest_batch = "tests-ci"
 timeout = 64
 files = ["src/vibe_engine/migration*.py", "tests/test_migration*.py", "src/vibe_engine/cli.py", "scripts/run-tests.sh"]
 verify = true
@@ -116,10 +116,9 @@ verify = true
 [[command]]
 name = "tests-fast"
 run = "sh scripts/run-tests.sh tests/test_cli_contracts.py tests/test_pytest_batch.py tests/test_verify_layer.py"
-gates = ["hook"]
-pytest_batch = "tests"
+gates = ["hook", "commit"]
+pytest_batch = "tests-ci"
 timeout = 20
-files = ["src/*", "tests/*", "scripts/*", "engine.toml", "pyproject.toml"]
 
 [[command]]
 name = "check-flow"
@@ -165,12 +164,6 @@ gates = ["hook", "commit", "ci"]
 timeout = 60
 files = ["scripts/verify-engine.sh", "src/vibe_engine/fixing.py"]
 verify = true
-
-[[command]]
-name = "dist"
-run = "sh scripts/check-dist.sh"
-gates = ["ci"]
-timeout = 300
 
 [[command]]
 name = "mypy-flow"
@@ -249,6 +242,7 @@ commit_msg = true
 
 [git_workflow]
 mode = "local"
+changed_checks = true
 
 [[loosened]]
 what = "command:tests 关卡减少"
@@ -278,4 +272,19 @@ date = "2026-12-02"
 [[loosened]]
 what = "command:dependency-migration-flow 关卡减少"
 why = "实际迁移用例只在提交和 CI 执行，收工不再等待。"
+date = "2026-12-02"
+
+[[loosened]]
+what = "command:tests 删除"
+why = "全量 pytest 改名为 tests-ci 并移交远端 CI；本地提交和直推保留快检及相关功能验证。"
+date = "2026-12-02"
+
+[[loosened]]
+what = "command:dist 删除"
+why = "完整打包验证由发布工作流执行，日常开发和交付无需重复构建和测试源码包。"
+date = "2026-12-02"
+
+[[loosened]]
+what = "git_workflow.changed_checks 启用按改动验证"
+why = "本地交付和直推按候选改动选择命令，远端 CI 在推送后运行全量 pytest。"
 date = "2026-12-02"

@@ -15,7 +15,7 @@ from . import baseline, evidence, pytest_batch, rules_verify
 from .architecture import ImportGraph
 from .checks import doclinks, mypy
 from .checks.shared import COMMENT_BAN
-from .config import IMPORT_CYCLE, Command, Config, Guidance, under
+from .config import CONFIG_NAME, IMPORT_CYCLE, Command, Config, Guidance, under
 from .files import discover, python_stubs
 from .languages import REGISTRY
 from .model import Violation
@@ -348,6 +348,7 @@ def run_check(
     source: Config | None = None,
     check_rules: bool = True,
     with_mypy: bool | None = None,
+    command_paths: set[str] | None = None,
 ) -> Result:
     started = time.monotonic()
     checked = source or config
@@ -374,7 +375,10 @@ def run_check(
         related = only | {parent.as_posix() for path in only for parent in PurePosixPath(path).parents}
         new = [violation for violation in new if violation.path in only or related.intersection(violation.related)]
     commands_started = time.monotonic()
-    commands = run_commands(checked, gate, only, config, snapshot_env(checked) if source else None) if with_commands else []
+    touched = only if command_paths is None else command_paths
+    if command_paths is not None and CONFIG_NAME in command_paths:
+        touched = None
+    commands = run_commands(checked, gate, touched, config, snapshot_env(checked) if source else None) if with_commands else []
     return Result(
         gate=gate,
         violations=collected.violations,

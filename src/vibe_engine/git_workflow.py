@@ -261,10 +261,13 @@ def _validate(root: Path, base: str, candidate: str) -> None:
         if submodule_files:
             tracked = _run(checkout, "ls-files", "-z").split("\0")
             config = replace(config, staged_paths=tuple(sorted({path for path in (*tracked, *submodule_files) if path})))
-        result = run_check(config, "ci")
+        gate = "commit" if config.git_workflow.changed_checks else "ci"
+        changed = candidate_snapshot.changed_paths(checkout, base, candidate) if gate == "commit" else None
+        result = run_check(config, gate, command_paths=changed)
         print(render(result))
         if not result.ok:
-            raise ConfigError("待交付提交未通过 CI 关卡。")
+            label = "本地交付" if gate == "commit" else " CI "
+            raise ConfigError(f"待交付提交未通过{label}关卡。")
         _require_candidate(checkout, candidate, "HEAD")
         _require_submodule_stamps(checkout, stamps)
 

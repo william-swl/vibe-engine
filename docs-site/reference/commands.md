@@ -115,7 +115,7 @@ vibe-engine git start feat/example
 | 命令 | 行为 |
 |---|---|
 | `vibe-engine git sync` | 刷新远程基准，安全快进落后的本地基准，并检查已登记任务能否回收。`local` 会保留领先的本地基准；基准分叉时停止。 |
-| `vibe-engine git finish [分支]` | 在特性 worktree 整合基准，然后在完整的独立候选检出中准备依赖并运行 guard 和 CI，不沿用开发目录的稀疏范围。从主目录交付时传入已登记的分支名。`local` 验证通过才快进本地基准，`pr` 有待交付内容且验证通过后才可发布。 |
+| `vibe-engine git finish [分支]` | 整合基准，在完整的候选检出中准备依赖并执行基线守卫和检查。默认运行 `ci` 关卡。启用 `git_workflow.changed_checks` 后，按候选相对基准的改动选择 `commit` 命令。从主目录交付时传入已登记的分支名。`local` 验证通过才快进本地基准，`pr` 验证通过后才可发布待交付内容。 |
 | `vibe-engine git finish [分支] --push` | `local` 推送已验证的提交。`pr` 使用已登录的 `gh` 推送功能分支并创建或复用同仓库 PR。 |
 | `vibe-engine git cleanup 分支` | 从其他目录重试回收已交付的受管任务。工作树含改动、存在未知忽略文件或分支已有新提交时会保留。 |
 

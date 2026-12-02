@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .candidate_snapshot import active_index, index_tree, local_git as git, materialize_submodules, tree_entries
+from .candidate_snapshot import active_index, changed_paths, index_tree, local_git as git, materialize_submodules, tree_entries
 from .config import (
     BASELINE_NAME,
     CONFIG_NAME,
@@ -32,6 +32,7 @@ class Exported:
     seconds: float = 0.0
     error: str | None = None
     warnings: list[str] = field(default_factory=list)
+    tree: str | None = None
 
     @property
     def slow(self) -> bool:
@@ -202,7 +203,19 @@ def _path_batches(paths: Iterator[str]) -> Iterator[list[str]]:
         yield batch
 
 
-def _export(root: Path, folder: Path, scratch: Path) -> tuple[str, ...]:
+def command_paths(root: Path, tree: str | None) -> set[str] | None:
+    if tree is None:
+        inside = git(root, "rev-parse", "--is-inside-work-tree")
+        return changed_paths(root, "--cached") if inside.stdout.strip() == "true" else None
+    head = git(root, "rev-parse", "--verify", "--quiet", "HEAD")
+    if head.returncode == 1:
+        return None
+    if head.returncode:
+        raise ConfigError("无法读取提交基准：" + head.stderr.strip())
+    return changed_paths(root, head.stdout.strip(), tree)
+
+
+def _export(root: Path, folder: Path, scratch: Path) -> tuple[tuple[str, ...], str]:
     index = active_index(root)
     original = index.read_bytes() if index.exists() else None
     tree = index_tree(root, scratch, original)
@@ -214,7 +227,7 @@ def _export(root: Path, folder: Path, scratch: Path) -> tuple[str, ...]:
     if original != (index.read_bytes() if index.exists() else None):
         raise ConfigError("导出时暂存区已变化，请重新运行提交检查。")
     submodules = materialize_submodules(root, folder, tree, entries=entries)
-    return tuple(sorted([*(entry.path for entry in entries if not entry.gitlink), *submodules]))
+    return tuple(sorted([*(entry.path for entry in entries if not entry.gitlink), *submodules])), tree
 
 
 @contextmanager
@@ -237,7 +250,7 @@ def snapshot(root: Path, config: Config | None) -> Iterator[Exported]:
         folder = scratch / "candidate"
         folder.mkdir()
         try:
-            listed = _export(git_root, folder, scratch / "index")
+            listed, found.tree = _export(git_root, folder, scratch / "index")
         except (ConfigError, OSError) as error:
             found.error = str(error)
             yield found
