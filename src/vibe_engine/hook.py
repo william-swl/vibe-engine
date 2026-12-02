@@ -196,7 +196,7 @@ def brief(result: Result, tamper: Tamper | None = None, extra_lines: list[str] |
     for command in result.commands:
         if not command.ok and not command.timed_out:
             tail = " | ".join(_short(line, 160) for line in command.output.splitlines()[-8:] if line.strip())
-            lines.append(f"命令 {command.name} 失败（{_short(command.run, 100)}）：{tail}")
+            lines.append(f"命令 {command.name} 失败（{command.seconds:.2f} 秒；{_short(command.run, 100)}）：{tail}")
     lines += [f"检查器出错：{_short(error, 160)}" for error in result.errors]
     lines.append(GUIDANCE)
     return "\n".join(lines)
@@ -266,6 +266,7 @@ def _record(
             "fixed": fixed or {},
             "gate": gate,
             "ms": None if started is None else round((time.monotonic() - started) * 1000),
+            "command_ms": {command.name: round(command.seconds * 1000) for command in result.commands} if result else {},
         },
     )
 

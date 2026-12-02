@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from itertools import groupby
 from pathlib import Path, PurePosixPath
 
-from . import baseline, evidence, rules_verify
+from . import baseline, evidence, pytest_batch, rules_verify
 from .architecture import ImportGraph
 from .checks import doclinks, mypy
 from .checks.shared import COMMENT_BAN
-from .config import IMPORT_CYCLE, Config, Guidance, under
+from .config import IMPORT_CYCLE, Command, Config, Guidance, under
 from .files import discover, python_stubs
 from .languages import REGISTRY
 from .model import Violation
@@ -28,6 +30,8 @@ class CommandResult:
     ok: bool
     output: str
     timed_out: bool = False
+    seconds: float = 0.0
+    shared_from: str = ""
 
 
 @dataclass
@@ -44,6 +48,8 @@ class Result:
     files: frozenset[str] = frozenset()
     notices: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    static_seconds: float = 0.0
+    command_seconds: float = 0.0
 
     @property
     def ok(self) -> bool:
@@ -191,6 +197,98 @@ def _run_shell(command: str, cwd: Path, timeout: int, extra_env: dict[str, str] 
         return -1, output or "", True
 
 
+@dataclass(frozen=True)
+class _Execution:
+    code: int
+    output: str
+    timed_out: bool
+    seconds: float
+    conclusive: bool = True
+
+
+@dataclass(frozen=True)
+class _CommandRunner:
+    config: Config
+    home: Config | None
+    env: dict[str, str] | None
+
+    def _digest(self, command: Command) -> str:
+        return evidence.digest(self.config, command) if command.verify else ""
+
+    def _execute(self, command: Command, args: str = "", env: dict[str, str] | None = None) -> _Execution:
+        started = time.monotonic()
+        code, output, timed_out = _run_shell(command.run + args, self.config.root, command.timeout, env or self.env)
+        return _Execution(code, output, timed_out, time.monotonic() - started)
+
+    def _result(self, command: Command, before: str, execution: _Execution, shared_from: str = "") -> CommandResult:
+        passed = execution.code == 0 and not execution.timed_out
+        tail = "\n".join(execution.output.strip().splitlines()[-OUTPUT_TAIL:])
+        if execution.timed_out and not shared_from:
+            tail = f"超过 {command.timeout} 秒没有结束，已终止。\n{tail}".strip()
+        if self.env and not passed and "not a git repository" in execution.output.lower():
+            tail = f"{tail}\n{NO_GIT_HINT}".strip()
+        if command.verify and execution.conclusive:
+            problem = evidence.settle(self.config, command, before, passed, execution.timed_out,
+                                      execution.output, execution.seconds, self.home.root if self.home else None)
+            if problem:
+                passed = False
+                tail = f"{tail}\n{problem}".strip()
+        return CommandResult(command.name, command.run, passed, tail, execution.timed_out, execution.seconds, shared_from)
+
+    def run(self, command: Command, group: list[Command]) -> list[CommandResult]:
+        before = self._digest(command)
+        if not group:
+            return [self._result(command, before, self._execute(command))]
+        digests = {member.name: self._digest(member) for member in group}
+        run, report = self._run_suite(command)
+        results = [self._result(command, before, run)]
+        for member in group:
+            replayed = _shared_execution(member, command.name, run, report)
+            if replayed is None:
+                results.append(self._result(member, digests[member.name], self._execute(member)))
+            else:
+                results.append(self._result(member, digests[member.name], replayed, command.name))
+        return results
+
+    def _run_suite(self, command: Command) -> tuple[_Execution, pytest_batch.SuiteReport | None]:
+        with tempfile.TemporaryDirectory(prefix="vibe-pytest-") as folder:
+            path = Path(folder) / "results.json"
+            shutil.copyfile(pytest_batch.__file__, Path(folder) / f"{pytest_batch.PLUGIN}.py")
+            env = _shell_env(self.config.root, self.env)
+            paths = [folder, env.get("PYTHONPATH", "")]
+            env["PYTHONPATH"] = os.pathsep.join(filter(None, paths))
+            env[pytest_batch.REPORT_ENV] = str(path)
+            run = self._execute(command, f" -p {pytest_batch.PLUGIN}", env)
+            report = pytest_batch.SuiteReport.read(path) if not run.timed_out and run.code in (0, 1) else None
+            return run, report
+
+
+def _shared_execution(
+    member: Command, suite: str, run: _Execution, report: pytest_batch.SuiteReport | None,
+) -> _Execution | None:
+    files = pytest_batch.selectors(member.run)
+    prefix = f"共享 {suite} 的 pytest 结果"
+    if report is None:
+        return _Execution(1, f"{prefix}：全量测试未完成或缺少可读的用例报告。", run.timed_out, 0, False)
+    groups = [report.files.get(name, []) for name in files]
+    cases = [case for group in groups for case in group]
+    seconds = sum(case.seconds for case in cases)
+    if any(case.outcome == "failed" for case in cases):
+        return _Execution(1, f"{prefix}：功能组有用例失败。", False, seconds)
+    if not all(groups) or any(case.outcome != "passed" for case in cases):
+        return _Execution(1, f"{prefix}：功能组有文件未收集或用例未全部执行通过。", False, seconds, False)
+    overhead = max(0.0, run.seconds - report.seconds)
+    if seconds + overhead > member.timeout:
+        return None
+    return _Execution(0, f"{prefix}：{len(cases)} 项通过。", False, seconds)
+
+
+def _selected(command: Command, gate: str | None, touched: set[str] | None) -> bool:
+    if gate is not None and gate not in command.gates and not (gate == "ci" and command.verify):
+        return False
+    return touched is None or not command.files or any(evidence.matches(command, path) for path in touched)
+
+
 def run_commands(
     config: Config,
     gate: str | None,
@@ -198,29 +296,19 @@ def run_commands(
     home: Config | None = None,
     extra_env: dict[str, str] | None = None,
 ) -> list[CommandResult]:
-    results = []
-    for command in config.commands:
-        if gate is not None and gate not in command.gates and not (gate == "ci" and command.verify):
+    selected = (command for command in config.commands if _selected(command, gate, touched))
+    runner = _CommandRunner(config, home, extra_env)
+    results: list[CommandResult] = []
+    for name, commands in groupby(selected, key=lambda command: command.pytest_batch or command.name):
+        block = list(commands)
+        suite = next((command for command in block if command.name == name), None)
+        if suite is None:
+            for command in block:
+                results.extend(runner.run(command, []))
             continue
-        if command.files and touched is not None and not any(glob_match(path, pattern) for path in touched for pattern in command.files):
-            continue
-        before = evidence.digest(config, command) if command.verify else ""
-        started = time.monotonic()
-        code, output, timed_out = _run_shell(command.run, config.root, command.timeout, extra_env)
-        passed = code == 0 and not timed_out
-        tail = "\n".join(output.strip().splitlines()[-OUTPUT_TAIL:])
-        if timed_out:
-            tail = f"超过 {command.timeout} 秒没有结束，已终止。\n{tail}".strip()
-        if extra_env and not passed and "not a git repository" in output.lower():
-            tail = f"{tail}\n{NO_GIT_HINT}".strip()
-        if command.verify:
-            problem = evidence.settle(
-                config, command, before, passed, timed_out, output, time.monotonic() - started, home.root if home else None
-            )
-            if problem:
-                passed = False
-                tail = f"{tail}\n{problem}".strip()
-        results.append(CommandResult(command.name, command.run, passed, tail, timed_out))
+        members = [command for command in block if command is not suite]
+        executed = {result.name: result for result in runner.run(suite, members)}
+        results.extend(executed[command.name] for command in block)
     return results
 
 
@@ -261,6 +349,7 @@ def run_check(
     check_rules: bool = True,
     with_mypy: bool | None = None,
 ) -> Result:
+    started = time.monotonic()
     checked = source or config
     run_mypy = with_mypy if with_mypy is not None else (gate is None or gate in checked.mypy.gates)
     if gate == "hook" and only is not None:
@@ -284,6 +373,8 @@ def run_check(
     if only is not None:
         related = only | {parent.as_posix() for path in only for parent in PurePosixPath(path).parents}
         new = [violation for violation in new if violation.path in only or related.intersection(violation.related)]
+    commands_started = time.monotonic()
+    commands = run_commands(checked, gate, only, config, snapshot_env(checked) if source else None) if with_commands else []
     return Result(
         gate=gate,
         violations=collected.violations,
@@ -293,7 +384,9 @@ def run_check(
         rewrote=rewrote,
         has_baseline=stored is not None,
         errors=errors,
-        commands=run_commands(checked, gate, only, config, snapshot_env(checked) if source else None) if with_commands else [],
+        commands=commands,
         files=frozenset(collected.files),
         notices=collected.notices,
+        static_seconds=commands_started - started,
+        command_seconds=time.monotonic() - commands_started,
     )

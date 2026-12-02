@@ -69,9 +69,11 @@ def test_the_page_shrinks_its_code_context_to_fit_the_budget(repo: Repo, monkeyp
     repo.configure(OFF)
     repo.write("a.py", "".join(f"x{n} = 1  # c\n" for n in range(40)))
     config = load_config(repo.root)
-    assert webreport.build(config)[1]["report"]["context"] == 3
-    full = len(webreport.build(config)[0].encode("utf-8"))
-    monkeypatch.setattr(webreport, "BUDGET", full - 1)
+    result = webreport.runner.run_check(config, "ci", with_commands=False, check_rules=False, with_mypy=True)
+    monkeypatch.setattr(webreport.runner, "run_check", lambda *args, **kwargs: result)
+    full, data = webreport.build(config)
+    assert data["report"]["context"] == 3
+    monkeypatch.setattr(webreport, "BUDGET", len(full.encode("utf-8")) - 1)
     shrunk = webreport.build(config)[1]
     assert shrunk["report"]["context"] == 1
     monkeypatch.setattr(webreport, "BUDGET", 1)

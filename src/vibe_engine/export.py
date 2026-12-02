@@ -253,8 +253,10 @@ def build(
             "errors": list(result.errors),
             "notices": list(result.notices),
             "warnings": list(result.warnings),
+            "timing": {"static_seconds": round(result.static_seconds, 3), "command_seconds": round(result.command_seconds, 3)},
             "commands": [
-                {"name": command.name, "run": command.run, "ok": command.ok, "output": command.output}
+                {"name": command.name, "run": command.run, "ok": command.ok, "output": command.output,
+                 "timed_out": command.timed_out, "seconds": round(command.seconds, 3), "shared_from": command.shared_from or None}
                 for command in result.commands
             ],
         },

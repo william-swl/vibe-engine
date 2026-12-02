@@ -96,6 +96,8 @@ def _commands(before: Config, after: Config) -> list[str]:
             found.append(f"command:{item.name} 缩短超时")
         if item.verify and not match.verify:
             found.append(f"command:{item.name} 关闭验证")
+        if item.verify and "hook" not in item.gates and not item.defers_hook_evidence and match.defers_hook_evidence:
+            found.append(f"command:{item.name} 收工不再要求验证记录")
         if ("hook" in item.gates or item.verify) and match.files and (not item.files or not set(match.files) >= set(item.files)):
             found.append(f"command:{item.name} 限定了文件")
     return found
