@@ -321,7 +321,7 @@ def _merge_delivery_base(root: Path, base: str) -> None:
         write_atomic(admin / "vibe-engine-finish-merge.json", json.dumps(_merge_signature(root, merge_head)), mode=0o600)
         files = "\n".join(f"  {shlex.quote(path)}" for path in conflicts)
         raise ConfigError(f"在 {root} 整合基准时出现冲突：\n{files}\n"
-                          "解决后暂存冲突文件、运行 `git merge --continue`，再重试原 finish 命令。可用 `git merge --abort` 中止。") from error
+                          "解决后暂存冲突文件、运行 `git commit --no-edit`，再重试原 finish 命令。可用 `git merge --abort` 中止。") from error
 
 
 def _integrate(root: Path, base: str, branch: str, policy: GitWorkflow) -> str:

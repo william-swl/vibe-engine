@@ -124,7 +124,7 @@ def test_start_recovers_only_its_own_interrupted_worktree(
     clones: tuple[Repo, Repo, Repo], monkeypatch: pytest.MonkeyPatch, created: bool,
 ) -> None:
     from vibe_engine import git_workflow, git_workflow_git
-    from vibe_engine.config import ConfigError, load_config
+    from vibe_engine.config import load_config
 
     _, main, _ = clones
     name = "feat/interrupted"
@@ -135,12 +135,12 @@ def test_start_recovers_only_its_own_interrupted_worktree(
         if args[:2] == ("worktree", "add"):
             if created:
                 original(root, *args)
-            raise ConfigError("interrupted")
+            raise KeyboardInterrupt("interrupted")
         return original(root, *args)
 
     with monkeypatch.context() as patch:
         patch.setattr(git_workflow_git, "_run", interrupted)
-        with pytest.raises(ConfigError, match="interrupted"):
+        with pytest.raises(KeyboardInterrupt, match="interrupted"):
             git_workflow.start(load_config(main.root), name, path)
     if not created:
         main.git("worktree", "add", "--lock", "--reason", "user lock", "-b", name, str(path), "main")
@@ -246,7 +246,10 @@ def test_local_finish_can_continue_without_pushing(clones: tuple[Repo, Repo, Rep
 
 
 @pytest.mark.parametrize("mode", ["local", "pr"])
-def test_finish_conflicts_allow_agent_to_edit_only_unmerged_files(clones: tuple[Repo, Repo, Repo], mode: str) -> None:
+def test_finish_conflicts_allow_agent_to_edit_only_unmerged_files(
+    clones: tuple[Repo, Repo, Repo], mode: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GIT_EDITOR", "false")
     seed, main, remote = clones
     config = seed.root / "engine.toml"
     config.write_text(config.read_text().replace('mode = "local"', f'mode = "{mode}"') +
@@ -264,7 +267,7 @@ def test_finish_conflicts_allow_agent_to_edit_only_unmerged_files(clones: tuple[
     upstream = seed.git("rev-parse", "HEAD")
 
     message = engine(feature, "git", "finish", code=2)
-    assert all(part in message for part in (str(feature.root), "example.txt", "git merge --continue", "git merge --abort"))
+    assert all(part in message for part in (str(feature.root), "example.txt", "git commit --no-edit", "git merge --abort"))
     assert feature.git("rev-parse", "HEAD") == before
     assert feature.git("rev-parse", "MERGE_HEAD") == upstream
     assert prepare(feature, feature.root / "example.txt") == ""
@@ -272,7 +275,7 @@ def test_finish_conflicts_allow_agent_to_edit_only_unmerged_files(clones: tuple[
     feature.write("example.txt", "resolved\n")
     feature.git("add", "example.txt")
     assert "MERGE_HEAD" in prepare(feature, feature.root / "example.txt", code=2)
-    feature.git("-c", "core.editor=true", "merge", "--continue")
+    feature.git("commit", "--no-edit")
     assert "命令 1/1 通过" in engine(feature, "git", "finish")
     assert remote.git("rev-parse", "main") == upstream
     if mode == "local":

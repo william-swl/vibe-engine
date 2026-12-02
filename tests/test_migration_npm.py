@@ -28,7 +28,10 @@ def test_workspace_verified_before_publication(tmp_path: Path, capsys: pytest.Ca
     subprocess.run(['npm', 'install', '--package-lock-only', '--no-audit', '--ignore-scripts'], cwd=tmp_path, check=True)
     ci = tmp_path / '.github/workflows/ci.yml'
     ci.parent.mkdir(parents=True)
-    ci.write_text('jobs:\n  test:\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          cache: npm\n          cache-dependency-path: package-lock.json\n      - run: npm ci\n      - run: npm test\n      - run: npm run integration\n')
+    ci.write_text('name: >-\n  npm checks\njobs:\n  test:\n    name: npm tests\n    steps:\n'
+                  '      - uses: actions/setup-node@v4\n        with:\n          cache: npm\n'
+                  '          cache-dependency-path: package-lock.json\n      - name: Install npm dependencies\n'
+                  '        run: npm ci\n      - run: npm test\n      - run: npm run integration\n')
     lock = tmp_path / 'package-lock.json'
     before = (root.read_bytes(), lock.read_bytes())
     assert invoke(tmp_path) == 0
@@ -40,6 +43,8 @@ def test_workspace_verified_before_publication(tmp_path: Path, capsys: pytest.Ca
     manifest.write_text(manifest.read_text().replace('exit(17)', 'exit(0)'))
     assert invoke(tmp_path, '--apply', '--expect', token) == 2
     assert invoke(tmp_path, '--apply') == 0
+    labels = ('name: >-\n  npm checks', 'name: npm tests', 'name: Install npm dependencies')
+    assert all(label in ci.read_text() for label in labels)
     assert 'cache: pnpm' in ci.read_text()
     assert 'cache-dependency-path: pnpm-lock.yaml' in ci.read_text()
     assert 'pnpm install --frozen-lockfile' in ci.read_text()
@@ -51,6 +56,41 @@ def test_workspace_verified_before_publication(tmp_path: Path, capsys: pytest.Ca
     stamp = target.stat().st_mtime_ns
     assert invoke(tmp_path, '--apply') == 0
     assert target.stat().st_mtime_ns == stamp
+
+
+def test_migration_accepts_null_scripts(tmp_path: Path) -> None:
+    manifest = tmp_path / 'package.json'
+    manifest.write_text('{"name":"root","version":"1.0.0","scripts":null}')
+    subprocess.run(['npm', 'install', '--package-lock-only', '--no-audit', '--ignore-scripts'], cwd=tmp_path, check=True)
+    assert invoke(tmp_path, '--apply') == 0
+    assert json.loads(manifest.read_text())['scripts'] is None
+    assert (tmp_path / 'pnpm-lock.yaml').is_file()
+
+
+@pytest.mark.parametrize('scripts', [[], {'test': None}])
+def test_migration_rejects_invalid_scripts(tmp_path: Path, scripts: object, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / 'package.json').write_text(json.dumps({'scripts': scripts}))
+    (tmp_path / 'package-lock.json').write_text('{}')
+    assert invoke(tmp_path, '--apply') == 2
+    assert 'package.json scripts 必须是命令字符串的映射' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('workflow', [
+    'jobs:\n  test:\n    steps:\n      - {name: npm tests, run: npm ci --ignore-scripts}\n',
+    'name: &cmd npm ci --ignore-scripts\njobs:\n  test:\n    steps:\n      - run: *cmd\n',
+])
+def test_workflow_names_do_not_exempt_executable_content(
+    tmp_path: Path, workflow: str, capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / 'package.json').write_text('{}')
+    lock = tmp_path / 'package-lock.json'
+    lock.write_text('{}')
+    ci = tmp_path / '.github/workflows/ci.yml'
+    ci.parent.mkdir(parents=True)
+    ci.write_text(workflow)
+    assert invoke(tmp_path, '--apply') == 2
+    assert '.github/workflows/ci.yml:' in capsys.readouterr().err
+    assert lock.is_file() and ci.read_text() == workflow
 
 
 @pytest.mark.parametrize('directory_scope', ['workflow', 'job', 'step'])

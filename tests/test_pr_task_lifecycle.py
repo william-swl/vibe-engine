@@ -4,6 +4,7 @@ import json
 import os
 import shlex
 import shutil
+from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
@@ -88,6 +89,32 @@ def publish(seed: Repo, developer: Repo, task: Repo, state: Path, squash: bool) 
     assert developer.git("rev-parse", "main") == base
     assert task.root.is_dir() and developer.git("rev-parse", BRANCH) == sha
     return seed.git("rev-parse", "main"), {**record, "state": "MERGED"}
+
+
+def test_check_caches_do_not_block_worktree_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("RUFF_NO_CACHE", raising=False)
+    seed, repo = repositories(tmp_path)
+    config = '[git_workflow]\nmode = "local"\n'
+    caches = ["ruff"]
+    if find_spec("mypy") is not None:
+        config += '[mypy]\nenabled = true\ntargets = ["feature.py"]\n'
+        caches.append("mypy")
+    seed.configure(config)
+    seed.write("feature.py", "value: int = 1\n")
+    seed.commit_all("enable checks")
+    seed.git("push", "origin", "main")
+    task = Repo(tmp_path / "checked task")
+    repo.git("pull", "--ff-only")
+    engine(repo, "git", "start", BRANCH, "--path", str(task.root))
+    task.write("feature.py", "value: int = 2\n")
+    engine(task, "check")
+    admin = Path(task.git("rev-parse", "--absolute-git-dir"))
+    for tool in caches:
+        assert (admin / f"vibe-engine-{tool}-cache").is_dir()
+        assert not (task.root / f".{tool}_cache").exists()
+    task.commit_all("change a typed value")
+    assert "已回收" in engine(repo, "git", "finish", BRANCH)
+    assert not task.root.exists()
 
 
 @pytest.mark.parametrize(("trigger", "squash"), [("sync", False), ("start", True)])

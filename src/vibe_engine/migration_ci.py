@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from . import migration_docker
+from . import migration_docker, migration_npm
 from .config import ConfigError, tomllib
 from .migration_io import sources
 
@@ -109,12 +109,35 @@ def _line(line: str, where: str) -> str:
 
 def _json_scripts(text: str, name: str) -> str:
     data = json.loads(text)
+    scripts = migration_npm.scripts(data, name)
     changed = False
-    for script, command in data.get('scripts', {}).items():
+    for script, command in scripts.items():
         if OLD.search(command):
-            data['scripts'][script] = _line(command, f'{name} scripts.{script}')
+            scripts[script] = _line(command, f'{name} scripts.{script}')
             changed = True
     return json.dumps(data, indent=2, ensure_ascii=False) + '\n' if changed else text
+
+
+def _name_lines(node: Node | None, lines: list[str]) -> range:
+    if not isinstance(node, ScalarNode) or node.start_mark is None or node.end_mark is None:
+        return range(0)
+    start, end = node.start_mark, node.end_mark
+    if not re.fullmatch(r'''\s*(?:-\s+)?(?:name|'name'|"name")\s*:\s*''', lines[start.line][:start.column]):
+        return range(0)
+    if lines[start.line][start.column:].startswith(('&', '!')):
+        return range(0)
+    if end.column and not re.fullmatch(r'\s*(?:#.*)?', lines[end.line][end.column:]):
+        return range(0)
+    return range(start.line, end.line + bool(end.column))
+
+
+def _display_lines(text: str, name: str, lines: list[str]) -> set[int]:
+    workflow = _workflow(text, name)
+    scopes = [workflow]
+    for item in _mapping(workflow.get('jobs')).values():
+        job = _mapping(item)
+        scopes.extend([job, *(_mapping(step) for step in _steps(job))])
+    return {line for scope in scopes for line in _name_lines(scope.get('name'), lines)}
 
 
 def _convert(root: Path, path: Path, version: str, *, workspace: bool) -> str:
@@ -123,11 +146,13 @@ def _convert(root: Path, path: Path, version: str, *, workspace: bool) -> str:
     if path.name == 'package.json':
         return _json_scripts(text, name)
     original = text.splitlines()
-    lines = [_line(line, f'{name}:{i}') for i, line in enumerate(original, 1)]
+    workflow = name.startswith('.github/workflows/') and path.suffix in {'.yml', '.yaml'}
+    display = _display_lines(text, name, original) if workflow else set()
+    lines = [line if i in display else _line(line, f'{name}:{i + 1}') for i, line in enumerate(original)]
     if lines != original and migration_docker.is_dockerfile(path):
         migration_docker.convert(root, path, lines, version, workspace=workspace)
     changed = '\n'.join(lines) + ('\n' if text.endswith('\n') else '')
-    if changed != text and name.startswith('.github/workflows/') and path.suffix in {'.yml', '.yaml'}:
+    if changed != text and workflow:
         changed = _setup_jobs(text, changed, name)
     return changed
 
