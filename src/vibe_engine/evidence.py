@@ -186,7 +186,7 @@ def is_fresh(config: Config, command: Command) -> bool:
 def stale(config: Config, touched: set[str] | None, ran: set[str]) -> list[Command]:
     found = []
     for command in config.commands:
-        if not command.verify or command.name in ran:
+        if not command.verify or command.name in ran or command.defers_hook_evidence:
             continue
         if touched is not None and not any(matches(command, rel) for rel in touched):
             continue

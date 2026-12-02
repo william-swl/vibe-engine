@@ -28,6 +28,22 @@ def _violation_lines(result: Result, show_all: bool) -> list[str]:
     return lines
 
 
+def _command_lines(result: Result) -> list[str]:
+    lines = []
+    for command in result.commands:
+        status = "通过" if command.ok else "超时" if command.timed_out else "失败"
+        source = f"，共享 {command.shared_from}（用例累计）" if command.shared_from else ""
+        lines.append(f"命令 {command.name} {status}（{command.seconds:.2f} 秒{source}）")
+        if not command.ok:
+            lines.append(f"    {command.run}")
+            lines.extend(f"    {line}" for line in command.output.splitlines())
+        elif command.output:
+            lines.append(f"    {command.output.splitlines()[-1]}")
+    if result.commands:
+        lines.append(f"耗时：静态检查 {result.static_seconds:.2f} 秒，命令阶段 {result.command_seconds:.2f} 秒。")
+    return lines
+
+
 def render(result: Result, show_all: bool = False) -> str:
     lines = [f"警告：{warning}" for warning in result.warnings]
     lines.extend(_violation_lines(result, show_all))
@@ -37,10 +53,7 @@ def render(result: Result, show_all: bool = False) -> str:
         lines.append(f"提示：{notice}")
     if len(result.notices) > NOTICE_LIMIT:
         lines.append(f"提示：另有 {len(result.notices) - NOTICE_LIMIT} 条同类提示。")
-    for command in result.commands:
-        if not command.ok:
-            lines.append(f"命令 {command.name} 失败：{command.run}")
-            lines.extend(f"    {line}" for line in command.output.splitlines())
+    lines.extend(_command_lines(result))
     if result.rewrote:
         lines.append(f"基线已更新（收紧 {result.loose} 处），请一并提交 {BASELINE_NAME}。")
     elif result.loose and result.gate in ("commit", "ci"):

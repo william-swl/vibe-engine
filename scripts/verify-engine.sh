@@ -219,7 +219,6 @@ init_flow() {
 	expect_text 'mypy:assignment' .engine/baseline.json
 	"$CE" check >/dev/null
 	cd "$HERE"
-	python3 -m pytest -q tests/test_init_wizard.py
 }
 
 uninstall_flow() {
@@ -401,13 +400,14 @@ guard) guard_flow ;;
 report) report_flow ;;
 fix) fix_flow ;;
 mypy) mypy_flow ;;
-init) init_flow ;;
+init) init_flow; sh scripts/run-tests.sh tests/test_init_wizard.py ;;
+init-shell) init_flow ;;
 uninstall) uninstall_flow ;;
 architecture) architecture_flow ;;
 freeze) freeze_flow ;;
 docs) docs_flow ;;
 *)
-	echo "用法：verify-engine.sh check|hook|guard|report|fix|mypy|init|uninstall|architecture|freeze|docs" >&2
+	echo "用法：verify-engine.sh check|hook|guard|report|fix|mypy|init|init-shell|uninstall|architecture|freeze|docs" >&2
 	exit 2
 	;;
 esac

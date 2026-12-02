@@ -6,6 +6,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 ROOT="$(pwd)"
 
+started=$(date +%s)
 printf '%s\n' '构建源码包和安装包'
 "$PYTHON" -m venv "$WORK/venv"
 "$WORK/venv/bin/pip" install -q build
@@ -14,6 +15,7 @@ printf '%s\n' '构建源码包和安装包'
 	exit 1
 }
 
+printf '构建耗时：%s 秒\n' "$(($(date +%s) - started))"
 SDIST_ALLOWED=".gitignore LICENSE PKG-INFO README.md pyproject.toml src tests"
 
 fail=0
@@ -55,17 +57,21 @@ fi
 mkdir "$WORK/unpacked"
 tar xzf "$WORK"/dist/*.tar.gz -C "$WORK/unpacked"
 SOURCE="$(find "$WORK/unpacked" -mindepth 1 -maxdepth 1 -type d)"
+started=$(date +%s)
 printf '%s\n' '在独立环境安装源码包和测试依赖'
 "$WORK/venv/bin/pip" install -q "${SOURCE}[dev]" >"$WORK/install.log" 2>&1 || {
 	cat "$WORK/install.log"
 	exit 1
 }
+printf '依赖安装耗时：%s 秒\n' "$(($(date +%s) - started))"
+started=$(date +%s)
 printf '%s\n' '收集并运行源码包完整测试'
 (cd "$SOURCE" && "$WORK/venv/bin/python" "$ROOT/scripts/run-dist-tests.py") || {
 	echo "随源码包发布的测试没有通过" >&2
 	fail=1
 }
 
+printf '源码包测试耗时：%s 秒\n' "$(($(date +%s) - started))"
 [ "$fail" -eq 0 ] && echo "包内容检查通过：源码包 $(wc -l <"$WORK/sdist.top" | tr -d ' ') 个顶层条目，安装包只有 vibe_engine"
 if [ "$fail" -eq 0 ] && [ -n "${DIST_OUTPUT_DIR:-}" ]; then
 	mkdir "$DIST_OUTPUT_DIR"

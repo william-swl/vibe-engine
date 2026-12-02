@@ -16,9 +16,16 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 证据：命令输出和 `.engine/evidence/check-flow-2b2e5a04.json`。
 - 已知的坑：验证脚本用 PATH 里的 `vibe-engine`，用别的安装位置时设置 `VIBE_ENGINE`。
 
+## pytest 验证去重
+
+- 入口：`[[command]].pytest_batch` 和 `vibe-engine check --gate commit` / `--gate ci`。
+- 验证命令：`pytest-batch-flow`。
+- 什么结果算通过：全量命令和功能子集同时命中时只启动一次 pytest；功能验证记录由该次运行的实际结果生成，缺失、失败、超时或内容变化不写成功记录；单独 `vibe-engine verify` 仍会运行指定测试。
+- 证据：命令输出及 `.engine/evidence/` 内名为 `pytest-batch-flow` 的验证记录。
+
 ## 收工钩子
 
-- 功能：agent 每轮结束时只检查这一轮改的文件，有新增违规就拦回去，并拦住未记录的规则放宽和没有验证记录的功能改动。
+- 功能：agent 每轮结束时按改动选择快检，有新增违规就拦回去，并拦住未记录的规则放宽和缺少收工验证记录的功能改动。明确交由提交和 CI 验证的 pytest 子集不阻塞收工。
 - 使用者怎么到达：agent 结束一轮时由 Claude Code 或 Codex 自动运行 `vibe-engine hook stop`。
 - 入口：`src/vibe_engine/hook.py`
 - 前置条件：仓库有 `engine.toml` 和基线。
@@ -76,10 +83,17 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 功能：逐语言选择规则，接入关卡和项目命令，记录基线，运行诊断与首次检查，自动生成 GitHub Actions 工作流。
 - 使用者怎么到达：`vibe-engine init`、`vibe-engine init --with-mypy`、`vibe-engine doctor`。
 - 入口：`vibe-engine init`，实现位于 `src/vibe_engine/cli.py`。
-- 怎么运行：`sh scripts/verify-engine.sh init`
+- 怎么运行：`sh scripts/verify-engine.sh init-shell`
 - 验证命令：`init-flow`
-- 什么结果算通过：`init` 记录存量，完成诊断和首次检查。菜单能独立接入测试命令、调整文档路径、切换 Git 和开发计划策略，以及设置 Agent 检查和安装范围。重跑时沿用已有选择，保留用户设置和已有 CI。启用模板生成时，CI 默认固定本机版本，能提示重复工作流，并在显式覆盖时使用指定安装来源。已有 Mypy 配置的仓自动绑定，显式绑定可预览。
+- 什么结果算通过：`init` 记录存量，完成诊断和首次检查。启用模板生成时，CI 默认固定本机版本，能提示重复工作流，并在显式覆盖时使用指定安装来源。已有 Mypy 配置的仓自动绑定，显式绑定可预览。
 - 证据：命令输出和 `.engine/evidence/init-flow-3016c292.json`。
+
+## 仓库接入向导
+
+- 入口：交互运行 `vibe-engine init`。
+- 验证命令：`init-wizard-flow`。
+- 什么结果算通过：菜单能独立接入测试命令、调整文档路径、切换 Git 和开发计划策略，以及设置 Agent 检查和安装范围。重跑时沿用已有选择，保留用户设置和已有 CI。
+- 证据：`sh scripts/run-tests.sh tests/test_init_wizard.py` 的结果和对应验证记录。
 
 ## 项目卸载
 
@@ -126,6 +140,12 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 入口：`vibe-engine git sync`、`vibe-engine git start`、`vibe-engine git finish`、编辑前钩子和 Git `pre-push`。
 - 验证命令：`git-workflow-flow`
 - 证据：临时裸远程和两个克隆覆盖过期基准、工作树隔离、候选校验、拒绝后重试、模式切换和钩子安装卸载。
+
+## 本地推送验证复用
+
+- 入口：`vibe-engine git finish --push` 与 Git `pre-push`。
+- 验证命令：`git-push-reuse-flow`。
+- 什么结果算通过：`finish --push` 与本次同一远程、基准和候选匹配时只验证一次；直接推送、不匹配或复用凭证已消费时仍独立验证。验证失败不更新远端引用。
 
 ## 工作树回收
 

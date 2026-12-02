@@ -9,6 +9,8 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import pytest_batch
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:
@@ -173,6 +175,11 @@ class Command:
     files: tuple[str, ...] = ()
     feature: str = ""
     verify: bool = False
+    pytest_batch: str = ""
+
+    @property
+    def defers_hook_evidence(self) -> bool:
+        return bool(self.pytest_batch) and "hook" not in self.gates and {"commit", "ci"} <= set(self.gates)
 
 
 @dataclass(frozen=True)
@@ -475,7 +482,7 @@ def _guidance(item: dict) -> Guidance:
 
 
 def _command(item: dict) -> Command:
-    _known(item, {"name", "run", "gates", "timeout", "files", "feature", "verify"}, "[[command]]")
+    _known(item, {"name", "run", "gates", "timeout", "files", "feature", "verify", "pytest_batch"}, "[[command]]")
     name = _string(item, "name", "[[command]]")
     gates = _strings(item, "gates", DEFAULT_COMMAND_GATES, f"[[command]] {name}")
     unknown = sorted(set(gates) - set(GATES))
@@ -499,6 +506,7 @@ def _command(item: dict) -> Command:
         files=files,
         feature=feature,
         verify=verify,
+        pytest_batch=_string(item, "pytest_batch", f"[[command]] {name}") if "pytest_batch" in item else "",
     )
 
 
@@ -740,11 +748,17 @@ def _merge_rules(
 
 def _commands(data: dict) -> tuple[Command, ...]:
     commands = tuple(_command(item) for item in _tables(data, "command"))
-    names: set[str] = set()
+    names: dict[str, Command] = {}
     for command in commands:
         if command.name in names:
             raise ConfigError(f"[[command]] 名称重复：{command.name}")
-        names.add(command.name)
+        names[command.name] = command
+    for command in commands:
+        if not command.pytest_batch:
+            continue
+        suite = names.get(command.pytest_batch)
+        if not suite or suite.pytest_batch or suite.run != pytest_batch.INVOCATION or not pytest_batch.selectors(command.run):
+            raise ConfigError(f"[[command]] {command.name} 的 pytest_batch 必须指向无参数的测试命令，子命令只能指定测试文件")
     return commands
 
 

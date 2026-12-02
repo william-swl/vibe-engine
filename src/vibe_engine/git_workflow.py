@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shlex
 import shutil
 import stat
@@ -17,13 +18,25 @@ from .agents import PREPARE_TIMEOUT
 from .config import CONFIG_NAME, Config, ConfigError, GitWorkflow, load_config, parse_config
 from .files import write_atomic
 from .git_workflow_git import (
-    NETWORK_TIMEOUT, _ancestor, _branch, _github_repo, _idle, _is_sha, _network, _run, _sha, worktree_lock,
+    NETWORK_TIMEOUT,
+    PushUpdate,
+    _ancestor,
+    _branch,
+    _github_repo,
+    _idle,
+    _is_sha,
+    _network,
+    _push,
+    _reuse_push_validation,
+    _run,
+    _sha,
+    worktree_lock,
 )
 from .guard import run_guard
 from .install_state import locked
 from .loosening import reader_at
 from .report import render
-from .runner import run_check
+from .runner import GIT_BINDING, run_check
 
 PREPARE_BUDGET = PREPARE_TIMEOUT - 5
 
@@ -234,10 +247,14 @@ def _validate(root: Path, base: str, candidate: str) -> None:
     with _checkout(root, candidate) as (checkout, submodule_files):
         _require_candidate(checkout, candidate, "HEAD")
         stamps = _submodule_stamps(checkout, submodule_files)
+        started = time.monotonic()
         worktree_deps.prepare(checkout, require_ignored=True)
+        print(f"交付依赖准备：{time.monotonic() - started:.2f} 秒。")
         _require_candidate(checkout, candidate, "HEAD")
         _require_submodule_stamps(checkout, stamps)
+        started = time.monotonic()
         ok, messages = run_guard(checkout, base)
+        print(f"交付基线守卫：{time.monotonic() - started:.2f} 秒。")
         if not ok:
             raise ConfigError("\n".join(messages))
         config = load_config(checkout)
@@ -331,7 +348,7 @@ def _local_base(root: Path, policy: GitWorkflow, remote: str) -> tuple[str, str]
     return local, remote
 
 
-def _finish_local(root: Path, policy: GitWorkflow, branch: str, remote: str, push: bool) -> str:
+def _finish_local(root: Path, policy: GitWorkflow, branch: str, remote: str, push_url: str) -> str:
     with _operation(root):
         local, base = _local_base(root, policy, remote)
     candidate = _integrate(root, base, branch, policy)
@@ -343,12 +360,12 @@ def _finish_local(root: Path, policy: GitWorkflow, branch: str, remote: str, pus
         if candidate != local:
             _install(root, policy, local, candidate)
     print(f"本地 {policy.base} 已验证（{candidate}）。")
-    if push and candidate != remote:
-        _push_local(root, policy, candidate)
+    if push_url and candidate != remote:
+        _push_local(root, policy, PushUpdate(str(root), policy.remote, push_url, policy.base_ref, remote, candidate))
     return candidate
 
 
-def _push_target(root: Path, policy: GitWorkflow) -> tuple[str, str]:
+def _push_target(root: Path, policy: GitWorkflow) -> tuple[str, str, str]:
     push = _run(root, "remote", "get-url", "--push", "--all", "--", policy.remote).splitlines()
     if len(push) != 1:
         raise ConfigError("交付要求远程只有一个推送地址，请核对 Git remote 配置。")
@@ -357,16 +374,18 @@ def _push_target(root: Path, policy: GitWorkflow) -> tuple[str, str]:
         host, repository = _github_repo(push[0])
         if _github_repo(fetch)[1].casefold() != repository.casefold():
             raise ConfigError("远程的获取和推送地址指向不同仓库。请配置同仓库的 GitHub 远程。")
-        return host, repository
+        return host, repository, push[0]
     if push[0] != fetch:
         raise ConfigError("local 交付要求获取和推送地址一致，以便向同一远程确认提交。")
-    return "", ""
+    return "", "", fetch
 
 
-def _push_local(root: Path, policy: GitWorkflow, candidate: str) -> None:
+def _push_local(root: Path, policy: GitWorkflow, update: PushUpdate) -> None:
+    candidate = update.candidate
     try:
-        _push_target(root, policy)
-        _network(root, "git", "push", "--", policy.remote, f"{candidate}:{policy.base_ref}", timeout=600)
+        if _push_target(root, policy)[2] != update.url:
+            raise ConfigError("验证期间远程地址已变化，请重新交付。")
+        _push(root, update)
         actual = _fetch(root, policy)
     except ConfigError as error:
         raise ConfigError(f"本地交付已完成（{candidate}），推送未确认：{error}。核对远端后，可重试 `vibe-engine git finish --push`。") from error
@@ -400,7 +419,7 @@ def _open_pr(root: Path, repository: str, name: str, base: str) -> str:
 def _publish_pr(root: Path, policy: GitWorkflow, branch: str, feature: str, remote: str) -> str:
     if not shutil.which("gh"):
         raise ConfigError("创建 PR 需要安装并登录 GitHub CLI（gh）。")
-    host, repository = _push_target(root, policy)
+    host, repository, _ = _push_target(root, policy)
     _network(root, "gh", "auth", "status", "--hostname", host)
     name = branch.removeprefix("refs/heads/")
     existing = _open_pr(root, repository, name, policy.base)
@@ -448,12 +467,11 @@ def finish(config: Config, push: bool, name: str | None = None, *, retarget: boo
         if branch == policy.base_ref or (name and short != name):
             raise ConfigError("请在特性工作树执行，或在主目录指定已登记的特性分支。")
         with _operation(root):
-            if push:
-                _push_target(root, policy)
+            push_url = _push_target(root, policy)[2] if push else ""
             managed = worktree_tasks.check_target(root, short, policy, retarget=retarget)
             remote = _fetch(root, policy)
         if policy.mode == "local":
-            sha, url = _finish_local(root, policy, branch, remote, push), ""
+            sha, url = _finish_local(root, policy, branch, remote, push_url), ""
         else:
             sha, url = _finish_pr(root, policy, branch, remote, push)
         if managed and (url or policy.mode == "local"):
@@ -471,27 +489,43 @@ def cleanup(config: Config, name: str) -> int:
         return worktree_tasks.reconcile(root, policy, name)
 
 
+@contextmanager
+def _without_git_binding() -> Iterator[None]:
+    previous = {key: os.environ.pop(key) for key in GIT_BINDING if key in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(previous)
+
+
 def pre_push(config: Config, remote_name: str, refs: str) -> int:
     policy = config.git_workflow
     if policy.mode == "off":
         return 0
     root, _ = _layout(config)
-    for line in refs.splitlines():
+    lines = refs.splitlines()
+    for line in lines:
         fields = line.split()
         if len(fields) != 4:
             raise ConfigError("无法读取 Git pre-push 的引用更新。")
         _, source, target, previous = fields
         if target != policy.base_ref:
             continue
-        if remote_name != policy.remote:
-            raise ConfigError(f"基准分支只允许推送到配置的远程 {policy.remote}。")
-        if policy.mode == "pr":
-            raise ConfigError(f"PR 模式禁止直接更新远程 {policy.base}。")
-        if not _is_sha(source) or not _is_sha(previous) or not source.strip("0") or not previous.strip("0"):
-            raise ConfigError("Git 工作流要求远程基准已存在，并禁止删除它。")
-        if _sha(root, previous) is None:
-            raise ConfigError(f"本地缺少远程旧提交 {previous}，请先运行 `vibe-engine git sync`。")
-        if not _ancestor(root, previous, source):
-            raise ConfigError("拒绝非快进推送基准分支。")
-        _validate(root, previous, source)
+        _require_push_update(root, policy, remote_name, previous, source)
+        if len(lines) != 1 or not _reuse_push_validation(root, remote_name, fields):
+            with _without_git_binding():
+                _validate(root, previous, source)
     return 0
+
+
+def _require_push_update(root: Path, policy: GitWorkflow, remote_name: str, previous: str, source: str) -> None:
+    if remote_name != policy.remote:
+        raise ConfigError(f"基准分支只允许推送到配置的远程 {policy.remote}。")
+    if policy.mode == "pr":
+        raise ConfigError(f"PR 模式禁止直接更新远程 {policy.base}。")
+    if not _is_sha(source) or not _is_sha(previous) or not source.strip("0") or not previous.strip("0"):
+        raise ConfigError("Git 工作流要求远程基准已存在，并禁止删除它。")
+    if _sha(root, previous) is None:
+        raise ConfigError(f"本地缺少远程旧提交 {previous}，请先运行 `vibe-engine git sync`。")
+    if not _ancestor(root, previous, source):
+        raise ConfigError("拒绝非快进推送基准分支。")
