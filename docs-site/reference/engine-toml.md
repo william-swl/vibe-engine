@@ -108,10 +108,10 @@ run = "npm run typecheck"
 | 字段 | 含义 | 默认值 |
 | --- | --- | --- |
 | `autofix` | 收工前先自动修掉本轮改动文件中可安全修复的违规再检查（默认关，原因见 [自动修复](../concepts/autofix-and-linters.md)） | `false` |
-| `on_edit` | 改完单文件立即检查（仅 Claude Code） | `true` |
+| `on_edit` | Claude Code 编辑后检查。`"hard"` 仅拦截硬规则，`"all"` 检查全部适用的单文件静态规则，`"off"` 关闭编辑后检查 | `"hard"` |
 | `receipt` | 通过时的回执输出：`"changes"`、`"always"`、`"never"` | `"changes"` |
 
-从开启切换为关闭 `on_edit` 时需要一条 `[[loosened]]` 记录；收工检查仍会运行。
+旧配置中的 `true` 等同于 `"hard"`，`false` 等同于 `"off"`。`"all"` 降为 `"hard"` 时，`[[loosened]]` 的 `what` 写 `hook.on_edit 放宽为 hard`。从 `"all"` 或 `"hard"` 降为 `"off"` 时，写 `hook.on_edit 关闭`。收工、提交和 CI 各按自己的关卡配置执行。
 
 ## `[git_workflow]`
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from typing import TypedDict
 
 from .config import Config
 
@@ -248,6 +249,91 @@ def consecutive(runs: list[dict]) -> dict[str, int]:
     return {rule: length for rule, length in longest.most_common() if length > 1}
 
 
+class Friction(TypedDict):
+    edit_runs: int
+    edit_blocks: int
+    edit_block_share: float
+    edit_dedups: int
+    stop_runs: int
+    stop_blocks: int
+    sessions: int
+    edit_blocks_per_session: float
+    stop_blocks_per_session: float
+    measured_runs: int
+    output_chars: int
+    estimated_tokens: int
+    top_edit_rules: dict[str, int]
+
+
+def _friction_outcome(event: dict) -> str:
+    outcome = event.get("outcome")
+    gate = event.get("gate")
+    if not isinstance(outcome, str) or not outcome:
+        return ""
+    if outcome in ("edit-pass", "edit-block", "edit-dedup") and gate in (None, "edit"):
+        return outcome
+    if gate not in (None, "hook", "stop"):
+        return ""
+    return "stop-block" if outcome.startswith(("block", "config-error-")) or outcome == "stop-block" else "stop-pass"
+
+
+def friction(events: list[dict]) -> Friction:
+    runs: Counter[str] = Counter()
+    session_runs: Counter[str] = Counter()
+    sessions: set[tuple[str, str]] = set()
+    edit_rules: Counter[str] = Counter()
+    output_chars = measured_runs = 0
+    for event in events:
+        if not (outcome := _friction_outcome(event)):
+            continue
+        runs[outcome] += 1
+        if session := event.get("session"):
+            sessions.add((str(event.get("agent") or "unknown"), str(session)))
+            session_runs[outcome] += 1
+        if outcome == "edit-block":
+            edit_rules.update((event.get("rules") or {}).keys())
+        chars = event.get("output_chars")
+        if type(chars) is int and chars >= 0:
+            measured_runs += 1
+            output_chars += chars
+    edit_runs = runs["edit-pass"] + runs["edit-block"] + runs["edit-dedup"]
+    return {
+        "edit_runs": edit_runs,
+        "edit_blocks": runs["edit-block"],
+        "edit_block_share": 100 * runs["edit-block"] / edit_runs if edit_runs else 0.0,
+        "edit_dedups": runs["edit-dedup"],
+        "stop_runs": runs["stop-pass"] + runs["stop-block"],
+        "stop_blocks": runs["stop-block"],
+        "sessions": len(sessions),
+        "edit_blocks_per_session": session_runs["edit-block"] / len(sessions) if sessions else 0.0,
+        "stop_blocks_per_session": session_runs["stop-block"] / len(sessions) if sessions else 0.0,
+        "measured_runs": measured_runs,
+        "output_chars": output_chars,
+        "estimated_tokens": round(output_chars / 2.5),
+        "top_edit_rules": dict(sorted(edit_rules.items(), key=lambda item: (-item[1], item[0]))[:5]),
+    }
+
+
+def render_friction(found: Friction, *, detailed: bool = True) -> str:
+    output = (
+        f"已记录的钩子输出累计 {found['output_chars']} 字符，估算约 {found['estimated_tokens']} 个 Token。"
+        if found["measured_runs"] else "暂无钩子输出字符数记录，无法估算 Token。"
+    )
+    lines = [
+        f"  编辑钩子运行 {found['edit_runs']} 次，拦截 {found['edit_blocks']} 次（{found['edit_block_share']:.1f}%），去重放行 {found['edit_dedups']} 次。",
+        f"  每个有标识的会话平均拦截次数：编辑 {found['edit_blocks_per_session']:.2f}，收工 {found['stop_blocks_per_session']:.2f}。",
+        f"  {output}",
+    ]
+    if detailed:
+        total_runs = found["edit_runs"] + found["stop_runs"]
+        lines.insert(0, "钩子摩擦与输出")
+        lines.append(f"  字符数覆盖 {found['measured_runs']}/{total_runs} 次钩子运行，按 2.5 字符/Token 估算。")
+        if found["top_edit_rules"]:
+            lines.append("  编辑期拦截最多的规则（最多 5 条）")
+            lines.extend(f"    {rule}：拦截 {count} 次" for rule, count in found["top_edit_rules"].items())
+    return "\n".join(lines)
+
+
 def activity(events: list[dict]) -> dict:
     groups: dict[tuple[str, str], dict] = {}
     runs = [event for event in events if event.get("outcome")]
@@ -268,6 +354,7 @@ def activity(events: list[dict]) -> dict:
     return {
         "usage": [{"agent": agent, "source": source, "name": name, "count": count} for (agent, source, name), count in sorted(usage.items())],
         "groups": sorted(groups.values(), key=lambda entry: (entry["gate"], entry["agent"])),
+        "friction": friction(events),
         "first": events[0].get("at", "") if events else "",
         "last": events[-1].get("at", "") if events else "",
     }
@@ -286,4 +373,5 @@ def render_activity(found: dict) -> str:
         sources = {"agent": "工具调用尝试", "user": "斜杠命令展开", "command": "成功执行的命令"}
         for item in found["usage"]:
             lines.append(f"    {item['agent']} / {sources.get(item['source'], item['source'])} / {item['name']}：{item['count']} 次")
+    lines.append(render_friction(found["friction"]))
     return "\n".join(lines)

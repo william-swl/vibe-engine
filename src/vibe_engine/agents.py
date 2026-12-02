@@ -84,6 +84,10 @@ def command_source() -> str:
     return CLAUDE if claude else CODEX
 
 
+def compact_output(verbose: bool = False) -> bool:
+    return not verbose and command_source() != "unknown"
+
+
 def absolute_command(event: str = "stop") -> str:
     stable = Path.home() / ".local" / "bin" / "vibe-engine"
     found = shutil.which("vibe-engine")

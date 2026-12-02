@@ -5,7 +5,6 @@ import json
 import sys
 
 import pytest
-
 from conftest import Repo
 from vibe_engine import events, init_wizard, rules_table, stats
 from vibe_engine.checks import shellcheck
@@ -109,6 +108,28 @@ def test_reset_and_rule_options_are_mutually_exclusive(repo: Repo) -> None:
         cli(repo, "baseline", "--reset", "--rule", "banned:")
     assert error.value.code == 2
     assert stored.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ((), "需要命令名，或使用 --needed"),
+        (("--add",), "需要命令名"),
+        (("export", "--needed"), "--needed 不能与命令名"),
+        (("--needed", "--add"), "--needed 不能与命令名或 --add"),
+        (("--needed", "--files", "export.py"), "仅用于 --add"),
+        (("export", "--path", "export.py"), "--path 只能与 --needed"),
+        (("--needed", "--path", "../outside.py"), "--path 必须指向仓库内的文件"),
+    ],
+)
+def test_verify_needed_rejects_invalid_arguments(
+    repo: Repo, capsys: pytest.CaptureFixture[str], args: tuple[str, ...], message: str
+) -> None:
+    repo.configure()
+    assert cli(repo, "verify", *args) == 2
+    result = capsys.readouterr()
+    assert message in result.err
+    assert not result.out
 
 
 def test_prepare_reads_a_pipe_but_not_an_interactive_terminal(monkeypatch: pytest.MonkeyPatch) -> None:

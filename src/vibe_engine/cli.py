@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from collections import Counter
 from contextlib import nullcontext
 from dataclasses import replace
@@ -98,7 +99,7 @@ def _check(args: argparse.Namespace) -> int:
     if args.format == "json":
         print(json.dumps(data, ensure_ascii=False, indent=2))
     else:
-        print(render(result, show_all=args.all))
+        print(render(result, show_all=args.all, compact=agents.compact_output(args.verbose)))
     return 0 if result.ok else 1
 
 
@@ -283,15 +284,31 @@ def _commands(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify_needed(args: argparse.Namespace) -> int:
+    if args.name is not None or args.add:
+        raise ConfigError("--needed 不能与命令名或 --add 同时使用")
+    if args.run is not None or args.files or args.feature:
+        raise ConfigError("--run、--files、--feature 仅用于 --add")
+    print("\n".join(verifying.needed(load_config(_root(args)), args.path, verbose=args.verbose)))
+    return 0
+
+
 def _verify(args: argparse.Namespace) -> int:
+    if args.needed:
+        return _verify_needed(args)
+    if args.path is not None:
+        raise ConfigError("--path 只能与 --needed 同时使用")
+    if args.name is None:
+        raise ConfigError("verify 需要命令名，或使用 --needed 查询待验证命令")
     root = _root(args)
+    compact = agents.compact_output(args.verbose)
     if args.add:
         if not args.run:
             raise ConfigError("--add 要同时写 --run")
-        lines = verifying.add(root, args.name, args.run, args.files, args.feature)
+        lines = verifying.add(root, args.name, args.run, args.files, args.feature, compact=compact)
         ok = lines[0].startswith("已加入")
     else:
-        ok, lines = verifying.run(load_config(root), args.name)
+        ok, lines = verifying.run(load_config(root), args.name, compact=compact)
     if ok:
         events.record_command(root, "verify")
     print("\n".join(line for line in lines if line))
@@ -453,7 +470,12 @@ def _hook_prepare(args: argparse.Namespace) -> int:
 
 
 def _deps_prepare(args: argparse.Namespace) -> int:
-    worktree_deps.prepare(_root(args))
+    root = _root(args)
+    compact = agents.compact_output(args.verbose)
+    started = time.monotonic()
+    worktree_deps.prepare(root, compact=compact)
+    if compact:
+        print(f"依赖已就绪（{time.monotonic() - started:.2f} 秒）。")
     return 0
 
 
@@ -462,11 +484,12 @@ def _git_sync(args: argparse.Namespace) -> int:
 
 
 def _git_start(args: argparse.Namespace) -> int:
-    return git_workflow.start(load_config(_root(args)), args.branch, args.path)
+    return git_workflow.start(load_config(_root(args)), args.branch, args.path, compact=agents.compact_output(args.verbose))
 
 
 def _git_finish(args: argparse.Namespace) -> int:
-    return git_workflow.finish(load_config(_root(args)), args.push, args.branch, retarget=args.retarget)
+    return git_workflow.finish(load_config(_root(args)), args.push, args.branch, retarget=args.retarget,
+                               compact=agents.compact_output(args.verbose))
 
 
 def _git_cleanup(args: argparse.Namespace) -> int:
@@ -494,7 +517,15 @@ def _stats(args: argparse.Namespace) -> int:
         print(json.dumps(found, ensure_ascii=False, indent=2) if args.json else stats.render_trial(found))
         return 0
     summary = stats.summarize(recorded)
-    print(json.dumps(summary, ensure_ascii=False, indent=2) if args.json else stats.render(summary))
+    friction = stats.friction(recorded)
+    has_friction = friction["edit_runs"] or friction["stop_runs"]
+    if args.json:
+        data = {**(summary or {}), "friction": friction} if has_friction else summary
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        print(stats.render(summary))
+        if has_friction:
+            print(stats.render_friction(friction, detailed=False))
     return 0
 
 
@@ -514,12 +545,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=__version__)
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--root", help="仓库根目录（默认从当前目录向上找 engine.toml）")
+    verbose = argparse.ArgumentParser(add_help=False)
+    verbose.add_argument("--verbose", action="store_true", help="展开详细输出（agent 环境默认精简）")
     commands = parser.add_subparsers(dest="command", required=True)
 
     deps = migration.register(commands, shared)
-    deps.add_parser("prepare", parents=[shared], help="准备本工作树的依赖环境").set_defaults(handler=_deps_prepare)
+    deps.add_parser("prepare", parents=[shared, verbose], help="准备本工作树的依赖环境").set_defaults(handler=_deps_prepare)
 
-    check = commands.add_parser("check", parents=[shared], help="运行检查，只拦基线之外的新增违规")
+    check = commands.add_parser("check", parents=[shared, verbose], help="运行检查，只拦基线之外的新增违规")
     check.add_argument("--gate", choices=GATES, help="按关卡运行：hook 只跑快检查，ci 不改写基线")
     check.add_argument("--all", action="store_true", help="同时列出基线内的存量违规")
     check.add_argument("--format", choices=("text", "json"), default="text", help="输出格式：json 含全部违规、规则说明和代码上下文")
@@ -546,11 +579,11 @@ def build_parser() -> argparse.ArgumentParser:
     operations = workflow.add_subparsers(dest="operation", required=True)
     sync = operations.add_parser("sync", parents=[shared], help="获取远程基准并安全快进本地基准")
     sync.set_defaults(handler=_git_sync)
-    start = operations.add_parser("start", parents=[shared], help="同步基准并创建功能工作树")
+    start = operations.add_parser("start", parents=[shared, verbose], help="同步基准并创建功能工作树")
     start.add_argument("branch", help="功能分支名")
     start.add_argument("--path", type=Path, help="新工作树目录")
     start.set_defaults(handler=_git_start)
-    finish = operations.add_parser("finish", parents=[shared], help="验证并交付当前分支")
+    finish = operations.add_parser("finish", parents=[shared, verbose], help="验证并交付当前分支")
     finish.add_argument("branch", nargs="?", help="从主目录交付指定的受管任务")
     finish.add_argument("--push", action="store_true", help="推送已验证的提交；PR 模式同时创建或复用 PR")
     finish.add_argument("--retarget", action="store_true", help="将尚无交付记录的任务改用当前 Git 工作流配置")
@@ -644,8 +677,10 @@ def build_parser() -> argparse.ArgumentParser:
     suggest.add_argument("--apply", action="store_true", help="把验证通过的命令写进 engine.toml")
     suggest.set_defaults(handler=_commands)
 
-    prove = commands.add_parser("verify", parents=[shared], help="运行一条 [[command]]，通过就写下针对当前文件内容的验证记录")
-    prove.add_argument("name", help="engine.toml 里 [[command]] 的 name")
+    prove = commands.add_parser("verify", parents=[shared, verbose], help="运行一条验证命令并记录结果，或查询当前待验证的命令")
+    prove.add_argument("name", nargs="?", help="engine.toml 里 [[command]] 的 name")
+    prove.add_argument("--needed", action="store_true", help="只查询缺少有效验证记录的关联命令，不执行命令")
+    prove.add_argument("--path", action="append", help="--needed 时用指定文件代替 Git 改动列表，可重复（相对仓库根目录或绝对路径）")
     prove.add_argument("--add", action="store_true", help="新增一条验证命令：先实际运行一次，通过才写进 engine.toml")
     prove.add_argument("--run", help="--add 时要运行的命令")
     prove.add_argument("--files", nargs="+", action="extend", default=[], help="--add 时：改了这些文件（glob）就要重新验证")
@@ -678,10 +713,10 @@ def build_parser() -> argparse.ArgumentParser:
     skill = hook_events.add_parser("skill", help="记录本仓 skill 的一次触发")
     skill.set_defaults(handler=_hook_skill)
 
-    summary = commands.add_parser("stats", parents=[shared], help="收工钩子拦了什么、修好了多少")
+    summary = commands.add_parser("stats", parents=[shared], help="统计钩子拦截、修复和输出开销")
     summary.add_argument("--json", action="store_true", help="输出 JSON")
     summary.add_argument("--attention", action="store_true", help="列出值得看一眼的规则：被放行过的、反复被拦的、从没拦过的、没有示例的")
-    summary.add_argument("--by-agent", action="store_true", help="按关卡和执行环境汇总规则触犯记录；与 --attention 同用时按 Agent 拆分反复违规")
+    summary.add_argument("--by-agent", "--activity", action="store_true", help="显示钩子摩擦详情及各关卡和执行环境的活动；与 --attention 同用时按 Agent 拆分反复违规")
     summary.add_argument("--trial", action="store_true", help="对照两周试用的标准给出是否达标（误拦比例、连拦 3 次放行、同一会话内改好的比例）")
     summary.set_defaults(handler=_stats)
     return parser

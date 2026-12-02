@@ -206,7 +206,11 @@ def test_report_stats_include_all_attention_kinds_and_count_distinct_blocks(
     assert plain["stats"] == {key: value for key, value in summary.items() if key not in {"daily", "trial", "attention"}}
 
 
-def test_default_text_output_is_unchanged(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+def test_default_text_output_is_unchanged(
+    repo: Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("CLAUDE_CODE_CHILD_SESSION", "CLAUDECODE", "CODEX_THREAD_ID"):
+        monkeypatch.delenv(name, raising=False)
     repo.configure(OFF)
     repo.write("a.py", "x = 1  # stray\n")
     main(["check", "--root", str(repo.root)])

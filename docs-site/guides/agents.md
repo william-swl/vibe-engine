@@ -42,9 +42,9 @@ sequenceDiagram
         S->>H: 2. UserPromptSubmit（hook prompt）
         H->>TMP: 写入本轮起点快照：未提交文件哈希 + HEAD + engine.toml + baseline.json
         S->>S: AI 编辑代码文件
-        opt 仅 Claude Code（[hook] on_edit = true）
+        opt 仅 Claude Code（[hook] on_edit 为 hard 或 all）
             S->>H: 3. PostToolUse（hook edit）
-            H-->>S: 只查刚改的那个文件；有新增违规立即退出码 2 打回
+            H-->>S: 检查刚改的文件；发现尚未提示的违规时返回简报和退出码 2
         end
         S->>H: 4. Stop（hook stop）
         H->>TMP: 读取本轮起点快照，计算“本轮变动文件”与“配置/基线是否放宽”
@@ -55,6 +55,12 @@ sequenceDiagram
         end
     end
 ```
+
+### Claude Code 编辑后检查
+
+`[hook] on_edit` 默认是 `"hard"`，即时拦截禁用规则（`banned:*`）、架构边界（`boundary:*`）、屏蔽检查（`engine:no-suppression`）、冻结路径（`frozen:*`）和 Python 语法错误（`ruff:E9*`）。未用导入、未定义名称、复杂度和注释等其他违规由 `Stop` 检查。`"all"` 在编辑后运行全部适用的单文件静态检查，`"off"` 关闭编辑后检查。收工、提交和 CI 各按自己的关卡配置执行。
+
+编辑拦截的简报最多 600 字符，每条规则最多列 3 处位置。同一轮指令里，同一文件上的同一条违规规则只提示一次。检查发现该违规已修复后，再次引入时会重新拦截。发出新一轮指令会重置提示记录。
 
 ### 开工与收工比对快照的存储位置与触发关卡
 
@@ -92,7 +98,7 @@ flowchart TD
   ```toml
   [hook]
   autofix = false      # 默认关：不在 AI 说完话后悄悄改文件（详见自动修复页）
-  on_edit = true       # Claude Code 改完单文件立即检查
+  on_edit = "hard"     # Claude Code 编辑后检查："hard" | "all" | "off"
   receipt = "changes"  # 回执："changes"（有改动且通过时）| "always" | "never"
   ```
 - **运行记录**：每次钩子运行都会往 `.engine/events.jsonl`（自动 gitignore，不含代码和文件路径）追加一条记录，供 `vibe-engine stats` 和 `vibe-engine report` 统计分析。

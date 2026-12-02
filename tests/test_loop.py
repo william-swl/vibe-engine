@@ -36,8 +36,8 @@ def event(
     session: str,
     rules: dict[str, int] | None = None,
     days_ago: float = 0.0,
-    **extra: str,
-) -> dict[str, str | dict[str, int]]:
+    **extra: str | int,
+) -> dict[str, str | int | dict[str, int]]:
     return {"at": at(days_ago), "outcome": outcome, "session": session, "rules": rules or {}, "fixed": {}, **extra}
 
 
@@ -137,6 +137,62 @@ def test_stats_flags_print_through_the_cli(repo: Repo, capsys: pytest.CaptureFix
     assert "还没有 bad 示例" in capsys.readouterr().out
     assert cli(repo, "stats", "--trial", "--json") == 0
     assert json.loads(capsys.readouterr().out)["blocks"] == 1
+
+
+def test_friction_aggregates_hook_runs_and_ranks_rules_by_edit_blocks() -> None:
+    rules = {f"ruff:{name}": 100 for name in ("F841", "F821", "F811", "F401", "E999", "E902")}
+    history = [
+        event("edit-block", "shared", rules, gate="edit", agent="claude", output_chars=40),
+        event("edit-block", "shared", {"ruff:F841": 1}, gate="edit", agent="claude", output_chars=10),
+        event("edit-block", "", gate="edit", output_chars=-1),
+        event("edit-dedup", "shared", {"ruff:F811": 1}, gate="edit", agent="claude", output_chars=0),
+        event("edit-pass", "shared", gate="edit", agent="codex"),
+        event("block-1", "shared", agent="claude"),
+        event("block-2", "shared", gate="hook", agent="codex", output_chars=50),
+        event("config-error-1", "stop-only", gate="hook", output_chars=25),
+        event("config-released", "stop-only", rules, gate="hook"),
+        event("pass", "stop-only", output_chars=True),
+        event("idle", "", output_chars="0"),
+        event("block", "commit-only", rules, gate="commit", output_chars=500),
+        {"kind": "feedback", "session": "feedback-only", "output_chars": 500},
+    ]
+    found = stats.friction(history)
+    assert (found["edit_runs"], found["edit_blocks"], found["edit_dedups"], found["edit_block_share"]) == (5, 3, 1, 60.0)
+    assert (found["stop_runs"], found["stop_blocks"], found["sessions"]) == (6, 3, 3)
+    assert found["edit_blocks_per_session"] == pytest.approx(2 / 3)
+    assert found["stop_blocks_per_session"] == 1.0
+    assert (found["measured_runs"], found["output_chars"], found["estimated_tokens"]) == (5, 125, 50)
+    assert list(found["top_edit_rules"].items()) == [
+        ("ruff:F841", 2), ("ruff:E902", 1), ("ruff:E999", 1), ("ruff:F401", 1), ("ruff:F811", 1),
+    ]
+
+
+def test_stats_shows_summary_and_activity_details_for_an_edit_only_log(
+    repo: Repo,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo.configure(RULES)
+    events.record(repo.root, event("edit-block", "a", {"banned:os.system": 1}, gate="edit", output_chars=125))
+    events.record(repo.root, event("edit-pass", "a", gate="edit"))
+
+    assert cli(repo, "stats") == 0
+    summary = capsys.readouterr().out
+    assert "编辑钩子运行 2 次，拦截 1 次（50.0%）" in summary
+    assert "编辑 1.00，收工 0.00" in summary
+    assert "125 字符，估算约 50 个 Token" in summary
+    assert "banned:os.system" not in summary
+
+    assert cli(repo, "stats", "--activity") == 0
+    detailed = capsys.readouterr().out
+    assert "字符数覆盖 1/2 次钩子运行" in detailed
+    assert "banned:os.system：拦截 1 次" in detailed
+
+    assert cli(repo, "stats", "--json") == 0
+    default_json = json.loads(capsys.readouterr().out)
+    assert cli(repo, "stats", "--activity", "--json") == 0
+    activity_json = json.loads(capsys.readouterr().out)
+    assert default_json["friction"] == activity_json["friction"]
+    assert activity_json["friction"]["top_edit_rules"] == {"banned:os.system": 1}
 
 
 def test_attention_can_split_repeated_violations_by_agent(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:

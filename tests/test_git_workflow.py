@@ -273,7 +273,7 @@ def test_finish_conflicts_allow_agent_to_edit_only_unmerged_files(clones: tuple[
     feature.git("add", "example.txt")
     assert "MERGE_HEAD" in prepare(feature, feature.root / "example.txt", code=2)
     feature.git("-c", "core.editor=true", "merge", "--continue")
-    assert "命令 1/1 通过" in engine(feature, "git", "finish")
+    assert "命令 1/1 通过" in engine(feature, "git", "finish", "--verbose")
     assert remote.git("rev-parse", "main") == upstream
     if mode == "local":
         candidate = feature.git("rev-parse", "HEAD")

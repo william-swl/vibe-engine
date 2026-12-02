@@ -1,21 +1,27 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import time
 from pathlib import Path
 
-from . import evidence
+from . import evidence, touch
 from .config import CONFIG_NAME, Command, Config, ConfigError, load_config, parse_config
-from .files import write_atomic
 from .detect import FAST_SECONDS, VALIDATE_TIMEOUT
+from .files import write_atomic
 from .runner import OUTPUT_TAIL, _run_shell
 
+COMPACT_TAIL = 20
+COMPACT_SUMMARY_LIMIT = 160
 
-def _tail(output: str) -> str:
-    return "\n".join(output.strip().splitlines()[-OUTPUT_TAIL:])
+
+def _tail(output: str, *, compact: bool = False) -> str:
+    limit = COMPACT_TAIL if compact else OUTPUT_TAIL
+    return "\n".join(output.strip().splitlines()[-limit:])
 
 
-def run(config: Config, name: str) -> tuple[bool, list[str]]:
+def run(config: Config, name: str, *, compact: bool = False) -> tuple[bool, list[str]]:
     command = next((item for item in config.commands if item.name == name), None)
     if command is None:
         known = "、".join(item.name for item in config.commands) or "（还没有任何命令）"
@@ -25,20 +31,26 @@ def run(config: Config, name: str) -> tuple[bool, list[str]]:
     code, output, timed_out = _run_shell(command.run, config.root, command.timeout)
     seconds = time.monotonic() - started
     passed = code == 0 and not timed_out
-    lines = [f"运行 {command.name}：{command.run}", _tail(output)]
     problem = evidence.settle(config, command, before, passed, timed_out, output, seconds) if command.verify else None
+    lines = [f"运行 {command.name}：{command.run}", _tail(output, compact=compact)]
     if timed_out:
         return False, [*lines, f"超过 {command.timeout} 秒没有结束，已终止。"]
     if code != 0:
         return False, [*lines, f"失败（退出码 {code}），没有写验证记录；针对同一内容的旧记录已作废。"]
     if problem:
         return False, [*lines, problem]
+    status = f"通过（{seconds:.1f} 秒）"
     if command.verify:
-        return True, [*lines, f"通过（{seconds:.1f} 秒），已写验证记录：针对 {len(evidence.covered_files(config, command))} 个文件的当前内容。"]
-    return True, [*lines, f"通过（{seconds:.1f} 秒）。这条命令没有 verify = true，所以不写验证记录。"]
+        status += f"，已写验证记录：针对 {len(evidence.covered_files(config, command))} 个文件的当前内容。"
+    else:
+        status += "。这条命令没有 verify = true，所以不写验证记录。"
+    if compact:
+        summary = "".join(output.rstrip().splitlines()[-1:]).strip()[:COMPACT_SUMMARY_LIMIT]
+        return True, [f"{command.name} {status}", summary]
+    return True, [*lines, status]
 
 
-def add(root: Path, name: str, run_text: str, files: list[str], feature: str) -> list[str]:
+def add(root: Path, name: str, run_text: str, files: list[str], feature: str, *, compact: bool = False) -> list[str]:
     config = load_config(root)
     if any(item.name == name for item in config.commands):
         raise ConfigError(f"已经有名为 {name} 的 [[command]]")
@@ -53,9 +65,9 @@ def add(root: Path, name: str, run_text: str, files: list[str], feature: str) ->
     seconds = time.monotonic() - started
     if timed_out or code != 0:
         why = f"超过 {VALIDATE_TIMEOUT} 秒没有结束" if timed_out else f"现在就不通过（退出码 {code}）"
-        return [f"没有加入：{why}。", _tail(output)]
+        return [f"没有加入：{why}。", _tail(output, compact=compact)]
     if evidence.digest(config, draft) != before:
-        return [f"没有加入：{evidence.CHANGED_DURING_RUN}", _tail(output)]
+        return [f"没有加入：{evidence.CHANGED_DURING_RUN}", _tail(output, compact=compact)]
     gates = ["hook", "commit", "ci"] if seconds <= FAST_SECONDS else ["commit", "ci"]
     block = [
         "[[command]]",
@@ -75,7 +87,7 @@ def add(root: Path, name: str, run_text: str, files: list[str], feature: str) ->
     fresh = load_config(root)
     command = next(item for item in fresh.commands if item.name == name)
     if evidence.matches(command, CONFIG_NAME):
-        ok, lines = run(fresh, name)
+        ok, lines = run(fresh, name, compact=compact)
         if not ok:
             if target.read_text(encoding="utf-8") == updated:
                 write_atomic(target, original)
@@ -84,3 +96,36 @@ def add(root: Path, name: str, run_text: str, files: list[str], feature: str) ->
         evidence.write(fresh, command, output, seconds, before)
     where = "agent 收工、提交、CI" if "hook" in gates else "提交、CI（太慢，不放进 agent 收工；收工时只核对验证记录）"
     return [f"已加入 {name}：用时 {seconds:.1f} 秒，会用于 {where}，并写了第一份验证记录。"]
+
+
+def _query_paths(root: Path, paths: list[str] | None) -> set[str] | None:
+    if paths is None:
+        dirty = touch.dirty(root)
+        return None if dirty is None else set(dirty)
+    base = Path(os.path.abspath(root))
+    found: set[str] = set()
+    for path in paths:
+        try:
+            found.add(Path(os.path.abspath(base / path)).relative_to(base).as_posix())
+        except ValueError as error:
+            raise ConfigError(f"--path 必须指向仓库内的文件：{path}") from error
+    return found
+
+
+def needed(config: Config, paths: list[str] | None = None, *, verbose: bool = False) -> list[str]:
+    touched = _query_paths(config.root, paths)
+    lines: list[str] = []
+    pending = False
+    for command in config.commands:
+        if not command.verify or (touched is not None and not any(evidence.matches(command, rel) for rel in touched)):
+            continue
+        label = f"{command.name}（{command.feature}）" if command.feature else command.name
+        if evidence.is_fresh(config, command):
+            if verbose:
+                lines.append(f"{label}：已覆盖且有效")
+        else:
+            lines.append(f"{label}：待验证 → vibe-engine verify {shlex.quote(command.name)}")
+            pending = True
+    if not pending:
+        lines.append("当前改动没有待验证的功能命令。")
+    return lines

@@ -100,10 +100,39 @@ def test_tightening_is_not_loosening() -> None:
     ('[development_plans]', '', 'development_plans.enabled 关闭'),
     ('[development_plans]', '[development_plans]\ngit_tracked=true', 'development_plans.git_tracked 允许跟踪'),
     ('[development_plans]', '[development_plans]\ndirectory="new"', None),
-    ('', '[hook]\non_edit=false', 'hook.on_edit 关闭'),
 ])
 def test_workflow_transitions(old: str, new: str, label: str | None) -> None:
     assert changed(old, new) == ([label] if label else [])
+
+
+@pytest.mark.parametrize(("setting", "mode"), [
+    ("", "hard"), ("true", "hard"), ("false", "off"),
+    ('"off"', "off"), ('"hard"', "hard"), ('"all"', "all"),
+])
+def test_on_edit_normalizes_legacy_values(setting: str, mode: str) -> None:
+    text = f"[hook]\non_edit = {setting}" if setting else ""
+    assert cfg(text).hook_on_edit == mode
+
+
+@pytest.mark.parametrize("setting", ['"true"', '"Hard"', '"sometimes"', "1", ' ["hard"]', '{}'])
+def test_on_edit_rejects_invalid_values(setting: str) -> None:
+    with pytest.raises(ConfigError, match=r"\[hook\].*on_edit.*off, hard, all"):
+        cfg(f"[hook]\non_edit = {setting}")
+
+
+@pytest.mark.parametrize(("old", "new", "expected"), [
+    ('"all"', '"hard"', ["hook.on_edit 放宽为 hard"]),
+    ('"hard"', '"off"', ["hook.on_edit 关闭"]),
+    ('"all"', '"off"', ["hook.on_edit 关闭"]),
+    ("true", "false", ["hook.on_edit 关闭"]),
+    ("true", '"hard"', []),
+    ("false", '"off"', []),
+    ('"off"', '"hard"', []),
+    ('"hard"', '"all"', []),
+    ('"off"', '"all"', []),
+])
+def test_on_edit_loosening_respects_mode_order(old: str, new: str, expected: list[str]) -> None:
+    assert changed(f"[hook]\non_edit = {old}", f"[hook]\non_edit = {new}") == expected
 
 
 def test_a_new_loosened_record_covers_the_item() -> None:

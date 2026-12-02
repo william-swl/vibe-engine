@@ -121,6 +121,8 @@ vibe-engine git start feat/example
 
 PR 在远端合并后，下次执行 `git start` 或 `git sync` 才会同步并检查回收条件。即使 PR 使用 squash 合并，也会核对平台记录的分支提交。需要保留或正在使用的工作树不会阻止其他安全回收。引擎在受管工作树写入的验证回执可一同回收，内容被修改的回执会保留。若已经用原生 Git 移除任务的工作树和本地分支，运行 `git cleanup 分支` 清除剩余登记，然后可以复用该任务名。
 
+在 Claude Code 或 Codex 的环境中，`git start`、`git finish` 和 `deps prepare` 默认只汇报依赖准备结果，失败时附日志尾部。用 `--verbose` 恢复实时安装日志和详细检查输出。
+
 ### 依赖准备与迁移
 
 新 Python 项目建议用 uv 创建并提交 `uv.lock`，新 JavaScript 项目建议用 pnpm 创建并提交 `pnpm-lock.yaml`。接入时会识别这些锁文件。`vibe-engine deps prepare` 按依赖根准备当前 worktree。不同 worktree 各自使用 `.venv` 或 `node_modules`，包管理器缓存可共享。现有 pip 和 npm 项目可以继续使用原工具。受管工作树的 `.venv/`、`node_modules/` 等依赖目录应被 Git 忽略；否则先更新并提交 `.gitignore`，再准备依赖或交付。没有 Git 的项目也可以运行 `deps prepare`，引擎将安装快照保存在 `.engine/vibe-engine-deps.json`，供下次安全重试。
@@ -148,7 +150,7 @@ Claude Code 的 `Edit`、`Write`、`MultiEdit` 和 `NotebookEdit` 在启用钩�
 ### check
 
 ```bash
-vibe-engine check [--gate hook|commit|ci] [--all] [--format json]
+vibe-engine check [--gate hook|commit|ci] [--all] [--format json] [--verbose]
 ```
 
 | 选项 | 作用 |
@@ -156,6 +158,7 @@ vibe-engine check [--gate hook|commit|ci] [--all] [--format json]
 | （无） | 运行静态检查和所有已配置的 `[[command]]`，包括只配置给某一关卡的命令。新增违规、失败的命令或检查器错误会导致检查失败 |
 | `--gate hook\|commit\|ci` | 按关卡运行，见[三道关卡](../concepts/gates.md)。`commit` 和 `ci` 均只读检查基线。基线有多余条目时，先运行 `vibe-engine check` 收紧，再暂存基线更新 |
 | `--all` | 连基线内的存量一起列出，清理旧代码时用 |
+| `--verbose` | 恢复逐条命令与违规详情。Claude Code 和 Codex 环境默认合并通过的命令并按规则汇总违规；不影响检查结果或 JSON 输出 |
 | `--format json` | 把完整结果输出成 JSON：每条违规的状态、语言、代码上下文，每条规则的原因和官方说明，可自动修复的标记；`--context N` 控制附几行代码，`--trend` 附基线历史 |
 
 ??? info "`--gate commit` 的快照模式"
@@ -225,17 +228,18 @@ vibe-engine fix [--rule 规则] [--path 路径] [--dry-run]
 
 | 命令 | 作用 |
 | --- | --- |
+| `vibe-engine verify --needed` | 查询当前 Git 改动关联且缺少有效记录的验证命令，不执行命令；非 Git 仓库查询全部。可重复用 `--path 文件` 代替 Git 改动列表；`--verbose` 也显示有效记录。不能与命令名或 `--add` 同用 |
 | `vibe-engine verify 名字` | 运行一条 `[[command]]`，通过就写下针对当前文件内容的验证记录 |
 | `vibe-engine verify 名字 --add --run … --files … --feature …` | 先运行命令，通过后写入 `engine.toml`。`--files` 可重复。如果覆盖范围包含配置文件，还会针对更新后的配置再验证一次 |
 
-详见[功能验证](../guides/verification.md)。
+在 Claude Code 或 Codex 环境中，`verify 名字` 成功时只汇报结果，失败时保留最后 20 行日志。用 `--verbose` 恢复通常的 40 行日志尾部。详见[功能验证](../guides/verification.md)。
 
 ## 观察
 
 | 命令 | 作用 |
 | --- | --- |
 | `vibe-engine report` | 生成离线只读网页 `.engine/report.html`，包含总览、违规问题、功能验证、环境诊断和拦截统计。以 CI 规则扫描工作区，不运行配置的命令。见 [问题浏览器、统计与依赖图](../guides/report-and-graph.md) |
-| `vibe-engine stats` | 收工钩子拦了什么、被拦的会话有多少在同一会话内改好；`--attention` 列出反复触犯的规则，`--by-agent` 按本地关卡及执行环境汇总，并列出 skill 触发和命令次数。与 `--attention` 同用时按 Agent 拆分反复违规。`--trial` 对照试用标准，`--json` 输出 JSON |
+| `vibe-engine stats` | 查看收工拦截与修复、编辑拦截率、去重次数和输出字符数；Token 按 2.5 字符/Token 估算，只统计已记录的输出。`--activity`（同 `--by-agent`）展开字符数覆盖率、拦截最多的编辑规则和各运行环境活动。`--attention` 列出反复触犯的规则，`--trial` 对照试用标准，`--json` 输出 JSON |
 | `vibe-engine feedback 规则 --false-positive --note …` | 记下“这次拦错了”，`stats --trial` 据此算误拦比例 |
 
 ## 供 agent 调用

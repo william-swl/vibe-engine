@@ -70,7 +70,7 @@ def test_root_links_fix_only_unique_targets_and_keep_original_layout(
     assert cli(repo, "fix", "--rule", "docs:absolute-link") == 1
     assert doc.read_bytes() == source.replace(b"/asset%20one.png", b"../../asset%20one.png").replace(b"/local.md", b"../local.md")
     capsys.readouterr()
-    assert cli(repo, "check") == 1
+    assert cli(repo, "check", "--verbose") == 1
     output = capsys.readouterr().out
     assert "多个候选" in output
     assert "`/app/` 找不到仓内目标" in output
@@ -84,7 +84,7 @@ def test_snapshot_checks_index_and_ignores_worktree_artifacts(repo: Repo, capsys
     repo.commit_all()
     repo.git("rm", "target.txt")
     repo.write("target.txt", "untracked replacement\n")
-    assert cli(repo, "check", "--gate", "commit") == 1
+    assert cli(repo, "check", "--gate", "commit", "--verbose") == 1
     assert "README.md:1 [docs:link]" in capsys.readouterr().out
     repo.git("add", "target.txt")
     repo.write("generated.md", "local build\n")

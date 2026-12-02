@@ -59,7 +59,18 @@ vibe-engine verify export-report --add \
 
 `--files` 的所有模式合起来必须至少匹配一个实际文件。若全部未匹配，`--add` 会列出模式并退出，不试跑命令，也不写配置或验证记录。单个模式可以暂时没有匹配。已有验证如果失去最后一个覆盖文件，即使命令退出码为 0，也不会获得有效记录；请更新路径或移除不再需要的验证。
 
-### 2. 实际拦截流程演示
+### 2. 收工前查询待验证命令
+
+```bash
+vibe-engine verify --needed
+vibe-engine verify --needed --path src/app/report/builder.py --verbose
+```
+
+`--needed` 列出当前 Git 改动中命中 `files` 且缺少有效记录的 `verify = true` 命令，包括暂存、未暂存、未跟踪和删除的文件。非 Git 仓库默认查询全部验证命令。也可以用一个或多个 `--path` 指定文件来代替 Git 改动列表；相对路径以仓库根目录为准。
+
+查询不会运行命令或写记录。有待验证项时，按输出运行相应的 `vibe-engine verify 名字`；没有待验证项时，会明确提示。加 `--verbose` 还会显示命中但记录仍有效的命令。查询不会改变收工、提交或 CI 关卡的行为。
+
+### 3. 实际拦截流程演示
 
 1. AI 修改了 `src/app/report/builder.py`，准备直接结单收工。
 2. 触发收工钩子 `vibe-engine hook stop`。钩子发现 `src/app/report/builder.py` 命中了 `export-report` 的 `files` 范围。

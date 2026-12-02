@@ -5,6 +5,7 @@ from pathlib import Path
 from . import freeze
 from .config import (
     DOCSTRING_MODES,
+    ON_EDIT_MODES,
     SHELLCHECK_SEVERITIES,
     BannedApi,
     Boundary,
@@ -137,13 +138,14 @@ def _flags(before: Config, after: Config) -> list[str]:
         ("ruff.enabled", before.ruff_enabled, after.ruff_enabled),
         ("mypy.enabled", before.mypy.enabled, after.mypy.enabled),
         ("docs.enabled", before.docs.enabled, after.docs.enabled),
-        ("hook.on_edit", before.hook_on_edit, after.hook_on_edit),
         ("git_workflow", before.git_workflow.mode != "off", after.git_workflow.mode != "off"),
         ("shellcheck.enabled", before.shellcheck_enabled, after.shellcheck_enabled),
     ):
         if was and not now:
             found.append(f"{label} 关闭")
     found += _workflow_flags(before, after)
+    if ON_EDIT_MODES.index(after.hook_on_edit) < ON_EDIT_MODES.index(before.hook_on_edit):
+        found.append("hook.on_edit 关闭" if after.hook_on_edit == "off" else "hook.on_edit 放宽为 hard")
     if DOCSTRING_MODES.index(after.docstrings) < DOCSTRING_MODES.index(before.docstrings):
         found.append(f"rules.docstrings 放宽为 {after.docstrings}")
     if SHELLCHECK_SEVERITIES.index(after.shellcheck_severity) < SHELLCHECK_SEVERITIES.index(before.shellcheck_severity):

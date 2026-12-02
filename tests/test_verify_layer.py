@@ -63,6 +63,65 @@ def test_verify_writes_a_record_that_goes_stale_when_a_covered_file_changes(
     assert evidence.is_fresh(config, command)
 
 
+@pytest.mark.parametrize("change", ["unstaged", "staged", "untracked", "deleted"])
+def test_verify_needed_lists_only_pending_commands_for_git_changes(
+    repo: Repo, capsys: pytest.CaptureFixture[str], change: str
+) -> None:
+    batch = '\n[[command]]\nname = "tests"\nrun = "sh scripts/run-tests.sh"\nfiles = ["src/**"]\n'
+    repo.write("scripts/run-tests.sh", 'test "$#" -gt 0 || touch ran\n')
+    member = SLOW.replace("test -f out.txt", "sh scripts/run-tests.sh tests/test_export.py")
+    project(repo, member.replace("files =", 'pytest_batch = "tests"\nfiles =') + batch)
+    capsys.readouterr()
+    assert cli(repo, "verify", "--needed") == 0
+    empty = "当前改动没有待验证的功能命令。"
+    assert capsys.readouterr().out.splitlines() == [empty]
+    assert cli(repo, "verify", "export") == 0
+    capsys.readouterr()
+    if change == "deleted":
+        (repo.root / "src/report/a.py").unlink()
+    else:
+        name = "src/report/new.py" if change == "untracked" else "src/report/a.py"
+        repo.write(name, "x = 2\n")
+        if change == "staged":
+            repo.git("add", name)
+    assert cli(repo, "verify", "--needed") == 0
+    assert capsys.readouterr().out.splitlines() == ["export（report export）：待验证 → vibe-engine verify export"]
+    assert not (repo.root / "ran").exists()
+    config = load_config(repo.root)
+    assert not evidence.is_fresh(config, config.commands[0])
+    assert cli(repo, "verify", "export") == 0
+    capsys.readouterr()
+    assert cli(repo, "verify", "--needed") == 0
+    assert capsys.readouterr().out.splitlines() == [empty]
+    assert cli(repo, "verify", "--needed", "--verbose") == 0
+    assert capsys.readouterr().out.splitlines() == ["export（report export）：已覆盖且有效", empty]
+
+
+def test_verify_needed_explicit_paths_replace_git_changes(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    project(repo)
+    repo.write("unrelated.txt", "untracked\n")
+    capsys.readouterr()
+    assert cli(repo, "verify", "--needed", "--path", "unrelated.txt", "--path", "./src/report/removed.py") == 0
+    assert capsys.readouterr().out.splitlines() == ["export（report export）：待验证 → vibe-engine verify export"]
+    path = repo.write("src/report/a.py", "x = 2\n")
+    assert cli(repo, "verify", "--needed", "--path", str(path)) == 0
+    assert "待验证 → vibe-engine verify export" in capsys.readouterr().out
+    assert cli(repo, "verify", "--needed", "--path", "unrelated.txt") == 0
+    assert capsys.readouterr().out.splitlines() == ["当前改动没有待验证的功能命令。"]
+
+
+def test_verify_needed_without_git_queries_all_verifications_without_running_them(
+    repo: Repo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = repo.configure(NO_RUFF + SLOW.replace("test -f out.txt", "touch ran"))
+    before = target.read_bytes()
+    assert cli(repo, "verify", "--needed") == 0
+    assert capsys.readouterr().out.splitlines() == ["export（report export）：待验证 → vibe-engine verify export"]
+    assert not (repo.root / "ran").exists()
+    assert not (repo.root / ".engine").exists()
+    assert target.read_bytes() == before
+
+
 def test_a_failing_verify_writes_no_record(repo: Repo) -> None:
     project(repo, SLOW.replace("test -f out.txt", "false"))
     assert cli(repo, "verify", "export") == 1

@@ -130,7 +130,7 @@ def _start_policy(root: Path, base: str, remote: str, previous: GitWorkflow) -> 
     return policy
 
 
-def start(config: Config, name: str, destination: Path | None = None) -> int:
+def start(config: Config, name: str, destination: Path | None = None, *, compact: bool = False) -> int:
     root, policy = _layout(config)
     ref = f"refs/heads/{name}"
     _run(root, "check-ref-format", ref)
@@ -143,7 +143,10 @@ def start(config: Config, name: str, destination: Path | None = None) -> int:
         worktree_tasks.reconcile(root, policy)
         path = worktree_tasks.create(root, name, destination, base, policy)
     print(f"{name} 工作树：{path}\n进入工作树：cd {shlex.quote(str(path))}", flush=True)
-    worktree_deps.prepare(path, require_ignored=True)
+    started = time.monotonic()
+    worktree_deps.prepare(path, require_ignored=True, compact=compact)
+    if compact:
+        print(f"依赖已就绪（{time.monotonic() - started:.2f} 秒）。")
     return 0
 
 
@@ -243,13 +246,14 @@ def _require_submodule_stamps(root: Path, before: dict[str, tuple[int, str]]) ->
         raise ConfigError("验证期间候选子模块文件已变化，请核对依赖或检查命令后重试。")
 
 
-def _validate(root: Path, base: str, candidate: str) -> None:
+def _validate(root: Path, base: str, candidate: str, *, compact: bool = False) -> None:
     with _checkout(root, candidate) as (checkout, submodule_files):
         _require_candidate(checkout, candidate, "HEAD")
         stamps = _submodule_stamps(checkout, submodule_files)
         started = time.monotonic()
-        worktree_deps.prepare(checkout, require_ignored=True)
-        print(f"交付依赖准备：{time.monotonic() - started:.2f} 秒。")
+        worktree_deps.prepare(checkout, require_ignored=True, compact=compact)
+        elapsed = time.monotonic() - started
+        print(f"依赖已就绪（{elapsed:.2f} 秒）。" if compact else f"交付依赖准备：{elapsed:.2f} 秒。")
         _require_candidate(checkout, candidate, "HEAD")
         _require_submodule_stamps(checkout, stamps)
         started = time.monotonic()
@@ -262,7 +266,7 @@ def _validate(root: Path, base: str, candidate: str) -> None:
             tracked = _run(checkout, "ls-files", "-z").split("\0")
             config = replace(config, staged_paths=tuple(sorted({path for path in (*tracked, *submodule_files) if path})))
         result = run_check(config, "ci")
-        print(render(result))
+        print(render(result, compact=compact))
         if not result.ok:
             raise ConfigError("待交付提交未通过 CI 关卡。")
         _require_candidate(checkout, candidate, "HEAD")
@@ -348,11 +352,11 @@ def _local_base(root: Path, policy: GitWorkflow, remote: str) -> tuple[str, str]
     return local, remote
 
 
-def _finish_local(root: Path, policy: GitWorkflow, branch: str, remote: str, push_url: str) -> str:
+def _finish_local(root: Path, policy: GitWorkflow, branch: str, remote: str, push_url: str, *, compact: bool) -> str:
     with _operation(root):
         local, base = _local_base(root, policy, remote)
     candidate = _integrate(root, base, branch, policy)
-    _validate(root, remote, candidate)
+    _validate(root, remote, candidate, compact=compact)
     with _operation(root):
         if _fetch(root, policy) != remote or _sha(root, policy.base_ref) != local:
             raise ConfigError("验证期间基准已变化，请重新运行 git finish 以整合并重验。")
@@ -433,13 +437,13 @@ def _publish_pr(root: Path, policy: GitWorkflow, branch: str, feature: str, remo
                    "--title", title, "--body", body)
 
 
-def _finish_pr(root: Path, policy: GitWorkflow, branch: str, remote: str, push: bool) -> tuple[str, str]:
+def _finish_pr(root: Path, policy: GitWorkflow, branch: str, remote: str, push: bool, *, compact: bool) -> tuple[str, str]:
     if _ancestor(root, "HEAD", remote):
         raise ConfigError("当前功能分支没有待交付的提交。")
     feature = _integrate(root, remote, branch, policy)
     if _run(root, "rev-parse", f"{feature}^{{tree}}") == _run(root, "rev-parse", f"{remote}^{{tree}}"):
         raise ConfigError("当前功能分支没有待交付的内容。")
-    _validate(root, remote, feature)
+    _validate(root, remote, feature, compact=compact)
     if _fetch(root, policy) != remote:
         raise ConfigError("验证期间远程基准已变化，请重新交付。")
     _require_candidate(root, feature, branch)
@@ -451,7 +455,7 @@ def _finish_pr(root: Path, policy: GitWorkflow, branch: str, remote: str, push: 
     return feature, ""
 
 
-def finish(config: Config, push: bool, name: str | None = None, *, retarget: bool = False) -> int:
+def finish(config: Config, push: bool, name: str | None = None, *, retarget: bool = False, compact: bool = False) -> int:
     origin, policy = _layout(config)
     root = worktree_tasks.lookup(origin, name) if name else origin
     if root is None:
@@ -471,9 +475,9 @@ def finish(config: Config, push: bool, name: str | None = None, *, retarget: boo
             managed = worktree_tasks.check_target(root, short, policy, retarget=retarget)
             remote = _fetch(root, policy)
         if policy.mode == "local":
-            sha, url = _finish_local(root, policy, branch, remote, push_url), ""
+            sha, url = _finish_local(root, policy, branch, remote, push_url, compact=compact), ""
         else:
-            sha, url = _finish_pr(root, policy, branch, remote, push)
+            sha, url = _finish_pr(root, policy, branch, remote, push, compact=compact)
         if managed and (url or policy.mode == "local"):
             with _operation(root):
                 worktree_tasks.delivered(root, short, sha, policy, url)

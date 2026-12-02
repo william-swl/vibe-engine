@@ -108,12 +108,23 @@ def test_report_includes_hook_statistics_when_the_hook_has_run(repo: Repo) -> No
     _, empty = webreport.build(load_config(repo.root))
     assert empty["schema"] == 3 and empty["stats"]["runs"] == 0
     assert empty["stats"]["daily"] == empty["stats"]["attention"] == empty["activity"]["groups"] == []
+    assert empty["activity"]["friction"]["measured_runs"] == 0
     assert [row["status"] for row in empty["stats"]["trial"]] == ["no-data", "good", "no-data", "none"]
     events.record(repo.root, {"agent": "claude", "session": "s1", "outcome": "block-1", "rules": {"engine:comment-ban": 2}, "fixed": {}})
     events.record(repo.root, {"agent": "claude", "session": "s1", "outcome": "pass", "rules": {}, "fixed": {"engine:comment-ban": 2}})
+    events.record(repo.root, {"agent": "claude", "session": "s1", "gate": "edit", "outcome": "edit-block", "rules": {"banned:time.sleep": 2}})
+    events.record(repo.root, {"agent": "claude", "session": "s1", "gate": "edit", "outcome": "edit-dedup", "output_chars": 0})
+    events.record(repo.root, {"agent": "claude", "session": "s2", "gate": "edit", "outcome": "edit-block", "rules": {"banned:time.sleep": 1}, "output_chars": 100})
     html, data = webreport.build(load_config(repo.root))
-    assert data["stats"]["blocks"] == 1 and data["stats"]["rules"]["engine:comment-ban"]["fixed"] == 2
-    assert data_of(html)[1]["stats"] == data["stats"]
+    assert data["stats"]["runs"] == 2 and data["stats"]["blocks"] == 1
+    assert data["stats"]["rules"]["engine:comment-ban"]["fixed"] == 2
+    embedded = data_of(html)[1]
+    assert embedded["stats"] == data["stats"]
+    friction = embedded["activity"]["friction"]
+    assert friction == data["activity"]["friction"]
+    assert (friction["edit_runs"], friction["edit_blocks"], friction["edit_dedups"]) == (3, 2, 1)
+    assert (friction["measured_runs"], friction["output_chars"], friction["estimated_tokens"]) == (2, 100, 40)
+    assert friction["top_edit_rules"] == {"banned:time.sleep": 2}
     assert "events.jsonl" in (repo.root / ".engine" / ".gitignore").read_text(encoding="utf-8")
 
 

@@ -11,6 +11,7 @@ from .checks import mypy
 from .config import (
     DEFAULT_RUFF_SELECT,
     DOCSTRING_MODES,
+    ON_EDIT_MODES,
     RECEIPT_MODES,
     SHELLCHECK_SEVERITIES,
     Command,
@@ -155,7 +156,8 @@ def pages(
         Option("edit-plans", f"调整开发计划目录（{plans.directory if plans else plan_directory}/，启用后可改）", False),
     ]))
     result.append(("Agent 检查", [
-        Option("on_edit", "编辑后立即检查（仅 Claude Code）", config.hook_on_edit),
+        *_modes("on-edit", "编辑后检查（仅 Claude Code）",
+                {"off": "关闭", "hard": "仅硬规则（默认）", "all": "全部静态规则"}, config.hook_on_edit),
         Option("autofix", "收工前自动修复（会修改工作区文件）", config.hook_autofix),
         *_modes("receipt", "收工回执", {mode: RECEIPT_LABELS[mode] for mode in RECEIPT_MODES}, config.hook_receipt),
     ]))
@@ -418,13 +420,14 @@ def _apply(text: str, config: Config, candidates: dict[str, detect.Candidate], c
     if "mypy" in changes and ("mypy" in tomllib.loads(text) or not changes["mypy"]):
         text = init_toml.set_key(text, "mypy", "enabled", changes["mypy"])
     text = _apply_commands(text, config, candidates, changes)
-    for option, section, key in (("docs", "docs", "enabled"), ("on_edit", "hook", "on_edit"),
-                                 ("autofix", "hook", "autofix"), ("generate_ci", "init", "generate_ci")):
+    for option, section, key in (("docs", "docs", "enabled"), ("autofix", "hook", "autofix"),
+                                 ("generate_ci", "init", "generate_ci")):
         if option in changes:
             text = init_toml.set_key(text, section, key, changes[option])
-    for mode in RECEIPT_MODES:
-        if changes.get(f"receipt-{mode}"):
-            text = init_toml.set_key(text, "hook", "receipt", mode)
+    for group, key, modes in (("on-edit", "on_edit", ON_EDIT_MODES), ("receipt", "receipt", RECEIPT_MODES)):
+        for mode in modes:
+            if changes.get(f"{group}-{mode}"):
+                text = init_toml.set_key(text, "hook", key, mode)
     return text
 
 

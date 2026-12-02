@@ -36,6 +36,7 @@ enabled = true
 severity = "info"
 
 [hook]
+# Claude Code 编辑后检查（on_edit）：默认 "hard" 仅拦截硬规则，"all" 检查全部单文件静态规则，"off" 关闭。
 # agent 收工时，先自动修掉这一轮改过的文件里可以安全修复的违规（ruff、shellcheck），再检查。
 autofix = false
 

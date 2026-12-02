@@ -52,7 +52,9 @@ def test_init_uses_defaults_without_a_terminal_and_runs_the_full_setup(
     stored = baseline.load(repo.root)
     assert stored is not None
     assert {key[0] for key in stored} >= {"ruff:T100", "shellcheck:SC2086", "banned:debugger", "banned:empty-catch"}
-    assert rules_verify.verify(load_config(repo.root)) == []
+    config = load_config(repo.root)
+    assert config.hook_on_edit == "hard"
+    assert rules_verify.verify(config) == []
 
 
 @pytest.mark.parametrize(
@@ -299,7 +301,7 @@ def test_project_workflow_docs_and_installation_choices_roundtrip(
     keys = (
         DOWN * 7 + " " + DOWN + " " + ENTER
         + DOWN * 2 + " " + DOWN + " " + DOWN * 2 + " " + DOWN * 2 + " " + ENTER
-        + " " + DOWN + " " + DOWN * 3 + " " + ENTER
+        + " " + DOWN * 3 + " " + DOWN * 3 + " " + ENTER
         + DOWN + " " + DOWN + " " + ENTER
     )
     with _keys(monkeypatch, keys, "docs-site", "upstream", "release/next", "notes/plans", "y"):
@@ -311,7 +313,8 @@ def test_project_workflow_docs_and_installation_choices_roundtrip(
     assert config.docs.enabled and config.docs.paths == ("docs-site",)
     stored = baseline.load(repo.root)
     assert stored is not None and {key[0] for key in stored} == {"docs:link"}
-    assert not config.hook_on_edit and config.hook_autofix and config.hook_receipt == "never"
+    assert config.hook_on_edit == "off" and config.hook_autofix and config.hook_receipt == "never"
+    assert 'on_edit = "off"' in (repo.root / "engine.toml").read_text()
     assert config.init_agents == ("claude",) and not config.init_generate_ci
     assert (repo.root / ".claude/settings.json").is_file()
     assert not (repo.root / ".codex/hooks.json").exists()
@@ -340,6 +343,23 @@ def test_project_workflow_docs_and_installation_choices_roundtrip(
     assert config.init_agents == () and not push.exists()
     assert "/notes/plans/" in ignore.read_text()
     assert json.loads(settings.read_text()) == {"env": {"EXISTING_SETTING": "preserved"}}
+
+
+def test_wizard_switches_legacy_edit_setting_and_records_a_later_loosening(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo.configure("[hook]\non_edit = true\n")
+    with _keys(monkeypatch, ENTER * 2 + DOWN * 2 + " " + ENTER * 2):
+        assert _init(repo, "--no-commands") == 0
+    assert 'on_edit = "all"' in (repo.root / "engine.toml").read_text()
+    assert load_config(repo.root).loosened == ()
+
+    reason = "只在编辑时拦截硬规则"
+    with _keys(monkeypatch, ENTER * 2 + DOWN + " " + ENTER * 2, reason):
+        assert _init(repo, "--no-commands") == 0
+    config = load_config(repo.root)
+    assert config.hook_on_edit == "hard"
+    assert [(item.what, item.why) for item in config.loosened] == [("hook.on_edit 放宽为 hard", reason)]
 
 
 def test_test_command_selection_is_independent_of_integrity_rules(

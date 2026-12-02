@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import stat
 import tempfile
 import time
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from .files import write_atomic
@@ -36,6 +38,27 @@ def path(root: Path, session: str, kind: str) -> Path | None:
         return folder / f"{key}.{kind}.json"
     except OSError:
         return None
+
+
+@contextmanager
+def locked(target: Path | None) -> Iterator[Path | None]:
+    if target is None:
+        yield None
+        return
+    try:
+        fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        yield None
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError:
+            yield None
+        else:
+            yield target
+    finally:
+        os.close(fd)
 
 
 def remove(target: Path | None) -> None:

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import ast
+
 import pytest
 from conftest import NO_RUFF, Repo
 
-from vibe_engine.checks import comments
+from vibe_engine.checks import banned, comments
 from vibe_engine.config import ConfigError, load_config
 from vibe_engine.model import Violation
 from vibe_engine.runner import collect, collect_full, run_check
@@ -395,3 +397,13 @@ def test_comprehension_target_shadows_an_import_only_inside_comprehension(repo: 
     repo.write("a.py", 'def paths(objects):\n    first = [os.path.join("a", "b") for os in objects]\n    import os\n    second = [(lambda: os.path.join("a", "b")) for os in objects]\n    return first, second, os.path.join("a", "b")\n')
     result = run_check(load_config(repo.root))
     assert [(item.rule, item.line) for item in result.new] == [("banned:os.path.join", 5)]
+
+
+def test_dictionary_comprehension_with_unpacking_checks_the_expression(repo: Repo) -> None:
+    repo.configure(BAN_SLEEP)
+    source = "import time\nresult = {time.sleep(item): None for item in items}\n"
+    tree = ast.parse(source)
+    comprehension = next(part for part in ast.walk(tree) if isinstance(part, ast.DictComp))
+    comprehension.value = None
+    findings = banned.check("a.py", tree, source.splitlines(), "", load_config(repo.root).banned, source)
+    assert [(item.rule, item.line) for item in findings] == [("banned:time.sleep", 2)]

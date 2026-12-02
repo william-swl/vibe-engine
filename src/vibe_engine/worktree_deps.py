@@ -18,6 +18,8 @@ from .git_workflow_git import worktree_lock
 from .install_state import locked
 from .runner import command_env, project_env
 
+COMPACT_INSTALL_TAIL = 25
+
 
 def _pnpm(base: Path) -> list[str]:
     manifest = base / "package.json"
@@ -167,13 +169,16 @@ def _targets(base: Path, item: DependencyRoot, env: dict[str, str]) -> list[Path
     return []
 
 
-def _run(base: Path, cmd: list[str], env: dict[str, str]) -> None:
+def _run(base: Path, cmd: list[str], env: dict[str, str], *, compact: bool = False) -> None:
     try:
-        code = subprocess.run(cmd, cwd=base, env=env, check=False).returncode
+        result = subprocess.run(cmd, cwd=base, env=env, check=False, text=True, errors="replace",
+                                stdout=subprocess.PIPE if compact else None, stderr=subprocess.STDOUT if compact else None)
     except OSError as error:
         raise ConfigError(f"依赖准备 {base}：{shlex.join(cmd)}；退出码 127：{error}。检查命令是否已安装。") from error
-    if code:
-        raise ConfigError(f"依赖准备 {base}：{shlex.join(cmd)}；退出码 {code}。检查锁文件、工具版本和包缓存后重试。")
+    if result.returncode:
+        message = f"依赖准备 {base}：{shlex.join(cmd)}；退出码 {result.returncode}。检查锁文件、工具版本和包缓存后重试。"
+        tail = "\n".join((result.stdout or "").splitlines()[-COMPACT_INSTALL_TAIL:])
+        raise ConfigError(f"{message}\n{tail}" if tail else message)
 
 
 def _listed_files(root: Path, *options: str, paths: list[str] | None = None) -> set[str]:
@@ -246,25 +251,25 @@ def _check_ignored_dirs(root: Path, targets: list[Path]) -> None:
     _unignored({os.fsdecode(key) for key in keys - set(result.stdout.split(b"\0"))}, directories=True)
 
 
-def _check_python(base: Path, item: DependencyRoot, env: dict[str, str]) -> None:
+def _check_python(base: Path, item: DependencyRoot, env: dict[str, str], *, compact: bool) -> None:
     cmd = commands(item, base)[-1]
     if item.manager == "uv":
-        _run(base, [*cmd, "--check"], env)
+        _run(base, [*cmd, "--check"], env, compact=compact)
         return
     with tempfile.TemporaryDirectory() as temp:
         report = Path(temp) / "plan.json"
-        _run(base, [*cmd[:4], "--dry-run", "--report", str(report), *cmd[4:]], env)
+        _run(base, [*cmd[:4], "--dry-run", "--report", str(report), *cmd[4:]], env, compact=compact)
         if json.loads(report.read_bytes())["install"]:
             raise ConfigError(f"{base} 需要更新依赖；虚拟环境含后续生成的字节码，请移开 .venv 并重试。")
 
 
 def _install(base: Path, item: DependencyRoot, env: dict[str, str], claim: list[tuple[Path, str]],
-             root: Path, receipt: Path, known: dict[str, str]) -> None:
+             root: Path, receipt: Path, known: dict[str, str], *, compact: bool) -> None:
     if item.manager == "pnpm":
         env.update(npm_config_modules_dir="node_modules", npm_config_virtual_store_dir=str(base / "node_modules/.pnpm"))
     try:
         for cmd in commands(item, base):
-            _run(base, cmd, env)
+            _run(base, cmd, env, compact=compact)
     finally:
         for target, key in claim:
             known.pop(key, None)
@@ -274,7 +279,7 @@ def _install(base: Path, item: DependencyRoot, env: dict[str, str], claim: list[
         write_atomic(receipt, json.dumps({"root": str(root), "inode": root.stat().st_ino, "dirs": known}))
 
 
-def _prepare_standalone(root: Path) -> None:
+def _prepare_standalone(root: Path, *, compact: bool) -> None:
     if git(root, "rev-parse", "--is-inside-work-tree").returncode == 0 or any(
         os.path.lexists(path / ".git") for path in (root, *root.parents)
     ):
@@ -285,22 +290,22 @@ def _prepare_standalone(root: Path) -> None:
         raise ConfigError(f"依赖安装快照不是独立文件：{receipt}")
     folder.mkdir(exist_ok=True)
     with locked(folder):
-        _prepare(root, receipt, require_ignored=False, git_backed=False)
+        _prepare(root, receipt, require_ignored=False, git_backed=False, compact=compact)
 
 
-def prepare(root: Path, *, require_ignored: bool = False) -> None:
+def prepare(root: Path, *, require_ignored: bool = False, compact: bool = False) -> None:
     root = root.resolve()
     receipt = _state_path(root)
     if receipt is not None:
         with worktree_lock(receipt.parent):
-            _prepare(root, receipt, require_ignored=require_ignored)
+            _prepare(root, receipt, require_ignored=require_ignored, compact=compact)
     elif require_ignored:
         raise ConfigError(f"受管依赖准备需要 Git 工作树：{root}")
     elif detect.dependency_roots(load_config(root)):
-        _prepare_standalone(root)
+        _prepare_standalone(root, compact=compact)
 
 
-def _prepare(root: Path, receipt: Path, *, require_ignored: bool, git_backed: bool = True) -> None:
+def _prepare(root: Path, receipt: Path, *, require_ignored: bool, compact: bool, git_backed: bool = True) -> None:
     items = detect.dependency_roots(load_config(root))
     if not items:
         return
@@ -315,10 +320,10 @@ def _prepare(root: Path, receipt: Path, *, require_ignored: bool, git_backed: bo
         if require_ignored:
             _check_ignored_dirs(root, _expected_dirs(base, item, targets))
         if claim is None:
-            _check_python(base, item, env)
+            _check_python(base, item, env, compact=compact)
             continue
         untracked = ("--others", "--exclude-standard")
         previous = _listed_files(root, *untracked) if require_ignored else set()
-        _install(base, item, env, claim, root, receipt, known)
+        _install(base, item, env, claim, root, receipt, known, compact=compact)
         if require_ignored:
             _unignored(_listed_files(root, *untracked) - previous)

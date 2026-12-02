@@ -466,7 +466,25 @@ def test_report_lists_the_fix_command_and_groups_by_rule(
     assert hook.stop(stop_payload(repo)) == hook.BLOCK
     err = capsys.readouterr().err
     assert err.count("[ruff:F401]") == 1 and "2 处" in err
-    assert "运行 `vibe-engine fix --rule ruff:F401`" in err
+    assert err.count("`vibe-engine fix --rule ruff:F401 --path a.py`") == 1
+
+
+def test_stop_batches_safe_rules_without_editing_files(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    rel = "space name.py"
+    repo.configure("")
+    repo.write(rel, "x = 1\n")
+    assert main(["baseline", "--root", str(repo.root)]) == 0
+    repo.commit_all()
+    hook.prompt(prompt_payload(repo))
+    changed = 'import os\nx = f"text"\n'
+    repo.write(rel, changed)
+    assert hook.stop(stop_payload(repo)) == hook.BLOCK
+    err = capsys.readouterr().err
+    assert err.count("vibe-engine fix") == 1
+    assert "`vibe-engine fix --rule ruff:F401 --rule ruff:F541 --path 'space name.py'`" in err
+    assert (repo.root / rel).read_text(encoding="utf-8") == changed
+    assert main(["fix", "--root", str(repo.root), "--rule", "ruff:F401", "--rule", "ruff:F541", "--path", rel]) == 0
+    assert hook.stop(stop_payload(repo)) == 0
 
 
 def test_events_and_stats_track_blocks_and_fixes(
@@ -583,6 +601,46 @@ def test_session_hook_summarizes_rules_within_the_limit(repo: Repo, capsys: pyte
     assert hook.session(json.dumps({"cwd": str(repo.root), "session_id": "x"})) == 0
     out = capsys.readouterr().out
     assert "banned:pkg0.call" in out and "其余 18 条规则" in out and len(out) <= hook.SESSION_LIMIT
+
+
+def test_session_hook_prioritizes_workflow_and_manual_verification(repo: Repo) -> None:
+    repo.configure(OFF + """
+[init]
+commit_msg = true
+
+[git_workflow]
+mode = "local"
+remote = "upstream"
+base = "trunk"
+
+[[command]]
+name = "automatic-check"
+run = "true"
+gates = ["hook"]
+
+[[command]]
+name = "manual-check"
+run = "true"
+files = ["src/*"]
+verify = true
+
+[[command]]
+name = "full-tests"
+run = "sh scripts/run-tests.sh"
+
+[[command]]
+name = "deferred-check"
+run = "sh scripts/run-tests.sh tests/test_agents.py"
+files = ["src/*"]
+verify = true
+pytest_batch = "full-tests"
+""")
+    summary = hook.session_summary(load_config(repo.root))
+    assert "local 模式，基准 upstream/trunk" in summary and "vibe-engine git start <分支名>" in summary
+    assert "<type>[(scope)]: <摘要>" in summary and "feat/fix/docs/refactor/test/chore/revert" in summary
+    assert "1 项关联检查命令" in summary and "manual-check" in summary
+    assert "automatic-check" not in summary and "deferred-check" not in summary and "full-tests" not in summary
+    assert len(summary) <= hook.SESSION_LIMIT
 
 
 def test_session_hook_is_silent_outside_an_engine_repo(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

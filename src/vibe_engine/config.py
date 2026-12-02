@@ -46,6 +46,7 @@ SKIP_DIRS = frozenset(
 JS_BUILD_DIRS = frozenset({"build", "dist", "out", "coverage", ".next", ".turbo"})
 API_PATTERN = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
 DOCSTRING_MODES = ("allow", "public", "ban")
+ON_EDIT_MODES = ("off", "hard", "all")
 RECEIPT_MODES = ("changes", "always", "never")
 DEFAULT_LANG = "python"
 LANGUAGE_EXTENSIONS = {
@@ -262,7 +263,7 @@ class Config:
     comment_exclude: tuple[str, ...]
     hook_autofix: bool
     hook_receipt: str
-    hook_on_edit: bool
+    hook_on_edit: str
     banned: tuple[BannedApi, ...]
     boundaries: tuple[Boundary, ...]
     guidance: tuple[Guidance, ...]
@@ -762,6 +763,15 @@ def _commands(data: dict) -> tuple[Command, ...]:
     return commands
 
 
+def _on_edit(hook: dict) -> str:
+    mode = hook.get("on_edit", "hard")
+    if isinstance(mode, bool):
+        return "hard" if mode else "off"
+    if mode not in ON_EDIT_MODES:
+        raise ConfigError(f"[hook] 的 on_edit 只能取 {', '.join(ON_EDIT_MODES)}，收到：{mode}")
+    return mode
+
+
 def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> Config:
     try:
         data = tomllib.loads(text)
@@ -864,7 +874,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
         comment_exclude=_strings(rules, "comment_exclude", (), "[rules]"),
         hook_autofix=_flag(hook, "autofix", False, "[hook]"),
         hook_receipt=receipt,
-        hook_on_edit=_flag(hook, "on_edit", True, "[hook]"),
+        hook_on_edit=_on_edit(hook),
         banned=banned,
         boundaries=boundaries,
         guidance=guidance,

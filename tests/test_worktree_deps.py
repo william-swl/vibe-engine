@@ -247,6 +247,37 @@ def test_npm_preserves_git_tracked_workspace_files_even_if_missing(repo: Repo, m
     assert repo.git("show", "HEAD:examples/app/node_modules/notes") == "tracked user data"
 
 
+@pytest.mark.parametrize(("exit_code", "verbose"), [(0, False), (0, True), (8, False)])
+def test_deps_prepare_agent_output_keeps_errors_and_respects_verbose(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, exit_code: int, verbose: bool,
+) -> None:
+    from test_git_workflow import run
+
+    script = (
+        "import os\n"
+        "os.write(1, b''.join(f'install-{i}\\n'.encode() for i in range(1, 31)))\n"
+        f"if {exit_code}:\n    os.write(2, b'last-error \\xff\\n')\n    raise SystemExit({exit_code})\n"
+    )
+    installer = [sys.executable, "-c", script]
+    repo.configure(f'[[dependency_root]]\npath = "."\nmanager = "script"\nargs = {json.dumps(installer)}\n')
+    monkeypatch.setenv("CODEX_THREAD_ID", "test-codex")
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_CHILD_SESSION", raising=False)
+    flags = ["--verbose"] if verbose else []
+    result = run(repo, sys.executable, "-m", "vibe_engine.cli", "deps", "prepare", *flags)
+    if exit_code:
+        assert result.returncode == 2 and not result.stdout
+        lines = result.stderr.splitlines()
+        assert "退出码 8" in "\n".join(lines[:-25])
+        assert lines[-25:] == [*(f"install-{i}" for i in range(7, 31)), "last-error �"]
+        assert "\ninstall-6\n" not in result.stderr
+    elif verbose:
+        assert result.returncode == 0 and result.stdout.splitlines() == [f"install-{i}" for i in range(1, 31)]
+    else:
+        assert result.returncode == 0 and not result.stderr
+        assert result.stdout.strip().startswith("依赖已就绪（") and len(result.stdout.splitlines()) == 1
+
+
 def test_managed_dependency_script_reports_new_unignored_output(repo: Repo) -> None:
     script = [sys.executable, "-c", "from pathlib import Path; Path('generated.txt').touch()"]
     repo.configure(f'[[dependency_root]]\npath = "."\nmanager = "script"\nargs = {json.dumps(script)}\n')
