@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import posixpath
 import tempfile
 from dataclasses import dataclass, replace
@@ -42,9 +43,12 @@ def _quiet(config: Config, root: Path, item: BannedApi | Boundary) -> Config:
 
 
 def _location(item: BannedApi | Boundary, resolver: Resolver | None) -> str | None:
-    extension = item.example_extension or LANGUAGE_EXTENSIONS[item.lang][0]
+    default_extension = LANGUAGE_EXTENSIONS[item.lang][0]
+    if isinstance(item, BannedApi) and item.syntax == "typescript":
+        default_extension = ".ts"
+    extension = item.example_extension or default_extension
     if isinstance(item, Boundary):
-        if "@" in item.source and (resolver is None or item.source not in resolver.packages):
+        if "@" in item.source and (resolver is None or resolver.workspace_path(item.source) is None):
             return None
         folder = resolver.directory(item.source) if resolver is not None else item.source.replace(".", "/")
         return f"{folder}/{CHECK_NAME}{extension}"
@@ -59,6 +63,8 @@ def _escapes(rel: str) -> bool:
 
 
 def _hits(config: Config, item: BannedApi | Boundary, snippet: str, rel: str, resolver: Resolver | None) -> list[str]:
+    if item.lang == "python":
+        ast.parse(snippet, filename=rel)
     with tempfile.TemporaryDirectory(prefix="vibe-engine-rule-") as folder:
         root = Path(folder)
         target = root / rel
@@ -102,7 +108,7 @@ def verify_rule(config: Config, item: BannedApi | Boundary) -> list[Failure]:
             continue
         try:
             hits = _hits(config, item, snippet, rel, resolver)
-        except RuntimeError as error:
+        except (RuntimeError, SyntaxError) as error:
             failures.append(Failure(name, f"{label} 示例检查出错：{error}"))
             continue
         if expect and not hits:

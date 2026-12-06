@@ -14,6 +14,11 @@ from .migration_io import sources
 OLD = re.compile(r'\b(?:npm|npx)\b|package-lock\.json|npm-shrinkwrap\.json')
 COMMAND = re.compile(r'(?P<lead>\s*(?:(?:-\s*)?run:\s*|RUN\s+)?)npm\s+(?P<cmd>ci|install|test|run\s+[\w:.-]+)\s*')
 CACHE = re.compile(r'''(\s*cache:\s*)(['"]?)npm\2(\s*)''')
+HASH_ARG = r"""(?:'[^']*'|"[^"]*")"""
+HASH_FILES = rf'\bhashFiles\(\s*{HASH_ARG}(?:\s*,\s*{HASH_ARG})*\s*\)'
+LOCK_NAME = re.compile(r'(?<![\w.-])package-lock\.json(?![\w./-])')
+CACHE_KEY_PART = re.compile(HASH_FILES + r'|\bnpm-')
+CACHE_FIELD = re.compile(r'^\s*(cache-dependency-path|key|restore-keys)\s*:')
 PNPM_RUN = re.compile(r'^\s*pnpm\s', re.MULTILINE)
 
 
@@ -91,10 +96,14 @@ def _candidate(path: Path) -> bool:
             or migration_docker.is_dockerfile(path))
 
 
-def _line(line: str, where: str) -> str:
-    replacement = line.replace('package-lock.json', 'pnpm-lock.yaml')
-    if 'package-lock.json' in line and ('hashFiles(' in line or 'cache-dependency-path:' in line):
-        replacement = re.sub(r'\bnpm-', 'pnpm-', replacement)
+def _line(line: str, where: str, cache_field: str = '') -> str:
+    replacement = LOCK_NAME.sub('pnpm-lock.yaml', line)
+    if not cache_field and (field := CACHE_FIELD.match(line)) and (field[1] != 'key' or 'hashFiles(' in line):
+        cache_field = field[1]
+    if cache_field == 'cache-dependency-path' and 'npm-shrinkwrap.json' not in replacement:
+        return replacement
+    if cache_field in ('key', 'restore-keys'):
+        replacement = CACHE_KEY_PART.sub(lambda part: 'pnpm-' if part[0] == 'npm-' else part[0], replacement)
     cache = CACHE.fullmatch(replacement)
     if cache:
         return cache[1] + cache[2] + 'pnpm' + cache[2] + cache[3]
@@ -102,7 +111,10 @@ def _line(line: str, where: str) -> str:
     if match:
         cmd = match['cmd']
         return match['lead'] + ('pnpm install --frozen-lockfile' if cmd in {'ci', 'install'} else 'pnpm ' + cmd)
-    if OLD.search(replacement) and not line.lstrip().startswith('#'):
+    unhandled = replacement
+    if cache_field or '${{' in line:
+        unhandled = re.sub(HASH_FILES, lambda part: 'npm-shrinkwrap.json' if 'npm-shrinkwrap.json' in part[0] else '', replacement)
+    if OLD.search(unhandled) and not line.lstrip().startswith('#'):
         raise ConfigError(f'{where} npm 命令、缓存或入口不能确定如何转换，请先更新（保留原锁）。')
     return replacement
 
@@ -118,11 +130,11 @@ def _json_scripts(text: str, name: str) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + '\n' if changed else text
 
 
-def _name_lines(node: Node | None, lines: list[str]) -> range:
+def _field_lines(field: str, node: Node | None, lines: list[str]) -> range:
     if not isinstance(node, ScalarNode) or node.start_mark is None or node.end_mark is None:
         return range(0)
     start, end = node.start_mark, node.end_mark
-    if not re.fullmatch(r'''\s*(?:-\s+)?(?:name|'name'|"name")\s*:\s*''', lines[start.line][:start.column]):
+    if not re.fullmatch(rf'''\s*(?:-\s+)?(?:{field}|'{field}'|"{field}")\s*:\s*''', lines[start.line][:start.column]):
         return range(0)
     if lines[start.line][start.column:].startswith(('&', '!')):
         return range(0)
@@ -131,13 +143,25 @@ def _name_lines(node: Node | None, lines: list[str]) -> range:
     return range(start.line, end.line + bool(end.column))
 
 
-def _display_lines(text: str, name: str, lines: list[str]) -> set[int]:
+def _workflow_lines(text: str, name: str, lines: list[str]) -> tuple[set[int], list[tuple[range, str]]]:
     workflow = _workflow(text, name)
     scopes = [workflow]
+    caches = []
     for item in _mapping(workflow.get('jobs')).values():
         job = _mapping(item)
-        scopes.extend([job, *(_mapping(step) for step in _steps(job))])
-    return {line for scope in scopes for line in _name_lines(scope.get('name'), lines)}
+        steps = [_mapping(step) for step in _steps(job)]
+        scopes.extend([job, *steps])
+        for step in steps:
+            action = _scalar(step.get('uses')).lower().partition('@')[0]
+            fields = ('cache-dependency-path',) if action == 'actions/setup-node' else (
+                ('key', 'restore-keys') if action in ('actions/cache', 'actions/cache/save', 'actions/cache/restore') else ()
+            )
+            settings = _mapping(step.get('with'))
+            for field in fields:
+                if span := _field_lines(field, settings.get(field), lines):
+                    caches.append((span, field))
+    display = {line for scope in scopes for line in _field_lines('name', scope.get('name'), lines)}
+    return display, caches
 
 
 def _convert(root: Path, path: Path, version: str, *, workspace: bool) -> str:
@@ -147,8 +171,12 @@ def _convert(root: Path, path: Path, version: str, *, workspace: bool) -> str:
         return _json_scripts(text, name)
     original = text.splitlines()
     workflow = name.startswith('.github/workflows/') and path.suffix in {'.yml', '.yaml'}
-    display = _display_lines(text, name, original) if workflow else set()
-    lines = [line if i in display else _line(line, f'{name}:{i + 1}') for i, line in enumerate(original)]
+    display, caches = _workflow_lines(text, name, original) if workflow else (set(), [])
+    handled = display | {i for span, _ in caches for i in span}
+    lines = [line if i in handled else _line(line, f'{name}:{i + 1}') for i, line in enumerate(original)]
+    for span, field in caches:
+        block = '\n'.join(original[span.start:span.stop])
+        lines[span.start:span.stop] = _line(block, f'{name}:{span.start + 1}', field).split('\n')
     if lines != original and migration_docker.is_dockerfile(path):
         migration_docker.convert(root, path, lines, version, workspace=workspace)
     changed = '\n'.join(lines) + ('\n' if text.endswith('\n') else '')

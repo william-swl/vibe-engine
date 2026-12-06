@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -90,7 +91,7 @@ CHANGED_DURING_RUN = "验证期间覆盖的文件变了，这次运行不算数�
 def write(
     config: Config, command: Command, output: str, seconds: float, checked: str, record_to: Path | None = None
 ) -> None:
-    home = record_to or config.root
+    home = (record_to or config.root).resolve()
     target = _target(home, command.name)
     record = {
         "command": command.name,
@@ -110,24 +111,28 @@ def write(
         _write_managed(home, admin, target, content)
 
 
-def _generated_digest(path: Path) -> str:
-    if path.resolve() != path or not path.is_file():
-        return ""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def _generated_digest(root: Path, name: str) -> str:
+    try:
+        path = root.resolve() / EVIDENCE_DIR / name
+        if not path.is_symlink() and path.resolve() == path and path.is_file():
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+    except (OSError, RuntimeError):
+        pass
+    return ""
 
 
 def generated(root: Path, admin: Path) -> dict[str, str]:
     manifest = admin / GENERATED_MANIFEST
-    if manifest.is_symlink() or not manifest.is_file():
-        return {}
     try:
+        if manifest.is_symlink() or not manifest.is_file():
+            return {}
         rows = json.loads(manifest.read_text(encoding="utf-8"))
-    except ValueError:
+    except (OSError, ValueError):
         return {}
     if not isinstance(rows, dict):
         return {}
     return {name: digest for name, digest in rows.items() if re.fullmatch(r"[a-zA-Z0-9._-]+-[a-f0-9]{8}\.json", name)
-            and isinstance(digest, str) and digest == _generated_digest(root / EVIDENCE_DIR / name)}
+            and isinstance(digest, str) and digest and digest == _generated_digest(root, name)}
 
 
 def _write_managed(home: Path, admin: Path, target: Path, content: bytes) -> None:
@@ -150,6 +155,8 @@ def settle(
     output: str,
     seconds: float,
     record_to: Path | None = None,
+    *,
+    record_evidence: bool = True,
 ) -> str | None:
     home = record_to or config.root
     after = digest(config, command)
@@ -158,13 +165,25 @@ def settle(
             return CHANGED_DURING_RUN
         if not before:
             return no_coverage(command)
-        write(config, command, output, seconds, before, home)
+        if record_evidence:
+            write(config, command, output, seconds, before, home)
         return None
-    if not timed_out:
-        record = load(home, command.name)
-        if record and record.get("digest") in (before, after):
-            _target(home, command.name).unlink(missing_ok=True)
+    if record_evidence and not timed_out:
+        _discard(home, command.name, before, after)
     return None
+
+
+def _discard(home: Path, name: str, before: str, after: str) -> None:
+    admin = engine_dir.managed_admin(home)
+    with locked(admin) if admin is not None else nullcontext():
+        record = load(home, name)
+        if not record or record.get("digest") not in (before, after):
+            return
+        _target(home, name).unlink(missing_ok=True)
+        if admin is not None:
+            manifest = admin / GENERATED_MANIFEST
+            if not manifest.is_symlink() and manifest.is_file():
+                write_atomic(manifest, json.dumps(generated(home, admin)), mode=0o600)
 
 
 def load(root: Path, name: str) -> dict | None:

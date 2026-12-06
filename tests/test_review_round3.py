@@ -706,3 +706,16 @@ def test_invalid_js_example_extension_is_rejected(
 
     assert cli(repo, "rules", "verify") == 2
     assert "example_extension" in capsys.readouterr().err
+
+
+
+def test_partial_commit_warns_when_a_workspace_link_points_to_the_repo_root(
+    repo: Repo, capsys: pytest.CaptureFixture[str],
+) -> None:
+    workspace_repo(repo, touch_package=False)
+    (repo.root / "node_modules/root-package").symlink_to(repo.root, target_is_directory=True)
+    repo.write("scratch.txt", "untracked in the root package\n")
+    capsys.readouterr()
+    assert cli(repo, "check", "--gate", "commit", "--format", "json") == 0
+    warnings = json.loads(capsys.readouterr().out)["summary"]["warnings"]
+    assert len(warnings) == 1 and ".（经 node_modules/root-package）" in warnings[0]

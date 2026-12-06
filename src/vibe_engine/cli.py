@@ -285,7 +285,7 @@ def _commands(args: argparse.Namespace) -> int:
 def _verify_needed(args: argparse.Namespace) -> int:
     if args.name is not None or args.add:
         raise ConfigError("--needed 不能与命令名或 --add 同时使用")
-    if args.run is not None or args.files or args.feature:
+    if args.run is not None or args.files or args.feature is not None:
         raise ConfigError("--run、--files、--feature 仅用于 --add")
     print("\n".join(verifying.needed(load_config(_root(args)), args.path, verbose=args.verbose)))
     return 0
@@ -298,12 +298,14 @@ def _verify(args: argparse.Namespace) -> int:
         raise ConfigError("--path 只能与 --needed 同时使用")
     if args.name is None:
         raise ConfigError("verify 需要命令名，或使用 --needed 查询待验证命令")
+    if not args.add and (args.run is not None or args.files or args.feature is not None):
+        raise ConfigError("--run、--files、--feature 仅用于 --add")
     root = _root(args)
     compact = agents.compact_output(args.verbose)
     if args.add:
         if not args.run:
             raise ConfigError("--add 要同时写 --run")
-        lines = verifying.add(root, args.name, args.run, args.files, args.feature, compact=compact)
+        lines = verifying.add(root, args.name, args.run, args.files, args.feature or "", compact=compact)
         ok = lines[0].startswith("已加入")
     else:
         ok, lines = verifying.run(load_config(root), args.name, compact=compact)
@@ -682,7 +684,7 @@ def build_parser() -> argparse.ArgumentParser:
     prove.add_argument("--add", action="store_true", help="新增一条验证命令：先实际运行一次，通过才写进 engine.toml")
     prove.add_argument("--run", help="--add 时要运行的命令")
     prove.add_argument("--files", nargs="+", action="extend", default=[], help="--add 时：改了这些文件（glob）就要重新验证")
-    prove.add_argument("--feature", default="", help="--add 时：功能地图里这个功能的叫法")
+    prove.add_argument("--feature", help="--add 时：功能地图里这个功能的叫法")
     prove.set_defaults(handler=_verify)
 
     note = commands.add_parser("feedback", parents=[shared], help="记录对一条规则的反馈，例如这次拦错了")

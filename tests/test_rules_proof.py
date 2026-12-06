@@ -135,3 +135,28 @@ def test_rules_table_lists_enforcement_and_counts(repo: Repo) -> None:
     assert rows["command:tests"].enforced_by.startswith("命令")
     assert "banned:time.sleep" in rules_table.render_md(list(rows.values()))
     assert cli(repo, "rules", "--format", "json") == 0
+
+
+def test_typescript_rule_examples_default_to_ts(repo: Repo) -> None:
+    repo.configure('languages = ["js"]\n' + """
+[[banned]]
+lang = "js"
+pattern = "let $NAME: any;"
+name = "any-declaration"
+syntax = "typescript"
+why = "loses type information"
+instead = "use a precise type"
+bad = "let value: any;"
+good = "let value: number;"
+""")
+    config = load_config(repo.root)
+    assert rules_verify.verify_rule(config, config.banned[0]) == []
+
+
+@pytest.mark.parametrize("label, snippet", [("bad", "time.sleep(1)"), ("good", "time.time()")])
+def test_invalid_python_rule_example_reports_syntax_error(repo: Repo, label: str, snippet: str) -> None:
+    repo.configure(NO_RUFF + PY_BAN.replace(snippet, "eval(x"))
+    failures = rules_verify.verify(load_config(repo.root))
+    assert [failure.rule for failure in failures] == ["banned:time.sleep"]
+    assert f"{label} 示例检查出错" in failures[0].message
+    assert "was never closed" in failures[0].message

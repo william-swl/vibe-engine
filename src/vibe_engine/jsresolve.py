@@ -11,6 +11,19 @@ MAX_EXTENDS = 5
 EXTENSIONS = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", "/index.ts", "/index.tsx", "/index.js", "/index.jsx", "/index.mjs", "/index.cjs", "/index.mts", "/index.cts")
 
 
+_TS_EXTENSIONS = {
+    ".js": (".ts", ".tsx", ".d.ts"),
+    ".jsx": (".tsx",),
+    ".mjs": (".mts", ".d.mts"),
+    ".cjs": (".cts", ".d.cts"),
+}
+
+
+def ts_extension_targets(path: str) -> list[str]:
+    stem, extension = posixpath.splitext(path)
+    return [stem + suffix for suffix in _TS_EXTENSIONS.get(extension, ())]
+
+
 def loads_jsonc(text: str) -> dict:
     out = []
     index = 0
@@ -90,7 +103,7 @@ class Resolver:
         self._tsconfigs: dict[str, Aliases | None] = {}
         for rel in find_named(config, ("package.json",), js=True):
             try:
-                manifest = json.loads((self.root / rel).read_text(encoding="utf-8"))
+                manifest = json.loads((self.root / rel).read_text(encoding="utf-8-sig"))
                 name = manifest.get("name")
             except (OSError, ValueError, AttributeError):
                 continue
@@ -111,13 +124,21 @@ class Resolver:
             resolved.append("index" if target == "." else target)
         return resolved
 
+    def workspace_path(self, entry: str) -> str | None:
+        if entry in self.packages:
+            return self.packages[entry]
+        for name in sorted(self.packages, key=len, reverse=True):
+            if entry.startswith(name + "/"):
+                return _join(self.packages[name], entry[len(name) + 1 :])
+        return None
+
     def directory(self, entry: str) -> str:
-        return self.packages.get(entry, entry.strip("/").removeprefix("./") or ".")
+        return self.workspace_path(entry) or entry.strip("/").removeprefix("./") or "."
 
     def _load(self, rel: str, depth: int = 0) -> Aliases:
         merged = Aliases()
         try:
-            data = loads_jsonc((self.root / rel).read_text(encoding="utf-8"))
+            data = loads_jsonc((self.root / rel).read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             return merged
         folder = posixpath.dirname(rel) or "."
@@ -156,7 +177,11 @@ class Resolver:
             folder = posixpath.dirname(folder) or "."
 
     def _exists(self, path: str) -> bool:
-        return any((self.root / (path + suffix)).is_file() for suffix in EXTENSIONS) or (self.root / path).is_dir()
+        return (
+            any((self.root / (path + suffix)).is_file() for suffix in EXTENSIONS)
+            or any((self.root / target).is_file() for target in ts_extension_targets(path))
+            or (self.root / path).is_dir()
+        )
 
     def targets(self, spec: str, rel: str) -> list[str]:
         if spec.startswith("."):
@@ -175,10 +200,9 @@ class Resolver:
                 path = _join(aliases.base, spec)
                 if _in_repo(path) and self._exists(path):
                     found.append(path)
-        for name in sorted(self.packages, key=len, reverse=True):
-            if spec == name or spec.startswith(name + "/"):
-                found.append(_join(self.packages[name], spec[len(name) + 1 :] or "."))
-                break
+        workspace = self.workspace_path(spec)
+        if workspace is not None:
+            found.append(workspace)
         return [path for path in found if _in_repo(path)]
 
 

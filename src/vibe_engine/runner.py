@@ -211,6 +211,7 @@ class _CommandRunner:
     config: Config
     home: Config | None
     env: dict[str, str] | None
+    record_evidence: bool
 
     def _digest(self, command: Command) -> str:
         return evidence.digest(self.config, command) if command.verify else ""
@@ -229,7 +230,8 @@ class _CommandRunner:
             tail = f"{tail}\n{NO_GIT_HINT}".strip()
         if command.verify and execution.conclusive:
             problem = evidence.settle(self.config, command, before, passed, execution.timed_out,
-                                      execution.output, execution.seconds, self.home.root if self.home else None)
+                                      execution.output, execution.seconds, self.home.root if self.home else None,
+                                      record_evidence=self.record_evidence)
             if problem:
                 passed = False
                 tail = f"{tail}\n{problem}".strip()
@@ -295,9 +297,11 @@ def run_commands(
     touched: set[str] | None = None,
     home: Config | None = None,
     extra_env: dict[str, str] | None = None,
+    *,
+    record_evidence: bool = True,
 ) -> list[CommandResult]:
     selected = (command for command in config.commands if _selected(command, gate, touched))
-    runner = _CommandRunner(config, home, extra_env)
+    runner = _CommandRunner(config, home, extra_env, record_evidence)
     results: list[CommandResult] = []
     for name, commands in groupby(selected, key=lambda command: command.pytest_batch or command.name):
         block = list(commands)
@@ -349,6 +353,8 @@ def run_check(
     check_rules: bool = True,
     with_mypy: bool | None = None,
     command_paths: set[str] | None = None,
+    *,
+    record_evidence: bool = True,
 ) -> Result:
     started = time.monotonic()
     checked = source or config
@@ -378,7 +384,9 @@ def run_check(
     touched = only if command_paths is None else command_paths
     if command_paths is not None and CONFIG_NAME in command_paths:
         touched = None
-    commands = run_commands(checked, gate, touched, config, snapshot_env(checked) if source else None) if with_commands else []
+    commands = run_commands(
+        checked, gate, touched, config, snapshot_env(checked) if source else None, record_evidence=record_evidence
+    ) if with_commands else []
     return Result(
         gate=gate,
         violations=collected.violations,

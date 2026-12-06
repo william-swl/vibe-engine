@@ -18,17 +18,38 @@ _DYNAMIC_LITERAL = re.compile(rf"^import{_JS_SPACE}\({_JS_SPACE}{_STRING}{_JS_SP
 _TYPE_SPECIFIER = r"type\s+[\w$]+(?:\s+as\s+[\w$]+)?"
 _NAMED_TYPES = rf"\{{\s*{_TYPE_SPECIFIER}(?:\s*,\s*{_TYPE_SPECIFIER})*\s*,?\s*\}}\s+from\b"
 
+_JSDOC_DECLARATIONS = (
+    "export_statement", "function_declaration", "generator_function_declaration", "class_declaration",
+    "lexical_declaration", "variable_declaration", "method_definition", "pair", "decorator",
+)
+_JS_FIELDS = ("field_definition",)
+_TS_DECLARATIONS = (
+    "abstract_class_declaration", "public_field_definition", "method_signature", "abstract_method_signature",
+    "property_signature", "interface_declaration", "type_alias_declaration", "enum_declaration",
+    "ambient_declaration", "internal_module", "module", "function_signature",
+)
+
+
+def _jsdoc_rule(kinds: tuple[str, ...]) -> dict:
+    return {
+        "kind": "comment",
+        "regex": r"^/\*\*",
+        "not": {"regex": r"^/\*+/$"},
+        "precedes": {"any": [{"kind": kind} for kind in kinds], "stopBy": "neighbor"},
+    }
 
 
 def _comment_rules(config: Config) -> list[dict]:
     rules = []
-    wanted = config.comment_ban or config.no_suppression or config.docstrings != "allow"
+    docstrings = config.comment_ban or config.docstrings != "allow"
     for language in AST_LANGUAGES:
-        if wanted:
+        if docstrings or config.no_suppression:
             rules.append({"id": f"comment|{language}", "language": language, "rule": {"kind": "comment"}})
-        if wanted and config.docstrings == "public":
-            exported = {"kind": "comment", "regex": r"^/\*\*", "precedes": {"kind": "export_statement", "stopBy": "neighbor"}}
-            rules.append({"id": f"exported|{language}", "language": language, "rule": exported})
+        if docstrings:
+            kinds = _JSDOC_DECLARATIONS + (_JS_FIELDS if language == "javascript" else _TS_DECLARATIONS)
+            rules.append({"id": f"jsdoc|{language}", "language": language, "rule": _jsdoc_rule(kinds)})
+        if config.docstrings == "public":
+            rules.append({"id": f"exported|{language}", "language": language, "rule": _jsdoc_rule(("export_statement",))})
     return rules
 
 
@@ -87,15 +108,15 @@ class JsLanguage(Language):
         matches, errors = astgrep.scan(config.root, rules + syntax_rules, list(sources))
         outcome.errors += errors
         comments: dict[str, list[astgrep.Match]] = {}
-        exported: dict[str, set[int]] = {}
+        docstrings: dict[tuple[str, str], set[tuple[int, int]]] = {}
         specifiers: dict[str, list[tuple[int, str]]] = {}
         typed_locations = {(match.path, match.line, match.column) for match in matches if match.rule.startswith("type-")}
         for match in matches:
             kind = match.rule.split("|")[0]
             if kind == "comment":
                 comments.setdefault(match.path, []).append(match)
-            elif kind == "exported":
-                exported.setdefault(match.path, set()).add(match.line)
+            elif kind in ("jsdoc", "exported"):
+                docstrings.setdefault((kind, match.path), set()).add((match.line, match.column))
             elif kind.startswith("src-"):
                 spec = _specifier(match)
                 if spec:
@@ -103,7 +124,9 @@ class JsLanguage(Language):
                     if graph is not None:
                         graph.add_js(match.path, match.line, spec, kind in ("src-import", "src-export") and (match.path, match.line, match.column) in typed_locations)
         for rel, found in comments.items():
-            outcome.violations += jscomments.check(rel, found, exported.get(rel, set()), sources[rel], config)
+            outcome.violations += jscomments.check(
+                rel, found, docstrings.get(("jsdoc", rel), set()), docstrings.get(("exported", rel), set()), sources[rel], config,
+            )
         outcome.violations += astgrep.banned_violations(matches, index, sources)
         outcome.violations += self._source_violations(config, specifiers, sources, by_source, boundaries, graph.js_resolver if graph else resolver)
         return outcome

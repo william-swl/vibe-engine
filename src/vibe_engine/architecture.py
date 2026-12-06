@@ -4,12 +4,11 @@ import ast
 from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from .checks.boundaries import targets
 from .config import IMPORT_CYCLE, Config, ConfigError, under
-from .jsresolve import EXTENSIONS, Resolver, crosses, inside
+from .jsresolve import EXTENSIONS, Resolver, crosses, inside, ts_extension_targets
 from .model import Violation
 from .modules import matches, module_name
 
@@ -78,13 +77,9 @@ class ImportGraph:
         candidates = resolver.graph_targets(spec, path)
         target = next((candidate + suffix for candidate in candidates for suffix in EXTENSIONS if candidate + suffix in self.js_files), None)
         if target is None:
-            for candidate in candidates:
-                stem = PurePosixPath(candidate).suffix
-                if stem in {".js", ".jsx", ".mjs", ".cjs"}:
-                    suffixes = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}[stem]
-                    target = next((candidate[:-len(stem)] + suffix for suffix in suffixes if candidate[:-len(stem)] + suffix in self.js_files), None)
-                    if target is not None:
-                        break
+            target = next(
+                (path for candidate in candidates for path in ts_extension_targets(candidate) if path in self.js_files), None
+            )
         if target is not None:
             boundary = any(inside(resolver, path, rule.source) and any(crosses(resolver, spec, path, prefix) for prefix in rule.forbidden) for rule in self.js_boundaries)
             self.edges.add(Edge(path, target, line, type_only, boundary))

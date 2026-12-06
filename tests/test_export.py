@@ -216,3 +216,16 @@ def test_default_text_output_is_unchanged(
     main(["check", "--root", str(repo.root)])
     out = capsys.readouterr().out
     assert out.startswith("a.py:1 [engine:comment-ban]") and "未通过：新增违规 1 处" in out
+
+
+
+def test_export_prefers_the_most_specific_banned_rule_for_named_imports(repo: Repo) -> None:
+    repo.configure(
+        'languages = ["js"]\n'
+        '[[banned]]\nlang = "js"\nimport = "pkg"\nwhy = "broad reason"\ninstead = "generic replacement"\n'
+        '[[banned]]\nlang = "js"\nimport = "pkg.sub"\nnames = ["fn"]\n'
+        'why = "specific reason"\ninstead = "specific replacement"\n'
+    )
+    repo.write("app.js", 'import { fn } from "pkg.sub";\nfn();\n')
+    item = data_for(repo)["rules"]["banned:pkg.sub.fn"]
+    assert (item["why"], item["instead"]) == ("specific reason", "specific replacement")

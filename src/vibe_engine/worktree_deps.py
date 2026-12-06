@@ -51,8 +51,7 @@ def commands(item: DependencyRoot, base: Path) -> list[list[str]]:
 
 
 def _state_path(root: Path) -> Path | None:
-    result = subprocess.run(["git", "rev-parse", "--show-toplevel", "--absolute-git-dir"], cwd=root,
-                            env=command_env(), capture_output=True, text=True, check=False)
+    result = git(root, "rev-parse", "--show-toplevel", "--absolute-git-dir", env=command_env())
     lines = result.stdout.splitlines()
     if result.returncode or len(lines) != 2 or Path(lines[0]).resolve() != root:
         return None

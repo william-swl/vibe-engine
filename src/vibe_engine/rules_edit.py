@@ -20,6 +20,16 @@ from .config import (
 from .files import write_atomic
 
 
+_TOML_STRING = (
+    r'"""(?:\\[\s\S]|"(?!"")|[^"\\])*"{3,5}' r"|'''(?:'(?!'')|[^'])*'{3,5}"
+    r'|"(?:\\[^\n]|[^"\\\n])*"' r"|'[^'\n]*'"
+)
+_TOML_COMMENT = r"#[^\r\n]*"
+_TOML_TOKEN = re.compile(_TOML_STRING + "|" + _TOML_COMMENT + r"|\bextends\b|[\[\]{}]")
+_EXTENDS_ARRAY = re.compile(r"[ \t]*=[ \t]*\[((?:" + _TOML_STRING + "|" + _TOML_COMMENT + r"|[\s,])*)\]")
+_EXTENDS_ENTRY = re.compile(_TOML_STRING + "|" + _TOML_COMMENT + "|,")
+
+
 def _quote(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -38,29 +48,48 @@ def _append(root: Path, block: list[str], shared: str | None = None) -> None:
     write_atomic(path, updated)
 
 
+def _extends_location(text: str) -> tuple[re.Match[str] | None, int]:
+    depth = 0
+    for token in _TOML_TOKEN.finditer(text):
+        value = token[0]
+        if depth == 0 and (value == "[" or value == "extends" or value.startswith(("'", '"'))):
+            line = text.rfind("\n", 0, token.start()) + 1
+            if not text[line:token.start()].strip():
+                if value == "[":
+                    return None, line
+                array = _EXTENDS_ARRAY.match(text, token.end())
+                if array and (value == "extends" or "extends" in tomllib.loads(f"{value} = []")):
+                    return array, line
+        if value in ("[", "{"):
+            depth += 1
+        elif value in ("]", "}"):
+            depth -= 1
+    return None, len(text)
+
+
 def _with_extends(text: str, ref: str) -> str:
     entry = _quote(ref)
     if ref in tomllib.loads(text).get("extends", []):
         return text
-    string_or_comment = r'''"(?:\\.|[^"\\])*"|'[^']*'|\#[^\r\n]*'''
-    found = re.search(r"^extends[ \t]*=[ \t]*\[((?:" + string_or_comment + r"|[^\]\"'\#])*)\]", text, re.MULTILINE)
-    if found:
-        inner = found[1]
-        if "\n" not in inner:
-            prefix = inner.rstrip().rstrip(",")
-            joined = f"{prefix}, {entry}" if prefix.strip() else entry
-        else:
-            tokens = [token for token in re.finditer(string_or_comment + r"|,", inner) if not token[0].startswith("#")]
-            if tokens and tokens[-1][0] != ",":
-                stop = tokens[-1].end()
-                inner = inner[:stop] + "," + inner[stop:]
-            closing_line = inner.rsplit("\n", 1)[-1]
-            closing_indent = closing_line[:len(closing_line) - len(closing_line.lstrip(" \t"))]
-            joined = inner.rstrip() + f"\n{closing_indent}    {entry},\n{closing_indent}"
-        return text[:found.start(1)] + joined + text[found.end(1):]
-    first = re.search(r"^\[", text, re.MULTILINE)
-    cut = first.start() if first else len(text)
-    return text[:cut] + f"extends = [{entry}]\n\n" + text[cut:]
+    found, cut = _extends_location(text)
+    if found is None:
+        prefix = text[:cut]
+        if prefix and not prefix.endswith("\n"):
+            prefix += "\n"
+        return prefix + f"extends = [{entry}]\n\n" + text[cut:]
+    inner = found[1]
+    if "\n" not in inner:
+        prefix = inner.rstrip().rstrip(",")
+        joined = f"{prefix}, {entry}" if prefix.strip() else entry
+    else:
+        tokens = [token for token in _EXTENDS_ENTRY.finditer(inner) if not token[0].startswith("#")]
+        if tokens and tokens[-1][0] != ",":
+            stop = tokens[-1].end()
+            inner = inner[:stop] + "," + inner[stop:]
+        closing_line = inner.rsplit("\n", 1)[-1]
+        closing_indent = closing_line[:len(closing_line) - len(closing_line.lstrip(" \t"))]
+        joined = inner.rstrip() + f"\n{closing_indent}    {entry},\n{closing_indent}"
+    return text[:found.start(1)] + joined + text[found.end(1):]
 
 
 def _append_shared(root: Path, block: list[str], ref: str) -> None:
@@ -74,7 +103,8 @@ def _append_shared(root: Path, block: list[str], ref: str) -> None:
     updated = _with_extends(config_path.read_text(encoding="utf-8"), ref)
     write_atomic(target, candidate)
     try:
-        parse_config(updated, root)
+        if ref not in parse_config(updated, root).extends:
+            raise ConfigError(f"extends 未加入 {ref}")
         write_atomic(config_path, updated)
     except (ConfigError, OSError):
         if previous is None:

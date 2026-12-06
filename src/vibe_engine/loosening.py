@@ -39,8 +39,9 @@ def _banned_key(item: BannedApi) -> tuple:
 
 
 def _covers_scope(after: BannedApi, before: BannedApi) -> bool:
-    syntax_covers = not after.syntax or after.syntax == before.syntax
-    return syntax_covers and not _paths_narrower(before.paths, after.paths) and not _excepts_wider(before.except_paths, after.except_paths)
+    if after.syntax and after.syntax != before.syntax:
+        return False
+    return not _paths_narrower(before.paths, after.paths) and not _excepts_wider(before.except_paths, after.except_paths)
 
 
 def _covers_names(after: BannedApi, before: BannedApi) -> bool:
@@ -99,7 +100,7 @@ def _commands(before: Config, after: Config) -> list[str]:
             found.append(f"command:{item.name} 关闭验证")
         if item.verify and "hook" not in item.gates and not item.defers_hook_evidence and match.defers_hook_evidence:
             found.append(f"command:{item.name} 收工不再要求验证记录")
-        if ("hook" in item.gates or item.verify) and match.files and (not item.files or not set(match.files) >= set(item.files)):
+        if match.files and (not item.files or not set(match.files) >= set(item.files)):
             found.append(f"command:{item.name} 限定了文件")
     return found
 
@@ -161,12 +162,23 @@ def _flags(before: Config, after: Config) -> list[str]:
     return found
 
 
+def _source_roots(before: tuple[str, ...], after: tuple[str, ...]) -> list[str]:
+    found = [f"source_roots 去掉 {root}" for root in dict.fromkeys(before) if root not in after]
+    kept = tuple(root for root in dict.fromkeys(before) if root in after)
+    positions = {root: after.index(root) for root in kept}
+    if any(positions[left] > positions[right] and (under(left, right) or under(right, left))
+           for index, left in enumerate(kept) for right in kept[index + 1:]):
+        found.append("source_roots 调整搜索根")
+    return found
+
+
 def _scope(before: Config, after: Config) -> list[str]:
     found = _added(before.exclude, after.exclude, "exclude")
     found += _added(before.comment_exclude, after.comment_exclude, "rules.comment_exclude")
     found += _added(before.allow_comment_patterns, after.allow_comment_patterns, "rules.allow_comment_patterns")
     found += [f"paths 不再覆盖 {prefix}" for prefix in before.paths if not _covers(after.paths, prefix)]
     found += [f"languages 去掉 {name}" for name in before.languages if name not in after.languages]
+    found += _source_roots(before.source_roots, after.source_roots)
     if before.mypy.enabled and after.mypy.enabled:
         if before.mypy.command != after.mypy.command:
             found.append("mypy.command 更换命令")

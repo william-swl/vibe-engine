@@ -105,10 +105,15 @@ def _query_paths(root: Path, paths: list[str] | None) -> set[str] | None:
     base = Path(os.path.abspath(root))
     found: set[str] = set()
     for path in paths:
+        target = base / path
         try:
-            found.add(Path(os.path.abspath(base / path)).relative_to(base).as_posix())
-        except ValueError as error:
-            raise ConfigError(f"--path 必须指向仓库内的文件：{path}") from error
+            relative = Path(os.path.abspath(target)).relative_to(base)
+        except ValueError:
+            try:
+                relative = target.resolve().relative_to(base.resolve())
+            except (OSError, RuntimeError, ValueError) as error:
+                raise ConfigError(f"--path 必须指向仓库内的文件：{path}") from error
+        found.add(relative.as_posix())
     return found
 
 

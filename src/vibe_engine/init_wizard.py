@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import agents, baseline, detect, init_toml, loosening, onboarding
 from .checks import mypy
+from .checks.ruff import selector_covers
 from .config import (
     DEFAULT_RUFF_SELECT,
     DOCSTRING_MODES,
@@ -63,7 +64,7 @@ class Option:
 
 
 def _covered(code: str, selectors: tuple[str, ...]) -> bool:
-    return any(selector == "ALL" or code.startswith(selector) for selector in selectors)
+    return any(selector_covers(selector, code) for selector in selectors)
 
 
 def _ruff_option(config: Config, key: str, label: str, codes: tuple[str, ...], recommended: bool) -> Option:
@@ -315,15 +316,16 @@ def select(
 
 
 def _ruff(text: str, config: Config, changes: dict[str, bool]) -> str:
-    select = list(config.ruff_select or ())
-    extra = list(config.ruff_extend_select)
-    original_select, original_extra = list(select), list(extra)
-    added = False
+    original_select = list(config.ruff_select or ())
+    original_extra = list(config.ruff_extend_select)
+    added = any(changes.get(key) for key, _, _ in RUFF_GROUPS)
+    reset = added and not config.ruff_enabled
+    select = [] if reset else list(original_select)
+    extra = [] if reset else list(original_extra)
     for key, _, codes in RUFF_GROUPS:
         if key not in changes:
             continue
         if changes[key]:
-            added = True
             target = select if key == "python-basics" and config.ruff_select is not None else extra
             target.extend(code for code in codes if not _covered(code, tuple(select + extra)))
         else:
@@ -333,7 +335,7 @@ def _ruff(text: str, config: Config, changes: dict[str, bool]) -> str:
         text = init_toml.set_key(text, "ruff", "select", select)
     if extra != original_extra:
         text = init_toml.set_key(text, "ruff", "extend_select", extra)
-    if added and not config.ruff_enabled:
+    if reset:
         text = init_toml.set_key(text, "ruff", "enabled", True)
     guides = {guide.rule for guide in config.guidance}
     for key, category in (("python-annotations", "ANN"), ("pytest-assertions", "PT")):
@@ -345,23 +347,24 @@ def _ruff(text: str, config: Config, changes: dict[str, bool]) -> str:
 
 def _shell(text: str, config: Config, changes: dict[str, bool]) -> str:
     level = SHELLCHECK_SEVERITIES.index(config.shellcheck_severity)
-    if "shell-basics" in changes or "shell-info" in changes or "shell-style" in changes:
-        enabled = changes.get("shell-basics", config.shellcheck_enabled)
-        info = changes.get("shell-info", level >= 2)
-        style = changes.get("shell-style", level >= 3)
+    errexit = changes.get("shell-errexit")
+    enabled = changes.get("shell-basics", config.shellcheck_enabled)
+    if changes.get("shell-info") or changes.get("shell-style") or errexit:
+        enabled = True
+    reset = enabled and not config.shellcheck_enabled
+    if reset or any(key in changes for key in ("shell-basics", "shell-info", "shell-style")):
+        info = changes.get("shell-info", config.shellcheck_enabled and level >= 2)
+        style = changes.get("shell-style", config.shellcheck_enabled and level >= 3)
         if changes.get("shell-info") is False and "shell-style" not in changes:
             style = False
-        if changes.get("shell-info") or changes.get("shell-style"):
-            enabled = True
         text = init_toml.set_key(text, "shellcheck", "enabled", enabled)
         if enabled:
             severity = "style" if style else "info" if info else "error" if level == 0 else "warning"
             text = init_toml.set_key(text, "shellcheck", "severity", severity)
-    if "shell-errexit" in changes:
+    if errexit is not None or (reset and SHELL_OPTIONAL in config.shellcheck_enable):
         options = [name for name in config.shellcheck_enable if name != SHELL_OPTIONAL]
-        if changes["shell-errexit"]:
+        if errexit:
             options.append(SHELL_OPTIONAL)
-            text = init_toml.set_key(text, "shellcheck", "enabled", True)
         text = init_toml.set_key(text, "shellcheck", "enable", options)
     return text
 

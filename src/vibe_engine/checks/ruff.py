@@ -4,12 +4,19 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 from .. import engine_dir
 from ..config import Config
 from ..model import Fix, Violation
 
 CHUNK = 400
+
+
+def selector_covers(selector: str, code: str) -> bool:
+    return selector == "ALL" or (
+        bool(selector) and code.startswith(selector) and code.rstrip("0123456789") == selector.rstrip("0123456789")
+    )
 
 
 def check(config: Config, sources: dict[str, list[str]]) -> tuple[list[Violation], str | None]:
@@ -46,10 +53,16 @@ def _check(config: Config, sources: dict[str, list[str]], paths: list[str]) -> t
     if finished.returncode != 0 or items is None:
         detail = (finished.stderr.strip() or finished.stdout.strip())[-2000:]
         return [], f"ruff 运行失败：{detail}"
-    root = os.path.realpath(config.root)
+    return _violations(config.root.resolve(), sources, items), None
+
+
+def _violations(root: Path, sources: dict[str, list[str]], items: list[dict]) -> list[Violation]:
     found = []
     for item in items:
-        rel = os.path.relpath(os.path.realpath(item["filename"]), root).replace(os.sep, "/")
+        path = root / item["filename"]
+        rel = Path(os.path.relpath(os.path.abspath(path), root)).as_posix()
+        if rel not in sources:
+            rel = Path(os.path.relpath(path.resolve(), root)).as_posix()
         lines = sources.get(rel)
         if lines is None:
             continue
@@ -57,7 +70,8 @@ def _check(config: Config, sources: dict[str, list[str]], paths: list[str]) -> t
         text = lines[row - 1].strip() if 0 < row <= len(lines) else ""
         code = item.get("code") or "syntax-error"
         fix = item.get("fix")
-        applicability = fix.get("applicability") if isinstance(fix, dict) else None
-        fixed = Fix("safe" if applicability == "safe" else "unsafe", fix.get("message") or "") if applicability else None
+        fixed = None
+        if isinstance(fix, dict) and (applicability := fix.get("applicability")):
+            fixed = Fix("safe" if applicability == "safe" else "unsafe", fix.get("message") or "")
         found.append(Violation(f"ruff:{code}", rel, row, item.get("message", ""), text, fixed))
-    return found, None
+    return found

@@ -395,3 +395,69 @@ def test_exact_tsconfig_alias_has_precedence_over_a_wildcard(repo: Repo) -> None
     repo.configure(NO_RUFF)
     repo.write("tsconfig.json", '{"compilerOptions":{"paths":{"lib*": ["wild/*"], "lib": ["exact"]}}}')
     assert Resolver(load_config(repo.root)).targets("lib", "source.ts") == ["exact"]
+
+
+@pytest.mark.parametrize("extension", ["js", "ts", "tsx"])
+def test_banned_calls_match_literal_dollar_names(repo: Repo, extension: str) -> None:
+    apis = ("$FOO", "api.$GET", "app.tools.open")
+    repo.configure(JS + "".join(banned(f'call = "{api}"\n')[len(JS):] for api in apis))
+    path = f"a.{extension}"
+    repo.write(path, """\
+    $FOO(1);
+    normalFn(1);
+    api.$GET(1);
+    api.post(1);
+    app.tools.open(1);
+    other.tools.open(1);
+    app?.tools.open(1);
+    app.tools.open?.(1);
+    """)
+    assert found(repo) == [("banned:$FOO", path, 1), ("banned:api.$GET", path, 3), ("banned:app.tools.open", path, 5)]
+
+
+@pytest.mark.parametrize("extension", ["js", "ts", "tsx"])
+@pytest.mark.parametrize("mode, comment_ban", [("allow", True), ("public", True), ("ban", False)])
+def test_jsdoc_requires_an_adjacent_declaration(repo: Repo, extension: str, mode: str, comment_ban: bool) -> None:
+    repo.configure(JS + f'[rules]\ndocstrings = "{mode}"\ncomment_ban = {str(comment_ban).lower()}\n')
+    path = f"a.{extension}"
+    source = """\
+    /** Public interface. */ export function pub() {}
+    /** Helper. */
+    function priv() {
+      /** Before an if. */
+      if (ready) {
+        /** Before a call. */
+        doWork();
+      }
+      /** Before a return. */
+      return 1;
+    }
+    /** A class. */
+    class A {
+      /** A field. */
+      value = 1;
+      /** A method. */
+      run() {
+        /** Before a brace. */
+      }
+    }
+    const obj = {
+      /** A property. */
+      value: 1,
+    };
+    /**/
+    const empty = 0;
+    """
+    declarations = [2, 12, 14, 16, 22]
+    if extension != "js":
+        source += "/** A type. */\ntype Value = number;\n/** An interface. */\ninterface Box { value: Value }\n"
+        declarations += [27, 29]
+    repo.write(path, source)
+    expected = []
+    if comment_ban:
+        expected += [("engine:comment-ban", path, row) for row in (4, 6, 9, 18, 25)]
+    if mode == "public":
+        expected += [("engine:docstring-ban", path, row) for row in declarations]
+    elif mode == "ban":
+        expected += [("engine:docstring-ban", path, row) for row in [1, *declarations]]
+    assert found(repo) == sorted(expected, key=lambda result: result[2])

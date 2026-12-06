@@ -9,7 +9,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import astgrep
+from . import astgrep, engine_dir
 from .checks.doclinks import ABSOLUTE
 from .checks.ruff import CHUNK
 from .checks.shellcheck import optional_args
@@ -67,11 +67,13 @@ def _apply_diff(config: Config, diff: str) -> bool:
 
 
 def _fix_ruff(config: Config, codes: set[str], files: list[str]) -> str | None:
-    command = [sys.executable, "-m", "ruff", "check", "--fix", "--select", ",".join(sorted(codes)), "--force-exclude", "--no-unsafe-fixes", "--exit-zero", "--"]
+    command = [sys.executable, "-m", "ruff", "check", "--fix", "--select", ",".join(sorted(codes)), "--force-exclude", "--no-unsafe-fixes", "--exit-zero"]
+    if (admin := engine_dir.managed_admin(config.root)) is not None:
+        command.extend(["--cache-dir", str(admin / "vibe-engine-ruff-cache")])
     for start in range(0, len(files), CHUNK):
         batch = files[start : start + CHUNK]
         try:
-            finished = subprocess.run([*command, *batch], cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
+            finished = subprocess.run([*command, "--", *batch], cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
         except OSError as error:
             return f"ruff 无法启动：{error}"
         if finished.returncode != 0:

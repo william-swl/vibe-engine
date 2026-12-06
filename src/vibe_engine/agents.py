@@ -175,7 +175,7 @@ def ensure_hook(path: Path, agent: str, command: str, event: str = "Stop", dry_r
     manual = f"{label} 无法读取、无法解析或结构不对，没有修改；请手动加入 {name} 钩子：{command}"
     if data is None:
         return manual
-    entries = _entries(data, event, command_word, matcher if command_word else None)
+    entries = _entries(data, event, command_word, matcher)
     if entries:
         existing = entries[0][3]["command"]
         same = "已接入" if existing == command else f"已接入（命令是 {existing}，没有改）"
@@ -213,10 +213,10 @@ def ensure_hooks(
         lines.append(ensure_hook(path, agent, edit_command, "PostToolUse", dry_run, EDIT_MATCHER))
     if agent == CLAUDE:
         command = "vibe-engine hook skill" if stop_command == BARE_COMMAND else absolute_command("skill")
-        lines.append(ensure_hook(path, agent, command, "PreToolUse", dry_run, "Skill"))
+        lines.append(ensure_hook(path, agent, command, "PreToolUse", dry_run, "Skill", "hook skill"))
         prepare = PREPARE_COMMAND if stop_command == BARE_COMMAND else absolute_command("prepare")
         lines.append(ensure_hook(path, agent, prepare, "PreToolUse", dry_run, PREPARE_MATCHER, "hook prepare"))
-        lines.append(ensure_hook(path, agent, command, "UserPromptExpansion", dry_run, "|".join(CORE_SKILLS)))
+        lines.append(ensure_hook(path, agent, command, "UserPromptExpansion", dry_run, "|".join(CORE_SKILLS), "hook skill"))
         lines.append(ensure_hook(path, agent, command, "UserPromptExpansion", dry_run, MIGRATION_SKILL, "hook skill"))
     return lines
 

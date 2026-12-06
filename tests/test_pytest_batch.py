@@ -175,3 +175,10 @@ def test_runs_only_the_member_when_its_batch_is_not_selected(repo: Repo) -> None
 def test_config_does_not_batch_arbitrary_shell_commands(tmp_path: Path, text: str) -> None:
     with pytest.raises(ConfigError, match="pytest_batch"):
         parse_config(text, tmp_path)
+
+
+@pytest.mark.parametrize("paths", ["./tests/test_member.py", "tests/./test_member.py", "./tests/test_member.py tests/test_member.py"])
+def test_config_rejects_noncanonical_batch_selectors(tmp_path: Path, paths: str) -> None:
+    member = MEMBER.replace('sh scripts/run-tests.sh tests/test_member.py', f'sh scripts/run-tests.sh {paths}')
+    with pytest.raises(ConfigError, match="pytest_batch"):
+        parse_config(member + FULL, tmp_path)

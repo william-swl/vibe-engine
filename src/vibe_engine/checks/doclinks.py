@@ -4,6 +4,7 @@ import bisect
 import html
 import posixpath
 import re
+from collections.abc import Iterator
 from pathlib import PurePosixPath
 from urllib.parse import quote, unquote
 
@@ -18,11 +19,11 @@ GATES = ("hook", "commit", "ci")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _LIST = re.compile(r"^( *)(?:[-+*]|[0-9]{1,9}[.)])([ \t]{1,4})(?=\S)")
 _QUOTE = re.compile(r"^(?: {0,3}>[ \t]?)+")
-_OPAQUE = re.compile(r"<!--.*?(?:-->|\Z)|(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
+_OPAQUE = re.compile(r"<!--.*?(?:-->|\Z)|(?<![\\`])(?:\\\\)*(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
 _TITLE = r'''(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?'''
 _DESTINATION = r"(?:<(?P<angle>[^<>\n]+)>|(?P<plain>(?:\\[^\n]|[^\s()<>\\]|\([^\s()<>]*\))+))"
 _INLINE = re.compile(
-    r"(?<!\\)\[(?:\\[^\n]|[^\[\]\\\n]|\[[^\[\]\n]*\])*\]\([ \t]*"
+    r"(?<!\\)\[(?P<label>(?:\\[^\n]|[^\[\]\\\n]|\n(?![ \t]*\n)|\[[^\[\]\n]*\])*)\]\([ \t]*"
     + _DESTINATION + _TITLE + r"[ \t]*\)"
 )
 _REFERENCE = re.compile(r"^ {0,3}\[[^\[\]\n]+\]:[ \t]*" + _DESTINATION + _TITLE + r"[ \t]*$", re.MULTILINE)
@@ -44,20 +45,20 @@ def _markdown(source: str) -> str:
         quote_prefix = _QUOTE.match(line)
         quote_depth = quote_prefix[0].count(">") if quote_prefix else 0
         body = line[quote_prefix.end() if quote_prefix else 0:].rstrip("\r\n")
-        if quote_depth != list_depth:
+        if quote_depth < depth:
+            fence = ""
+        if not fence and quote_depth != list_depth:
             list_indent = 0
             list_depth = quote_depth
         indent = len(body) - len(body.lstrip(" "))
-        if body.strip() and indent < list_indent:
+        if not fence and body.strip() and indent < list_indent:
             list_indent = 0
         content = body[list_indent:] if list_indent else body
         marker = _LIST.match(body)
         if marker and indent < list_indent + 4 and not fence:
             list_indent = marker.end()
             content = body[list_indent:]
-        if quote_depth < depth:
-            fence = ""
-        match = _FENCE.match(content)
+        match = _FENCE.match(content) if not fence or indent >= list_indent else None
         if fence:
             if quote_depth == depth and match and match[1].startswith(fence) and not match[2].strip():
                 fence = ""
@@ -99,12 +100,21 @@ def _link_paths(rel: str, raw: str, roots: tuple[str, ...]) -> tuple[bool, tuple
     return absolute, paths, quote(suffix, safe="%/?#&=;:+,@!$'*-._~")
 
 
+def _inline_links(text: str) -> Iterator[re.Match[str]]:
+    for match in _INLINE.finditer(text):
+        start, end = match.span("label")
+        for inner in _INLINE.finditer(text, start, end):
+            if inner.start() > start and text[inner.start() - 1] == "!":
+                yield inner
+        yield match
+
+
 def _scan(rel: str, source: str, files: set[str], folders: set[str], roots: tuple[str, ...], strict: bool) -> list[Violation]:
     text = _markdown(source)
     newlines = [match.start() for match in re.finditer("\n", text)]
     violations = []
     references = list(_REFERENCE.finditer(text))
-    inline = _INLINE.finditer(_REFERENCE.sub(lambda match: _blank(match[0]), text))
+    inline = _inline_links(_REFERENCE.sub(lambda match: _blank(match[0]), text))
     for match in (*references, *inline):
         group = "angle" if match["angle"] is not None else "plain"
         start, end = match.span(group)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from vibe_engine import migration_pip
 from vibe_engine.cli import main
 from vibe_engine.config import tomllib
 
@@ -162,3 +163,19 @@ def test_local_editable_and_changed_source(tmp_path: Path, monkeypatch: pytest.M
     req.write_text('-e ./local\n')
     assert invoke(tmp_path, '--apply', '--verify', 'python -c "from local_dep import value; assert value == 42"') == 0
     assert tomllib.loads((tmp_path / 'pyproject.toml').read_text())['tool']['uv']['sources']['local-dep']['editable']
+
+
+def test_requirements_distinguishes_index_names_from_local_paths(tmp_path: Path) -> None:
+    root = tmp_path / 'project'
+    (root / 'redis').mkdir(parents=True)
+    (root / 'localpkg').mkdir()
+    (root / 'localpkg/pyproject.toml').touch()
+    (root / 'packages/other').mkdir(parents=True)
+    (root / 'requirements.txt').write_text('redis\n./localpkg\n-e ./localpkg\npackages/other\n')
+    alias = tmp_path / 'alias'
+    alias.symlink_to(root, target_is_directory=True)
+
+    found = migration_pip.requirements(alias)
+
+    assert found.groups == {'project': ['redis']}
+    assert found.paths == [('project', './localpkg', False), ('project', './localpkg', True), ('project', './packages/other', False)]

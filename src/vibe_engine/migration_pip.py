@@ -36,12 +36,20 @@ def req_name(value: str) -> str:
     return re.sub('[-_.]+', '-', name[0].lower()) if name else ''
 
 
+def _is_local_path(root: Path, value: str) -> bool:
+    if value.startswith(('-e ', './', '../', '/')):
+        return True
+    if not re.fullmatch(r'[\w./-]+', value):
+        return False
+    return '/' in value or any((root / value / name).is_file() for name in ('pyproject.toml', 'setup.py', 'setup.cfg'))
+
+
 def _parse_line(root: Path, path: Path, line: str, where: str, group: str, result: Requirements, stack: tuple[Path, ...]) -> None:
     include = re.fullmatch(r'(-[rc])\s*(\S+)', line)
     if include:
         nested = local(root, path, include[2], where)
         _parse_file(root, nested, 'constraints' if include[1] == '-c' else group, result, stack)
-    elif (line.startswith(('-e ', './', '../')) or (root / line).is_dir()) and group != 'constraints':
+    elif group != 'constraints' and _is_local_path(root, line):
         editable = line.startswith('-e ')
         value = line.removeprefix('-e ').strip()
         dep = local(root, root / 'requirements.txt', value, where)
@@ -72,6 +80,7 @@ def _parse_file(root: Path, path: Path, group: str, result: Requirements, stack:
 
 
 def requirements(root: Path) -> Requirements:
+    root = root.resolve()
     result = Requirements()
     for stem, group in [('requirements', 'project'), ('requirements-dev', 'dev'), ('requirements-test', 'test'), ('constraints', 'constraints')]:
         paths = [root / f'{stem}.{suffix}' for suffix in ('in', 'txt')]

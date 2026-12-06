@@ -13,6 +13,7 @@ import yaml
 
 from . import baseline, detect, install_state, worktree_deps
 from .checks import mypy
+from .checks.ruff import selector_covers
 from .config import CONFIG_NAME, Config, ConfigError, parse_config, under
 from .files import discover, python_stubs, write_atomic
 from .runner import command_env
@@ -239,8 +240,7 @@ def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci:
     if any(item.name != "mypy" and item.name not in config.init_skip_commands and not detect.configured_command(config, item)
            for item in candidates):
         found.append(Task("检查并接入已有测试或类型检查命令", "vibe-engine commands"))
-    selected = (*config.ruff_select, *config.ruff_extend_select) if config.ruff_select is not None else config.ruff_extend_select
-    if config.mypy.enabled and config.ruff_enabled and config.ruff_select is not None and not any(rule.startswith("ANN") for rule in selected):
+    if config.mypy.enabled and config.ruff_enabled and config.ruff_select is not None and not signature_checks_enabled(config):
         found.append(Task('按需启用函数签名类型检查，在 [ruff].extend_select 加入 "ANN001"、"ANN201"（可选）'))
     if python_files and not config.mypy.enabled and "mypy" not in commands:
         if detect.has_mypy_config(root) or (root / "uv.lock").is_file():
@@ -252,7 +252,7 @@ def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci:
 
 def signature_checks_enabled(config: Config) -> bool:
     selected = (*(config.ruff_select or ()), *config.ruff_extend_select)
-    return config.ruff_enabled and any(annotation.startswith(code) for annotation in ANNOTATIONS for code in selected)
+    return config.ruff_enabled and any(selector_covers(code, annotation) for annotation in ANNOTATIONS for code in selected)
 
 
 def uv_command(root: Path, package: str | None) -> list[str]:

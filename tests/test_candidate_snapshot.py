@@ -199,3 +199,10 @@ def test_commit_reports_every_missing_gitlink_without_trying_remote_protocols(
     assert "deps/second" in message and second in message
     assert "手动" in message and "不会自动联网" in message
     assert not marker.exists()
+
+
+def test_module_names_ignore_git_config_paths_without_values(repo: Repo) -> None:
+    repo.write('.gitmodules', '[submodule "missing"]\n\tpath\n[submodule "empty"]\n\tpath =\n[submodule "valid"]\n\tpath = vendor/valid\n')
+    repo.commit_all()
+
+    assert candidate_snapshot._module_names(repo.root, (), 'HEAD', os.environ.copy()) == {'vendor/valid': 'valid'}

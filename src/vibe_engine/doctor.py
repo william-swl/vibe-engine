@@ -319,6 +319,7 @@ def _item_text(item: dict[str, str]) -> str:
     return " · ".join(value for value in (item["title"], item["detail"], item["command"]) if value)
 
 
+_WEB_URL = re.compile(r"https?://[^\s<>`]+", re.IGNORECASE)
 PATH_REFERENCE = re.compile(r"[\w.@-]+(?:/[\w.@-]+)+\.(?:py|ts|tsx|js|jsx|mjs|sh|md|toml|json|yml|yaml)\b")
 
 
@@ -333,7 +334,7 @@ def missing_references(config: Config) -> list[str]:
     advice += [(item.rule, item.instead) for item in config.guidance]
     found = []
     for rule, text in advice:
-        for reference in PATH_REFERENCE.findall(text):
+        for reference in PATH_REFERENCE.findall(_WEB_URL.sub(" ", text)):
             if not (config.root / reference).exists():
                 found.append(f"{rule} 的“改用”写了 {reference}，仓里没有这个文件")
     return found

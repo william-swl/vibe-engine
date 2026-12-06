@@ -100,7 +100,7 @@ def feedback(events: list[dict]) -> list[dict]:
     return [event for event in events if event.get("kind") == FEEDBACK]
 
 
-def _attention_metrics(runs: list[dict]) -> tuple[dict, set[str]]:
+def _attention_metrics(runs: list[dict]) -> dict:
     released: Counter[str] = Counter()
     sessions: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for event in runs:
@@ -113,26 +113,29 @@ def _attention_metrics(runs: list[dict]) -> tuple[dict, set[str]]:
         "released": dict(released),
         "repeated": {rule: len(found) for rule, found in sessions.items() if len(found) >= SESSION_SPREAD},
         "longest": consecutive(runs),
-    }, set(sessions)
+    }
 
 
 def attention(config: Config, events: list[dict], *, by_agent: bool = False) -> dict:
     from . import baseline, rules_verify
 
     runs = [event for event in events if event.get("outcome") and event.get("gate", "hook") == "hook"]
-    metrics, blocked = _attention_metrics(runs)
     stored = baseline.load(config.root)
-    active = blocked | {rule for (rule, _, _) in (stored or {})}
+    active = {rule for (rule, _, _) in (stored or {})}
+    for event in events:
+        outcome = str(event.get("outcome", ""))
+        if event.get("gate", "hook") in ("hook", "edit", "commit") and (outcome.startswith("block") or outcome in ("edit-block", "edit-dedup")):
+            active.update(event.get("rules") or {})
     span = _days_between(runs[0].get("at", ""), runs[-1].get("at", "")) if runs else 0.0
     quiet = [] if span < STALE_DAYS else [
         name for name, ids in rules_verify.diagnostic_ids(config).items() if ids.isdisjoint(active)
     ]
-    found = {**metrics, "quiet": quiet, "unproven": rules_verify.unproven(config), "span_days": round(span)}
+    found = {**_attention_metrics(runs), "quiet": quiet, "unproven": rules_verify.unproven(config), "span_days": round(span)}
     if by_agent:
         grouped: dict[str, list[dict]] = defaultdict(list)
         for event in runs:
             grouped[str(event.get("agent") or "unknown")].append(event)
-        found["by_agent"] = {agent: _attention_metrics(group)[0] for agent, group in sorted(grouped.items())}
+        found["by_agent"] = {agent: _attention_metrics(group) for agent, group in sorted(grouped.items())}
     return found
 
 

@@ -632,7 +632,7 @@ function hookMatrix(H) {
   return section("Agent 钩子", "配置存在不等于钩子已执行。最后运行时间来自本机保留的收工记录。",
     table(["事件", ...columns.map(([, , label]) => label)], events.map((event) => [h("code", { text: event }), ...columns.map(([agent, scope]) => {
       const row = H.hooks.find((item) => item.agent === agent && item.scope === scope && item.event === event);
-      return !row?.supported ? "不支持" : row.present ? badge("✓ 已配置", "good") : "未配置";
+      return !row?.supported ? "不支持" : row.present === null ? badge("无法确认", "warning") : row.present ? badge("✓ 已配置", "good") : "未配置";
     })])), h("ul", { class: "detail-rows" }, Object.entries(H.last_hook).map(([agent, at]) => h("li", { text: agent + " 最近收工运行：" + (at || "无保留记录") }))));
 }
 function viewDoctor() {

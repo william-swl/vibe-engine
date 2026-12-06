@@ -376,7 +376,7 @@ def _example(item: dict, key: str, where: str) -> str:
 
 def _example_extension(item: dict, lang: str, where: str) -> str:
     if "example_extension" not in item:
-        return LANGUAGE_EXTENSIONS[lang][0]
+        return ""
     value = item["example_extension"]
     if lang != "js" or value not in (".js", ".ts", ".tsx"):
         raise ConfigError(f'{where} 的 example_extension 只用于 lang = "js"，只能取 .js、.ts 或 .tsx')
@@ -394,13 +394,13 @@ def _banned_target(item: dict, form: str, value: str) -> tuple[str, str]:
     name = value
     pattern = ""
     if form == "api":
-        if not API_PATTERN.match(value):
+        if not API_PATTERN.fullmatch(value):
             raise ConfigError(f"[[banned]] 的 api 不是合法的点分名称：{value}")
     elif form == "command":
-        if not COMMAND_PATTERN.match(value):
+        if not COMMAND_PATTERN.fullmatch(value):
             raise ConfigError(f"[[banned]] 的 command 只能写命令名或路径，收到：{value}")
     elif form == "import":
-        if not MODULE_PATTERN.match(value):
+        if not MODULE_PATTERN.fullmatch(value):
             raise ConfigError(f"[[banned]] 的 import 只能写模块名或路径，收到：{value}")
     elif form == "call":
         if not JS_CALL_PATTERN.fullmatch(value):
@@ -408,7 +408,7 @@ def _banned_target(item: dict, form: str, value: str) -> tuple[str, str]:
     else:
         pattern = value
         name = _string(item, "name", f"[[banned]] {value}")
-        if not NAME_PATTERN.match(name):
+        if not NAME_PATTERN.fullmatch(name):
             raise ConfigError(f"[[banned]] 的 name 只能由字母、数字、下划线、点和短横线组成，收到：{name}")
     return name, pattern
 
@@ -433,7 +433,7 @@ def _banned(item: dict) -> BannedApi:
     _known(item, {form, "why", "instead", "paths", "except_paths", "lang", "bad", "good", "example_extension"} | extra, "[[banned]]")
     names = _strings(item, "names", (), f"[[banned]] {name}")
     for imported in names:
-        if not IDENTIFIER_PATTERN.match(imported):
+        if not IDENTIFIER_PATTERN.fullmatch(imported):
             raise ConfigError(f"[[banned]] {name} 的 names 里有不合法的标识符：{imported}")
     return BannedApi(
         api=name,

@@ -147,3 +147,55 @@ def test_prepare_reads_a_pipe_but_not_an_interactive_terminal(monkeypatch: pytes
         monkeypatch.setattr(sys, "stdin", stream)
         assert main(["hook", "prepare"]) == 0
     assert received == ["", payload]
+
+
+
+@pytest.mark.parametrize("option", ["--run", "--files", "--feature"])
+def test_verify_rejects_registration_options_without_add(
+    repo: Repo, capsys: pytest.CaptureFixture[str], option: str,
+) -> None:
+    repo.configure('[[command]]\nname = "export"\nrun = "touch ran"\nfiles = ["engine.toml"]\nverify = true\n')
+    assert cli(repo, "verify", "export", option, "ignored") == 2
+    assert "--run、--files、--feature 仅用于 --add" in capsys.readouterr().err
+    assert not (repo.root / "ran").exists()
+
+
+def test_verify_rejects_an_empty_feature_option_without_add(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.configure()
+    for args in [("export",), ("--needed",)]:
+        assert cli(repo, "verify", *args, "--feature", "") == 2
+        assert "--run、--files、--feature 仅用于 --add" in capsys.readouterr().err
+
+
+def test_rules_cli_omits_ruff_without_python(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.configure('languages = ["js"]\n[ruff]\nenabled = true\n')
+    assert cli(repo, "rules", "--format", "json") == 0
+    assert all(row["rule"] != "ruff:*" for row in json.loads(capsys.readouterr().out))
+
+
+def test_rules_cli_attributes_diagnostics_to_the_most_specific_declaration(
+    repo: Repo, capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo.configure('''[[banned]]
+api = "os"
+why = "test"
+instead = "pathlib"
+
+[[banned]]
+api = "os.system"
+why = "test"
+instead = "subprocess"
+''')
+    broad = "banned:os"
+    specific = "banned:os.system"
+    descendant = "banned:os.system.extra"
+    repo.write(BASELINE_NAME, json.dumps({"version": 1, "entries": {
+        broad: {"a.py": {"a": 2}}, specific: {"a.py": {"b": 3}}, descendant: {"a.py": {"c": 5}},
+    }}))
+    for rule, at in [(broad, "2026-01-01"), (specific, "2026-02-01"), (descendant, "2026-03-01")]:
+        events.record(repo.root, {"gate": "hook", "outcome": "block-1", "rules": {rule: 1}, "at": at})
+
+    assert cli(repo, "rules", "--format", "json") == 0
+    rows = {row["rule"]: row for row in json.loads(capsys.readouterr().out)}
+    assert (rows[broad]["baselined"], rows[broad]["blocked"], rows[broad]["last_blocked"]) == (2, 1, "2026-01-01")
+    assert (rows[specific]["baselined"], rows[specific]["blocked"], rows[specific]["last_blocked"]) == (8, 2, "2026-03-01")

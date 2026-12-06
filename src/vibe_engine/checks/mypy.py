@@ -13,7 +13,7 @@ from ..files import python_inputs
 from ..model import Violation
 
 PREFIX = "mypy:"
-LEGACY_LINE = re.compile(r"(.+?)(?::(-?\d+)(?::\d+)?)?: (error|note): (.*?)(?:\s+\[([\w-]+)\])?$")
+LEGACY_LINE = re.compile(r"(.+?)(?::(-?\d+)(?::\d+(?::-?\d+:\d+)?)?)?: (error|note): (.*?)(?:\s+\[([\w-]+)\])?$")
 CONFIG_NOTE = re.compile(r".+: note: unused section\(s\): .+")
 RULE_CODE = re.compile(r"[a-z0-9-]+")
 

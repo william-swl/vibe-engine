@@ -152,3 +152,11 @@ def test_report_data_carries_verification_and_loosening_records(repo: Repo) -> N
     assert data["loosened"][0]["what"] == "rules.comment_ban 关闭"
     html, _ = webreport.build(config)
     assert "the flow" in html and "rules.comment_ban 关闭" in html
+
+
+
+def test_hook_matrix_distinguishes_unknown_status_from_missing_configuration() -> None:
+    html = webreport.TEMPLATE.read_text(encoding="utf-8")
+    hook_matrix = html.split("function hookMatrix(H)", 1)[1].split("function viewDoctor()", 1)[0]
+    assert 'row.present === null ? badge("无法确认", "warning")' in hook_matrix
+    assert 'row.present ? badge("✓ 已配置", "good") : "未配置"' in hook_matrix

@@ -9,6 +9,7 @@ import sys
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import Repo
@@ -443,3 +444,24 @@ def test_cli_finish_after_normal_uv_import_keeps_cache(repo: Repo, monkeypatch: 
     assert "暂缓回收" in engine(repo, "git", "cleanup", "feat/cache", code=1)
     assert cache.read_bytes() == content and not worktree_deps.regenerable_dirs(feature.root)
     assert private.read_text() == "private environment data"
+
+
+
+def test_deps_prepare_uses_standalone_receipt_when_git_cannot_start(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vibe_engine.cli import main
+
+    installer = [sys.executable, "-c", "from pathlib import Path; Path('installed.txt').touch()"]
+    repo.configure(f'[[dependency_root]]\npath = "."\nmanager = "script"\nargs = {json.dumps(installer)}\n')
+    original_run = subprocess.run
+
+    def run(command: list[str], *args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if command[0] == "git":
+            raise FileNotFoundError("git")
+        return original_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert main(["deps", "prepare", "--root", str(repo.root)]) == 0
+    assert (repo.root / "installed.txt").is_file()
+    assert (repo.root / ".engine/vibe-engine-deps.json").is_file()

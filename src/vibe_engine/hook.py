@@ -413,10 +413,10 @@ def session(raw: str) -> int:
 def _prepare_write(cwd: Path, path: Path | None, fields: dict, session_id: str) -> None:
     resolved = path.resolve() if path is not None else None
     target_root = find_root(resolved.parent if resolved is not None else cwd)
-    if resolved is not None and target_root is not None and git_workflow.can_resolve_conflict(target_root, resolved):
-        return
     target_config = load_config(target_root) if target_root is not None else None
     if target_config is not None and target_config.git_workflow.mode != "off":
+        if resolved is not None and git_workflow.can_resolve_conflict(target_config.root, resolved):
+            return
         git_workflow.prepare(target_config, session_id)
     if path is not None:
         plan_root = find_root(path.parent) or target_root or find_root(cwd)
@@ -435,8 +435,7 @@ def prepare(raw: str) -> int:
     cwd = Path(payload.get("cwd") or os.getcwd())
     tool_input = payload.get("tool_input")
     fields = tool_input if isinstance(tool_input, dict) else {}
-    target = fields.get("file_path") or fields.get("notebook_path")
-    path = cwd / target if isinstance(target, str) and target else None
+    path = _tool_path(cwd, fields, notebook=True)
     session_id = payload.get("session_id")
     try:
         _prepare_write(cwd, path, fields, session_id if isinstance(session_id, str) else "")
@@ -446,16 +445,9 @@ def prepare(raw: str) -> int:
     return 0
 
 
-def _edited_path(payload: dict, root: Path) -> str | None:
-    tool_input = payload.get("tool_input")
-    target = tool_input.get("file_path") if isinstance(tool_input, dict) else None
-    if not isinstance(target, str) or not target:
-        return None
-    resolved = Path(target) if Path(target).is_absolute() else Path(payload.get("cwd") or root) / target
-    try:
-        return resolved.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return None
+def _tool_path(cwd: Path, fields: dict, *, notebook: bool = False) -> Path | None:
+    target = fields.get("file_path") or (fields.get("notebook_path") if notebook else None)
+    return cwd / target if isinstance(target, str) and target else None
 
 
 def _hard_edit_rule(rule: str) -> bool:
@@ -505,16 +497,22 @@ def edit(raw: str) -> int:
         return 0
     if not isinstance(payload, dict):
         return 0
-    root = find_root(Path(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()))
-    if root is None:
+    cwd = Path(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    tool_input = payload.get("tool_input")
+    path = _tool_path(cwd, tool_input if isinstance(tool_input, dict) else {})
+    if path is None:
         return 0
     try:
+        resolved = path.resolve()
+        root = find_root(resolved.parent)
+        if root is None:
+            return 0
         config = load_config(root)
-    except ConfigError:
+    except (ConfigError, OSError):
         return 0
-    rel = _edited_path(payload, root)
-    if config.hook_on_edit == "off" or rel is None:
+    if config.hook_on_edit == "off":
         return 0
+    rel = resolved.relative_to(root).as_posix()
     session = str(payload.get("session_id") or "")
     agent = detect_agent({"hook_event_name": "PostToolUse", **payload})
     try:

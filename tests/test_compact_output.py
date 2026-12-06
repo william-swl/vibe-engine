@@ -10,6 +10,7 @@ from test_git_workflow import engine
 from vibe_engine import evidence
 from vibe_engine.cli import main
 from vibe_engine.config import load_config
+from vibe_engine.stats import attention
 
 
 @pytest.fixture(autouse=True)
@@ -134,3 +135,19 @@ def test_start_and_finish_respect_agent_output_mode(
         assert "依赖已就绪" in started and "依赖已就绪" in finished
         assert "dependency-progress" not in started + finished and "command-result" not in finished
         assert finished.count("命令：1/1 通过") == 1 and "命令 probe" not in finished
+
+
+@pytest.mark.parametrize(("gate", "outcome"), [("edit", "edit-block"), ("edit", "edit-dedup"), ("commit", "block-1")])
+def test_attention_uses_other_gate_blocks_only_for_rule_activity(repo: Repo, gate: str, outcome: str) -> None:
+    repo.configure(NO_RUFF + '[[banned]]\napi = "os.system"\nwhy = "test"\ninstead = "subprocess"\n')
+    config = load_config(repo.root)
+    runs = [{"gate": "hook", "outcome": "pass", "at": "2026-01-01"},
+            {"gate": "hook", "outcome": "pass", "at": "2026-04-01"}]
+    hit = {"gate": gate, "outcome": outcome, "at": "2026-03-01", "rules": {"banned:os.system": 1}, "agent": "other"}
+    assert attention(config, runs)["quiet"] == ["banned:os.system"]
+
+    report = attention(config, [runs[0], hit, runs[1]], by_agent=True)
+
+    assert report["quiet"] == []
+    assert report["longest"] == report["released"] == report["repeated"] == {}
+    assert set(report["by_agent"]) == {"unknown"}

@@ -105,25 +105,49 @@ def _source_regex(module: str) -> str:
     return "^[\"']" + re.escape(module) + "(?:/[^\"']*)?[\"']$"
 
 
+def _call_function_rule(parts: list[str]) -> dict:
+    name = parts[-1]
+    exact = f"^{re.escape(name)}$"
+    if len(parts) == 1:
+        kind = name if name in {"this", "super", "import", "undefined", "null", "true", "false"} else "identifier"
+        return {"kind": kind, "regex": exact}
+    return {
+        "kind": "member_expression",
+        "all": [
+            {"has": {"field": "object", **_call_function_rule(parts[:-1])}},
+            {"has": {"field": "property", "kind": "property_identifier", "regex": exact}},
+        ],
+        "not": {"has": {"kind": "optional_chain"}},
+    }
+
+
 def banned_rules(items: list[BannedApi], ast_languages: tuple[str, ...]) -> tuple[list[dict], dict[str, BannedApi]]:
     rules = []
     index = {}
     for number, item in enumerate(items):
+        body: dict
         if item.form == "command":
             body = {"kind": "command", "has": {"field": "name", "regex": f"^{re.escape(item.api)}$"}}
         elif item.form == "call":
-            body = {"pattern": f"{item.api}($$$A)"}
+            body = {
+                "kind": "call_expression",
+                "pattern": "$F($$$A)",
+                "has": {"field": "function", **_call_function_rule(item.api.split("."))},
+            }
         elif item.form == "import":
             names = "|".join(re.escape(name) for name in item.names)
-            body = {
-                "kind": "import_specifier",
-                "has": {"field": "name", "regex": f"^(?:{names})$"},
-                "inside": {
-                    "stopBy": "end",
-                    "kind": "import_statement",
-                    "has": {"field": "source", "kind": "string", "regex": _source_regex(item.api)},
-                },
-            }
+            body = {"any": [
+                {
+                    "kind": f"{form}_specifier",
+                    "has": {"field": "name", "regex": f"^(?:{names})$"},
+                    "inside": {
+                        "stopBy": "end",
+                        "kind": f"{form}_statement",
+                        "has": {"field": "source", "kind": "string", "regex": _source_regex(item.api)},
+                    },
+                }
+                for form in ("import", "export")
+            ]}
         else:
             body = {"pattern": item.pattern}
         for language in ast_languages:

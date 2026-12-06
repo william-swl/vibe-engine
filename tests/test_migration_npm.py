@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from vibe_engine import migration_ci
 from vibe_engine.cli import main
 
 
@@ -217,3 +218,37 @@ def test_ambiguous_integration_blocks_publication(tmp_path: Path, case: str, cap
     assert problem.name in capsys.readouterr().err
     assert lock.read_text() == '{}'
     assert not (child / 'pnpm-lock.yaml').exists()
+
+
+def test_ci_cache_migration_preserves_npm_prefixed_paths(tmp_path: Path) -> None:
+    path = tmp_path / '.github/workflows/ci.yml'
+    path.parent.mkdir(parents=True)
+    path.write_text('''jobs:
+  test:
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          cache-dependency-path: apps/npm-web/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          key: ${{ runner.os }}-npm-${{ hashFiles('apps/npm-web/package-lock.json', 'apps/npm-tools/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+      - uses: actions/cache/restore@v4
+        with:
+          key: >-
+            ${{ runner.os }}-npm-${{ hashFiles(
+            'apps/npm-web/package-lock.json') }}
+      - uses: actions/setup-node@v4
+        with:
+          cache-dependency-path: |
+            apps/npm-tools/package-lock.json
+''')
+
+    converted = migration_ci.edits(tmp_path, '10.0.0', workspace=True)['.github/workflows/ci.yml']
+
+    assert 'cache-dependency-path: apps/npm-web/pnpm-lock.yaml' in converted
+    assert "key: ${{ runner.os }}-pnpm-${{ hashFiles('apps/npm-web/pnpm-lock.yaml', 'apps/npm-tools/pnpm-lock.yaml') }}" in converted
+    assert 'restore-keys: |\n            ${{ runner.os }}-pnpm-\n' in converted
+    assert "key: >-\n            ${{ runner.os }}-pnpm-${{ hashFiles(\n            'apps/npm-web/pnpm-lock.yaml') }}" in converted
+    assert 'cache-dependency-path: |\n            apps/npm-tools/pnpm-lock.yaml\n' in converted

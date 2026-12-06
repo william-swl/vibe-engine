@@ -101,8 +101,8 @@ def _module_names(root: Path, args: tuple[str, ...], tree: str, env: dict[str, s
                        "--get-regexp", r"^submodule\..*\.path$", env=env)
     names = {}
     for setting in result.stdout.split("\0"):
-        if setting:
-            key, path = setting.split("\n", 1)
+        key, separator, path = setting.partition("\n")
+        if separator and path:
             names[path] = key[len("submodule."):-len(".path")]
     return names
 

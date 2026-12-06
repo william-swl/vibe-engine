@@ -315,3 +315,11 @@ def test_guard_allows_the_backlog_of_a_newly_added_shell_rule(repo: Repo) -> Non
     repo.write("other.sh", 'eval "$b"\n')
     cli(repo, "baseline", "--reset")
     assert not run_guard(repo.root, "main")[0]
+
+
+
+def test_inline_shebang_text_on_the_first_line_is_a_comment(repo: Repo) -> None:
+    repo.configure(NO_CHECKER)
+    repo.write("inline.sh", "echo hi #! TODO\n")
+    repo.write("shebang.sh", "#!/bin/sh\necho hi\n")
+    assert found(repo) == [("engine:comment-ban", "inline.sh", 1)]

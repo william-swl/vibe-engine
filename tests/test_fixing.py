@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import pytest
-
 from conftest import NO_RUFF, Repo
+from test_git_workflow import engine, start_feature
+
 from vibe_engine import fixing
 from vibe_engine.cli import main
 from vibe_engine.config import load_config
@@ -58,3 +59,25 @@ def test_fix_applies_shellcheck_patches(repo: Repo) -> None:
     repo.write("run.sh", '#!/bin/bash\nz="a b"\necho $z\n')
     assert main(["fix", "--root", str(repo.root)]) == 0
     assert 'echo "$z"' in (repo.root / "run.sh").read_text(encoding="utf-8")
+
+
+def test_fix_uses_the_managed_ruff_cache_and_allows_finish(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("RUFF_CACHE_DIR", raising=False)
+    repo.configure('languages = ["python"]\n[git_workflow]\nmode = "local"\n')
+    repo.commit_all()
+    remote = repo.root.parent / f"{repo.root.name}-remote.git"
+    repo.git("init", "--bare", "-b", "main", str(remote))
+    repo.git("remote", "add", "origin", str(remote))
+    repo.git("push", "-u", "origin", "main")
+    feature = start_feature(repo, "feat/ruff-cache")
+    target = feature.write("example.py", "import os\n\nVALUE = 1\n")
+
+    engine(feature, "fix")
+
+    assert "import os" not in target.read_text()
+    assert not (feature.root / ".ruff_cache").exists()
+    feature.commit_all("fix Python file")
+    engine(repo, "git", "finish", "feat/ruff-cache")
+    assert not feature.root.exists()

@@ -22,6 +22,15 @@ def head(root: Path) -> str | None:
 
 def _fingerprint(path: Path) -> str:
     try:
+        if path.is_symlink():
+            return f"symlink:{os.readlink(path)}"
+        if path.is_dir() and (path / ".git").exists():
+            revision = head(path)
+            status = git(path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+            if revision is not None and status.returncode == 0:
+                digest = hashlib.sha1(status.stdout.encode("utf-8", errors="surrogateescape")).hexdigest()
+                return f"submodule:{revision}:{digest}"
+            return ""
         stat = path.stat()
         if stat.st_size > BIG_FILE:
             return f"{stat.st_size}:{stat.st_mtime_ns}"

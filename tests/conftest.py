@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
+import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 from pathlib import Path
@@ -50,8 +53,25 @@ class Repo:
         self.git("commit", "-q", "-m", message)
 
 
+@pytest.fixture(scope="session")
+def git_launcher(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
+    if sys.platform != "darwin" or shutil.which("git") != "/usr/bin/git":
+        return None
+    resolved = subprocess.run(["/usr/bin/xcrun", "--find", "git"], capture_output=True, text=True, check=False)
+    git = Path(resolved.stdout.strip())
+    if resolved.returncode or not git.is_absolute() or git == Path("/usr/bin/git") or not os.access(git, os.X_OK):
+        return None
+    directory = tmp_path_factory.mktemp("git-toolchain")
+    launcher = directory / "git"
+    launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(str(git))} "$@"\n', encoding="utf-8")
+    launcher.chmod(0o755)
+    return directory
+
+
 @pytest.fixture(autouse=True)
-def isolated(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+def isolated(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, git_launcher: Path | None) -> None:
+    if git_launcher is not None:
+        monkeypatch.setenv("PATH", str(git_launcher), prepend=os.pathsep)
     scratch = tmp_path_factory.mktemp("isolated")
     home = scratch / "home"
     home.mkdir()

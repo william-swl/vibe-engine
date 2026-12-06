@@ -328,3 +328,42 @@ def test_a_slow_snapshot_export_is_reported_with_its_duration(
     assert cli(repo, "check", "--gate", "commit") == 0
     out = capsys.readouterr().out
     assert "提交关卡检查的是暂存区" in out and "导出暂存区用了" not in out
+
+
+
+def test_touched_detects_retargeted_broken_symlinks(repo: Repo) -> None:
+    from vibe_engine import touch
+
+    repo.configure()
+    repo.commit_all()
+    link = repo.root / "link.txt"
+    link.symlink_to("missing-first")
+    touch.save(repo.root, "retarget")
+    assert touch.touched(repo.root, "retarget") == set()
+    link.unlink()
+    link.symlink_to("missing-second")
+    assert touch.touched(repo.root, "retarget") == {"link.txt"}
+
+
+def test_touched_detects_a_commit_change_in_an_already_dirty_submodule(repo: Repo) -> None:
+    from vibe_engine import touch
+
+    source = Repo(repo.root.parent / f"{repo.root.name}-submodule-source")
+    source.root.mkdir()
+    source.write("file.txt", "first\n")
+    source.commit_all()
+    source.write("file.txt", "second\n")
+    source.commit_all("second")
+    repo.configure()
+    repo.commit_all()
+    repo.git("-c", "protocol.file.allow=always", "submodule", "add", str(source.root), "module")
+    repo.commit_all("add submodule")
+    module = Repo(repo.root / "module")
+    module.write("scratch.txt", "untracked before checkout\n")
+    touch.save(repo.root, "submodule")
+    assert touch.touched(repo.root, "submodule") == set()
+    module.git("checkout", "--detach", "HEAD^")
+    assert touch.touched(repo.root, "submodule") == {"module"}
+    touch.save(repo.root, "submodule")
+    module.write("another.txt", "more untracked files\n")
+    assert touch.touched(repo.root, "submodule") == {"module"}

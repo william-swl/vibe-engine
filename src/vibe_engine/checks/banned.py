@@ -79,8 +79,10 @@ class _Scanner(ast.NodeVisitor):
         self.scopes: list[_Scope] = [_Scope(root, "module")]
 
     def _flag(self, node: ast.stmt | ast.expr, name: str) -> None:
+        short = name.removeprefix("builtins.")
+        bare_builtin = short != name and hasattr(builtins, short)
         for api in self.apis:
-            if matches(name, api):
+            if matches(name, api) or (bare_builtin and matches(short, api)):
                 self.hits.setdefault((node.lineno, node.col_offset, api), None)
 
     def _resolve(self, name: str) -> tuple[str, str | None]:
@@ -183,11 +185,16 @@ class _Scanner(ast.NodeVisitor):
         self.scopes.append(scope)
         return scope
 
+    def _visit_type_params(self, node: ast.AST) -> None:
+        for parameter in getattr(node, "type_params", ()):
+            self.visit(parameter)
+
     def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> None:
         arguments = node.args
         outside = [*arguments.defaults, *(item for item in arguments.kw_defaults if item is not None)]
         if not isinstance(node, ast.Lambda):
             outside[:0] = node.decorator_list
+            self._visit_type_params(node)
         outside += [item.annotation for item in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg) if item is not None and item.annotation is not None]
         if not isinstance(node, ast.Lambda) and node.returns is not None:
             outside.append(node.returns)
@@ -207,6 +214,7 @@ class _Scanner(ast.NodeVisitor):
     visit_Lambda = _function
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self._visit_type_params(node)
         for expression in (*node.decorator_list, *node.bases, *(item.value for item in node.keywords)):
             self.visit(expression)
         self._enter("class:" + node.name, node, "class")
@@ -218,15 +226,15 @@ class _Scanner(ast.NodeVisitor):
         generators = node.generators
         self.visit(generators[0].iter)
         scope = self._enter(_COMPREHENSIONS[type(node)], node, "function")
-        if scope.table is None:
-            scope.inlined = True
-            scope.comprehension_targets.update(
-                target.id for generator in generators for target in ast.walk(generator.target)
-                if isinstance(target, ast.Name) and isinstance(target.ctx, ast.Store)
-            )
+        scope.inlined = scope.table is None
         for index, generator in enumerate(generators):
             if index:
                 self.visit(generator.iter)
+            if scope.inlined:
+                scope.comprehension_targets.update(
+                    target.id for target in ast.walk(generator.target)
+                    if isinstance(target, ast.Name) and isinstance(target.ctx, ast.Store)
+                )
             self.visit(generator.target)
             for condition in generator.ifs:
                 self.visit(condition)

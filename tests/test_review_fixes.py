@@ -283,10 +283,10 @@ def test_shell_fix_without_a_selection_fixes_every_safe_rule_at_the_configured_s
     assert "`date`" in (repo.root / "run.sh").read_text(encoding="utf-8")
 
 
-def test_adding_a_file_filter_while_moving_a_command_into_the_hook_gate_is_not_loosening() -> None:
+def test_adding_a_hook_gate_does_not_hide_a_narrower_file_scope() -> None:
     before = '[[command]]\nname = "tests"\nrun = "pytest"\n'
     after = before + 'gates = ["hook", "commit", "ci"]\nfiles = ["src/*"]\n'
-    assert differences(before, after) == []
+    assert differences(before, after) == ["command:tests 限定了文件"]
     in_hook = before + 'gates = ["hook", "commit", "ci"]\n'
     assert differences(in_hook, in_hook + 'files = ["src/*"]\n') == ["command:tests 限定了文件"]
 

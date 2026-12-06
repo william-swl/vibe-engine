@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 
 import pytest
 from conftest import NO_RUFF, Repo
@@ -263,3 +264,85 @@ def test_verify_add_restores_config_if_final_configuration_fails(repo: Repo) -> 
     run = "! grep -q '^name = ' engine.toml"
     assert cli(repo, "verify", "tool", "--add", "--run", run, "--files", "engine.toml") == 1
     assert target.read_bytes() == original
+
+
+
+def test_verify_needed_accepts_an_absolute_path_through_a_directory_symlink(
+    repo: Repo, capsys: pytest.CaptureFixture[str],
+) -> None:
+    project(repo)
+    alias = repo.root.parent / f"{repo.root.name}-alias"
+    alias.symlink_to(repo.root / "src", target_is_directory=True)
+    capsys.readouterr()
+    assert cli(repo, "verify", "--needed", "--path", str(alias / "report/a.py")) == 0
+    assert capsys.readouterr().out.splitlines() == ["export（report export）：待验证 → vibe-engine verify export"]
+
+
+@pytest.fixture
+def _batch5_managed_evidence(repo: Repo) -> tuple[Path, Path, Path]:
+    project(repo)
+    checkout = repo.root.parent / f"{repo.root.name}-linked"
+    alias = checkout.with_name(f"{checkout.name}-alias")
+    repo.git("worktree", "add", "--detach", str(checkout), "HEAD")
+    alias.symlink_to(checkout, target_is_directory=True)
+    admin = Path(Repo(checkout).git("rev-parse", "--absolute-git-dir"))
+    (admin / "vibe-engine-task-id").touch()
+    return checkout, alias, admin
+
+
+def test_managed_evidence_from_a_symlinked_root_is_tracked_and_discarded_under_lock(
+    _batch5_managed_evidence: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    checkout, alias, admin = _batch5_managed_evidence
+    config = load_config(checkout)
+    command, = config.commands
+    checked = evidence.digest(config, command)
+    evidence.write(config, command, "ok", 0.0, checked, alias)
+    manifest = admin / evidence.GENERATED_MANIFEST
+    known = json.loads(manifest.read_text())
+    assert len(known) == 1 and evidence.generated(alias, admin) == known
+    name, = known
+    load = evidence.load
+
+    def load_under_lock(root: Path, command_name: str) -> dict | None:
+        with pytest.raises(ConfigError, match="另一个项目操作"), evidence.locked(admin):
+            pass
+        return load(root, command_name)
+
+    monkeypatch.setattr(evidence, "load", load_under_lock)
+    assert evidence.settle(config, command, checked, False, False, "failed", 0.0, alias) is None
+    assert not (checkout / evidence.EVIDENCE_DIR / name).exists()
+    assert json.loads(manifest.read_text()) == {}
+
+
+@pytest.mark.parametrize("missing", ["record", "manifest"])
+def test_generated_evidence_tolerates_concurrent_deletion(
+    _batch5_managed_evidence: tuple[Path, Path, Path], missing: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    checkout, _, admin = _batch5_managed_evidence
+    config = load_config(checkout)
+    command, = config.commands
+    evidence.write(config, command, "ok", 0.0, evidence.digest(config, command))
+    name, = evidence.generated(checkout, admin)
+    if missing == "record":
+        target = checkout.resolve() / evidence.EVIDENCE_DIR / name
+        read_bytes = Path.read_bytes
+
+        def read_without_record(path: Path) -> bytes:
+            if path == target:
+                path.unlink()
+            return read_bytes(path)
+
+        monkeypatch.setattr(Path, "read_bytes", read_without_record)
+    else:
+        target = admin / evidence.GENERATED_MANIFEST
+        read_text = Path.read_text
+
+        def read_without_manifest(path: Path, *args, **kwargs) -> str:
+            if path == target:
+                path.unlink()
+            return read_text(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", read_without_manifest)
+    assert evidence.generated(checkout, admin) == {}
+    assert not target.exists()

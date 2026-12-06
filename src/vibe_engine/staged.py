@@ -147,7 +147,7 @@ def workspace_warnings(root: Path) -> list[str]:
     touched = sorted(
         package
         for package in links
-        if any(path.startswith(package + "/") for path in changed if path)
+        if any(package == "." or path.startswith(package + "/") for path in changed if path)
     )
     if not touched:
         return []

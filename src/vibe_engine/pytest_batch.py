@@ -19,7 +19,7 @@ def selectors(run: str) -> tuple[str, ...]:
     if not run.startswith(INVOCATION + " "):
         return ()
     files = tuple(run[len(INVOCATION) + 1:].split(" "))
-    if not all(TEST_FILE.fullmatch(name) and ".." not in Path(name).parts for name in files):
+    if not all(TEST_FILE.fullmatch(name) and not {".", ".."}.intersection(name.split("/")) for name in files):
         return ()
     return files if len(set(files)) == len(files) else ()
 

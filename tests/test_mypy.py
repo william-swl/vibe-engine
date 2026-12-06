@@ -281,3 +281,22 @@ def test_mypy_file_level_diagnostics_on_empty_file(repo: Repo, line: int | None,
     result = run_check(load_config(repo.root), "ci")
     assert not result.errors
     assert result.new == [Violation("mypy:misc", "a.py", 1, message, message)]
+
+
+def test_legacy_fallback_preserves_error_end_diagnostics(repo: Repo) -> None:
+    diagnostic = "src/a.py:1:10:1:12: error: Incompatible types [assignment]"
+    assert mypy._parse(diagnostic, True) == [("src/a.py", 1, "Incompatible types", "assignment")]
+    command = fake(repo, f"""\
+    import sys
+
+    if "--output" in sys.argv:
+        print("unrecognized arguments: --output json", file=sys.stderr)
+        raise SystemExit(2)
+    print({diagnostic!r})
+    raise SystemExit(1)
+    """)
+    configure(repo, command, 'targets = ["src/a.py"]')
+    repo.write("src/a.py", BAD)
+    result = run_check(load_config(repo.root), "ci", with_commands=False)
+    assert result.errors == []
+    assert [(v.path, v.line, v.rule) for v in result.violations] == [("src/a.py", 1, "mypy:assignment")]

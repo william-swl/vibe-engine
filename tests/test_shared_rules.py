@@ -155,3 +155,30 @@ def test_append_shared_preserves_final_multiline_extends_entry(repo: Repo) -> No
     text = (repo.root / "engine.toml").read_text(encoding="utf-8")
     assert text.count("preset:test-integrity") == 1
     assert text.count("shared.toml") == 1
+
+
+@pytest.mark.parametrize("quote", ['"""', "'''"])
+def test_shared_rule_preserves_multiline_example_with_extends_text(repo: Repo, quote: str) -> None:
+    example = '\nextends = ["a"]\n[not_a_table]\n'
+    path = repo.configure(NO_RUFF + f'[[banned]]\napi = "eval"\nwhy = "dynamic"\ninstead = "parse"\nbad = {quote}{example}{quote}\n')
+    original = path.read_text(encoding="utf-8")
+    assert cli(repo, "rule", "ban", "os.system", "--why", "shell", "--instead", "subprocess", "--shared", "shared.toml") == 0
+    config = load_config(repo.root)
+    assert config.extends == ("shared.toml",)
+    assert original in path.read_text(encoding="utf-8")
+    assert next(item.bad for item in config.banned if item.api == "eval") == example[1:]
+
+
+@pytest.mark.parametrize("key", ["  extends", "\t'extends'", '  "extends"'])
+def test_shared_rule_extends_existing_indented_key(repo: Repo, key: str) -> None:
+    path = repo.configure('languages = ["python"]\n' + f'{key} = ["preset:test-integrity"]\n' + NO_RUFF)
+    assert cli(repo, "rule", "ban", "os.system", "--why", "shell", "--instead", "subprocess", "--shared", "shared.toml") == 0
+    assert load_config(repo.root).extends == ("preset:test-integrity", "shared.toml")
+    assert f'{key} = ' in path.read_text(encoding="utf-8")
+
+
+def test_shared_rule_inserts_extends_after_config_without_newline(repo: Repo) -> None:
+    path = repo.configure('languages = ["python"]')
+    assert cli(repo, "rule", "ban", "os.system", "--why", "shell", "--instead", "subprocess", "--shared", "shared.toml") == 0
+    assert load_config(repo.root).extends == ("shared.toml",)
+    assert path.read_text(encoding="utf-8").startswith('languages = ["python"]\nextends = ')

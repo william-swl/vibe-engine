@@ -81,7 +81,7 @@ def check(rel: str, matches: list[Match], lines: list[str], config: Config) -> l
     violations = []
     for row, match in sorted(found.items()):
         text = match.text
-        if row == 1 and text.startswith("#!"):
+        if row == 1 and lines[0].startswith("#!") and text.startswith("#!"):
             continue
         if _SUPPRESSION.match(text):
             if config.no_suppression:

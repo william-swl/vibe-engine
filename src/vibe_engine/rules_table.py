@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
-from collections import Counter
 from dataclasses import dataclass
+from functools import cache
 
 from . import baseline, events, freeze
 from .checks import doclinks
@@ -34,7 +34,7 @@ def _builtin(config: Config) -> list[Row]:
         rows.append(Row(NO_SUPPRESSION, "引擎", "就地屏蔽让问题不再被任何检查看见。", "修复根因。"))
     if config.import_cycles:
         rows.append(Row(IMPORT_CYCLE, "引擎（导入图）", "模块之间存在循环依赖。", "把共享契约移到双方都能依赖的模块。", gates=("commit", "ci")))
-    if config.ruff_enabled:
+    if config.ruff_enabled and "python" in config.languages:
         chosen = "仓内配置" if config.ruff_select is None else ",".join((*config.ruff_select, *config.ruff_extend_select))
         rows.append(Row("ruff:*", "ruff", f"启用的类别：{chosen}", "见 ruff 对应规则的文档。"))
     if config.shellcheck_enabled and "shell" in config.languages:
@@ -78,20 +78,25 @@ def _matches(declared: str, rule: str) -> bool:
 
 def build(config: Config) -> list[Row]:
     rows = effective(config)
-    stored = baseline.load(config.root) or Counter()
-    blocked: Counter = Counter()
-    last: dict[str, str] = {}
+    exact = {row.rule: row for row in rows}
+    prefixes = sorted((row for row in rows if row.rule.startswith("banned:") or row.rule.endswith("*")),
+                      key=lambda row: -len(row.rule))
+
+    @cache
+    def owner(rule: str) -> Row | None:
+        return exact.get(rule) or next((row for row in prefixes if _matches(row.rule, rule)), None)
+
+    for (rule, _, _), amount in (baseline.load(config.root) or {}).items():
+        if (row := owner(rule)) is not None:
+            row.baselined += amount
     for event in events.load(config.root):
         outcome = str(event.get("outcome", ""))
         if not (outcome.startswith("block") or outcome == "edit-block"):
             continue
         for rule in event.get("rules") or {}:
-            blocked[rule] += 1
-            last[rule] = str(event.get("at", ""))
-    for row in rows:
-        row.baselined = sum(amount for (rule, _, _), amount in stored.items() if _matches(row.rule, rule))
-        row.blocked = sum(count for rule, count in blocked.items() if _matches(row.rule, rule))
-        row.last_blocked = max((at for rule, at in last.items() if _matches(row.rule, rule)), default="")[:10]
+            if (row := owner(rule)) is not None:
+                row.blocked += 1
+                row.last_blocked = max(row.last_blocked, str(event.get("at", ""))[:10])
     return sorted(rows, key=lambda row: (-row.blocked, row.rule))
 
 

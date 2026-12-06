@@ -6,6 +6,7 @@ import pytest
 
 from conftest import Repo
 from vibe_engine import hook
+from vibe_engine.checks import doclinks
 from vibe_engine.cli import main
 from vibe_engine.config import load_config
 from vibe_engine.loosening import diff
@@ -140,3 +141,21 @@ def test_deeper_block_quote_cannot_close_a_fenced_block(repo: Repo, capsys: pyte
     output = capsys.readouterr().out
     assert "missing-c.md" in output
     assert "missing-a.md" not in output and "missing-b.md" not in output
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("10. Example:\n\n    ```md\n[code](ignored.md)\n    ```\n\n[after](missing.md)\n", [(7, "missing.md")]),
+    ("[![Alt](./missing.png)](./ok.md)\n[![Alt](./also-missing.png)](./missing.md)\n",
+     [(1, "./missing.png"), (2, "./also-missing.png"), (2, "./missing.md")]),
+    ("[multi\nline](missing.md)\n[not\n \na link](ignored.md)\n", [(2, "missing.md")]),
+    (r"\\`code` [broken](missing.md) `end`", [(1, "missing.md")]),
+    (r"\\\\`[hidden](ignored.md)` [broken](missing.md)", [(1, "missing.md")]),
+    (r"\`[visible](missing.md) `end`", [(1, "missing.md")]),
+])
+def test_markdown_link_scanning_keeps_target_positions(repo: Repo, source: str, expected: list[tuple[int, str]]) -> None:
+    repo.configure(DOCS)
+    repo.write("guide/ok.md", "# OK\n")
+    repo.write("guide/sample.md", source)
+    found, errors, _ = doclinks.check(load_config(repo.root))
+    assert errors == []
+    assert [(item.line, item.fingerprint) for item in found] == expected

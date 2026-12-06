@@ -267,7 +267,7 @@ def _validate(root: Path, base: str, candidate: str, *, compact: bool = False) -
             config = replace(config, staged_paths=tuple(sorted({path for path in (*tracked, *submodule_files) if path})))
         gate = "commit" if config.git_workflow.changed_checks else "ci"
         changed = candidate_snapshot.changed_paths(checkout, base, candidate) if gate == "commit" else None
-        result = run_check(config, gate, command_paths=changed)
+        result = run_check(config, gate, command_paths=changed, record_evidence=False)
         print(render(result, compact=compact))
         if not result.ok:
             label = "本地交付" if gate == "commit" else " CI "
@@ -301,16 +301,20 @@ def _unmerged(root: Path, *paths: str) -> list[str]:
 def can_resolve_conflict(root: Path, path: Path) -> bool:
     if not (root / ".git").exists() or not path.is_relative_to(root):
         return False
-    admin = Path(_run(root, "rev-parse", "--absolute-git-dir"))
     try:
-        record = json.loads((admin / "vibe-engine-finish-merge.json").read_text())
-        signature = _merge_signature(root, admin / "MERGE_HEAD")
-    except (FileNotFoundError, ValueError):
+        admin = Path(_run(root, "rev-parse", "--absolute-git-dir"))
+        receipt = admin / "vibe-engine-finish-merge.json"
+        merge_head = admin / "MERGE_HEAD"
+        if not merge_head.exists():
+            receipt.unlink(missing_ok=True)
+            return False
+        record = json.loads(receipt.read_text())
+        relative = path.relative_to(root).as_posix()
+        if record != _merge_signature(root, merge_head) or relative not in _unmerged(root, f":(literal){relative}"):
+            return False
+        _idle(root, allow_merge=True)
+    except (OSError, ValueError, ConfigError):
         return False
-    relative = path.relative_to(root).as_posix()
-    if record != signature or relative not in _unmerged(root, f":(literal){relative}"):
-        return False
-    _idle(root, allow_merge=True)
     return True
 
 
@@ -393,7 +397,8 @@ def _push_local(root: Path, policy: GitWorkflow, update: PushUpdate) -> None:
         if _push_target(root, policy)[2] != update.url:
             raise ConfigError("验证期间远程地址已变化，请重新交付。")
         _push(root, update)
-        actual = _fetch(root, policy)
+        with _operation(root):
+            actual = _fetch(root, policy)
     except ConfigError as error:
         raise ConfigError(f"本地交付已完成（{candidate}），推送未确认：{error}。核对远端后，可重试 `vibe-engine git finish --push`。") from error
     if actual != candidate:
@@ -447,8 +452,9 @@ def _finish_pr(root: Path, policy: GitWorkflow, branch: str, remote: str, push: 
     if _run(root, "rev-parse", f"{feature}^{{tree}}") == _run(root, "rev-parse", f"{remote}^{{tree}}"):
         raise ConfigError("当前功能分支没有待交付的内容。")
     _validate(root, remote, feature, compact=compact)
-    if _fetch(root, policy) != remote:
-        raise ConfigError("验证期间远程基准已变化，请重新交付。")
+    with _operation(root):
+        if _fetch(root, policy) != remote:
+            raise ConfigError("验证期间远程基准已变化，请重新交付。")
     _require_candidate(root, feature, branch)
     if push:
         url = _publish_pr(root, policy, branch, feature, remote)

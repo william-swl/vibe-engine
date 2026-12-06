@@ -6,6 +6,7 @@ from pathlib import Path
 from . import baseline, development_plans, freeze, loosening
 from .checks import mypy
 from .checks.doclinks import ABSOLUTE, LINK
+from .checks.ruff import selector_covers
 from .checks.shared import COMMENT_BAN, DOCSTRING_BAN, NO_SUPPRESSION
 from .config import (
     BASELINE_NAME,
@@ -111,8 +112,8 @@ def _tool_rule_tightened(kind: str, name: str, before: Config, after: Config) ->
             return True
         old_selectors = (*before.ruff_extend_select, *(before.ruff_select or ()))
         new_selectors = (*after.ruff_extend_select, *(after.ruff_select or ()))
-        was_selected = any(selector == "ALL" or name.startswith(selector) for selector in old_selectors)
-        return not was_selected and any(selector == "ALL" or name.startswith(selector) for selector in new_selectors)
+        was_selected = any(selector_covers(selector, name) for selector in old_selectors)
+        return not was_selected and any(selector_covers(selector, name) for selector in new_selectors)
     return False
 
 
@@ -122,8 +123,13 @@ def _banned_coverage(config: Config, name: str, path: str) -> set[tuple]:
     for item in config.banned:
         if item.lang != language or not item.applies_to(path):
             continue
-        is_member = item.form == "import" and any(name == f"{item.api}.{member}" for member in item.names)
-        if name == item.api or is_member:
+        if item.syntax == "typescript" and not path.endswith((".ts", ".tsx", ".mts", ".cts")):
+            continue
+        if item.form == "import" and item.names:
+            matches = any(name == f"{item.api}.{member}" for member in item.names)
+        else:
+            matches = name == item.api
+        if matches:
             covering.add(loosening._banned_key(item))
     return covering
 

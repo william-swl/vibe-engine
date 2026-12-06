@@ -86,7 +86,9 @@ def _is_type_comment(comment: str) -> bool:
     if not found:
         return False
     annotation = found.group(1).strip()
-    return _parses(annotation, "eval") or _parses(annotation, "func_type")
+    if not (_parses(annotation, "eval") or _parses(annotation, "func_type")):
+        return False
+    return all(token.type != tokenize.COMMENT for token in tokenize.generate_tokens(io.StringIO(annotation).readline))
 
 
 def _is_directive(comment: str) -> bool:

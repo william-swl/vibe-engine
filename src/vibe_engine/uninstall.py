@@ -240,13 +240,21 @@ def _plan_hooks_path(
     return restore
 
 
-def _needs_receipt(root: Path, recorded: state.InstallState | None, updates: _FileUpdates, done: set[str]) -> bool:
+def _would_purge_user_data(root: Path, updates: _FileUpdates) -> bool:
+    for key in state.DATA:
+        try:
+            current = updates[key][1] if key in updates else state.snapshot(state.target(root, key))
+        except ConfigError:
+            continue
+        if current is not None and _legacy(root, key, current) is None:
+            return True
+    return False
+
+
+def _needs_receipt(recorded: state.InstallState | None, updates: _FileUpdates, done: set[str]) -> bool:
     return bool(recorded and (recorded.hooks_path or any(
         key != state.IGNORE and key not in done for key in recorded.changes
-    ) or any(
-        updates[key][1] is not None if key in updates else _exists(root, key)
-        for key in state.MANAGED if key != state.IGNORE
-    )))
+    ) or _would_purge_user_data(recorded.root, updates)))
 
 
 def _plan_ignore(
@@ -301,7 +309,7 @@ def _uninstall(root: Path, shared: state.SharedHooks | None, *, apply: bool, pur
     histories = recorded.changes if recorded else None
     updates, done = _file_updates(root, histories, shared, tracked, lines, purge=purge)
     restore = _plan_hooks_path(root, recorded, shared, updates, _pristine_hooks(root, tracked), lines)
-    receipt = _needs_receipt(root, recorded, updates, done)
+    receipt = _needs_receipt(recorded, updates, done)
     _plan_ignore(root, recorded, updates, lines, receipt=receipt)
     for key, (path, desired) in updates.items():
         label = str(path) if key in state.LOCAL_HOOKS else key

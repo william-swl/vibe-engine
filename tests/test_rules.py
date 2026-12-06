@@ -407,3 +407,20 @@ def test_dictionary_comprehension_with_unpacking_checks_the_expression(repo: Rep
     comprehension.value = None
     findings = banned.check("a.py", tree, source.splitlines(), "", load_config(repo.root).banned, source)
     assert [(item.rule, item.line) for item in findings] == [("banned:time.sleep", 2)]
+
+
+
+@pytest.mark.parametrize(
+    ("fields", "invalid_field"),
+    [
+        (r'api = "mod.fn\n"', "api"),
+        ('lang = "shell"\n' + r'command = "cmd\n"', "command"),
+        ('lang = "js"\n' + r'import = "mod\n"', "import"),
+        ('pattern = "pass"\n' + r'name = "rule\n"', "name"),
+        ('lang = "js"\nimport = "mod"\n' + r'names = ["fn\n"]', "names"),
+    ],
+)
+def test_banned_identifiers_reject_a_trailing_newline(repo: Repo, fields: str, invalid_field: str) -> None:
+    repo.configure(NO_RUFF + f'[[banned]]\n{fields}\nwhy = "reason"\ninstead = "replacement"\n')
+    with pytest.raises(ConfigError, match=rf"\b{invalid_field}\b"):
+        load_config(repo.root)

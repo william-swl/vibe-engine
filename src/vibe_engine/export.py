@@ -64,9 +64,10 @@ def _what_it_does(explanation: str, fallback: str) -> str:
 def _configured(config: Config, rule: str) -> tuple[str, str] | None:
     kind, _, name = rule.partition(":")
     if kind == "banned":
-        for item in config.banned:
-            if name == item.api or name.startswith(item.api + "."):
-                return item.why, item.instead
+        matches = [item for item in config.banned if name == item.api or name.startswith(item.api + ".")]
+        if matches:
+            item = max(matches, key=lambda item: len(item.api))
+            return item.why, item.instead
     if kind == "boundary":
         for boundary in config.boundaries:
             if boundary.source == name:

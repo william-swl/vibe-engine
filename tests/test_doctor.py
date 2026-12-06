@@ -233,3 +233,16 @@ def test_commit_gate_detects_installed_pre_commit_framework(repo: Repo) -> None:
     hook.write_text('python -mpre_commit hook-impl --config=.pre-commit-config.yaml\n', encoding="utf-8")
     hook.chmod(0o755)
     assert doctor.commit_gate(repo.root)["active"]
+
+
+
+def test_doctor_checks_local_references_alongside_web_urls(repo: Repo) -> None:
+    repo.configure(
+        NO_RUFF
+        + '[[guidance]]\nrule = "ruff:F401"\n'
+        + 'instead = "See `https://example.com/guide/start.md`, [the script](http://example.org/bin/run.sh), '
+        + 'and `docs/local.md`."\n'
+    )
+    assert doctor.missing_references(load_config(repo.root)) == [
+        "ruff:F401 的“改用”写了 docs/local.md，仓里没有这个文件",
+    ]

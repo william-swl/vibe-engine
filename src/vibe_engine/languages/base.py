@@ -21,7 +21,7 @@ class Outcome:
     def read_sources(self, root: Path, files: list[str]) -> Iterator[tuple[str, str]]:
         for relative in files:
             try:
-                text = (root / relative).read_text(encoding="utf-8", errors="replace")
+                text = (root / relative).read_text(encoding="utf-8-sig", errors="replace")
             except OSError as error:
                 self.errors.append(f"无法读取源文件 {relative}：{error}")
                 continue

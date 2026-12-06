@@ -77,17 +77,20 @@ def _is_cast(match: Match, lines: list[str]) -> bool:
     return lines[match.line - 1][match.column + len(match.text) :].lstrip().startswith("(")
 
 
-def _docstring_like(match: Match, lines: list[str]) -> bool:
-    if match.text == "/**/" or not match.text.startswith("/**") or lines[match.line - 1][: match.column].strip():
+def _attached(match: Match, lines: list[str]) -> bool:
+    start = match.line - 1
+    if lines[start][:match.column].strip():
         return False
-    following = match.line + match.text.count("\n")
-    if following >= len(lines):
-        return False
-    next_line = lines[following].strip()
-    return bool(next_line) and not next_line.startswith(("//", "/*"))
+    last = match.text.rsplit("\n", 1)[-1]
+    end = start + match.text.count("\n")
+    column = len(last) + (match.column if start == end else 0)
+    return bool(lines[end][column:].strip() or (end + 1 < len(lines) and lines[end + 1].strip()))
 
 
-def check(rel: str, matches: list[Match], exported: set[int], lines: list[str], config: Config) -> list[Violation]:
+def check(
+    rel: str, matches: list[Match], docstrings: set[tuple[int, int]], exported: set[tuple[int, int]],
+    lines: list[str], config: Config,
+) -> list[Violation]:
     allowed = [re.compile(pattern) for pattern in config.allow_comment_patterns]
     violations = []
     for match in sorted(matches, key=lambda item: (item.line, item.column)):
@@ -99,8 +102,9 @@ def check(rel: str, matches: list[Match], exported: set[int], lines: list[str], 
             continue
         if _directive(text) or _is_cast(match, lines) or any(pattern.search(text) for pattern in allowed):
             continue
-        if _docstring_like(match, lines):
-            if config.docstrings == "allow" or (config.docstrings == "public" and row in exported):
+        location = (row, match.column)
+        if location in docstrings and _attached(match, lines):
+            if config.docstrings == "allow" or (config.docstrings == "public" and location in exported):
                 continue
             message = ANY_DOCSTRING_MESSAGE if config.docstrings == "ban" else PRIVATE_DOCSTRING_MESSAGE
             violations.append(Violation(DOCSTRING_BAN, rel, row, message, fingerprint))
