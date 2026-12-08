@@ -225,6 +225,11 @@ Agent 在会话开始时收到约定，并根据内容判断要写的文件是�
 | `feature` | 对应的功能名称（用于 `docs/feature-map.md` 核对） | 无 |
 | `verify` | `true` 表示开启基于文件内容哈希的功能验证 | `false` |
 | `pytest_batch` | 指向一个全量 pytest 命令的 `name` | 无 |
+| `pytest_select` | 本地按 Python 导入关系选择测试。可显式关闭，或为透传 pytest 参数的脚本启用 | 标准 pytest 套件自动识别 |
+
+自动识别独立的 `pytest`、`python -m pytest`、`python3 -m pytest`，允许独立的 `-x`、`-q` 参数，且 `files` 为空或为 `["**/*.py"]`。已接入且符合这些条件的命令升级后直接生效。自定义脚本可写 `pytest_select = true`，脚本须将参数传给同一次 pytest 调用并沿用项目根目录。自定义 `files` 继续控制该命令的触发范围。
+
+收工和提交分别读取本轮改动和暂存快照，提交选测可独立于 Git 工作流启用。pytest 按项目自己的配置收集用例，再按改动文件和反向导入关系筛选。共享 fixture、删除的文件、无法定位到测试的改动、测试配置和依赖文件触发原套件。普通 Markdown/RST 变更跳过标准套件，配置了 doctest 的项目或显式匹配文档的命令仍执行。使用运行时注册、外部服务或自定义数据加载的项目，可以设置 `pytest_select = false` 保留原执行方式。CI、显式 `verify` 和 `verify = true` 的功能命令保持完整验证范围。
 
 `pytest_batch` 的全量命令必须是无参数的 `sh scripts/run-tests.sh`，子命令只能追加一个或多个相对路径的 `test_*.py` 文件。测试脚本须将参数透传给 pytest。把全量命令和子命令放在一起。同一关卡命中的命令若被其他命令隔开，会独立执行，以保持命令顺序。
 

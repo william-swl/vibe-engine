@@ -177,6 +177,15 @@ class Command:
     feature: str = ""
     verify: bool = False
     pytest_batch: str = ""
+    pytest_select: bool | None = None
+
+    @property
+    def selects_pytest(self) -> bool:
+        if self.verify or self.pytest_batch:
+            return False
+        if self.pytest_select is not None:
+            return self.pytest_select
+        return self.files in ((), ("**/*.py",)) and bool(re.fullmatch(r"(?:python3? -m pytest|pytest)(?: -(?:x|q))*", self.run))
 
     @property
     def defers_hook_evidence(self) -> bool:
@@ -484,7 +493,7 @@ def _guidance(item: dict) -> Guidance:
 
 
 def _command(item: dict) -> Command:
-    _known(item, {"name", "run", "gates", "timeout", "files", "feature", "verify", "pytest_batch"}, "[[command]]")
+    _known(item, {"name", "run", "gates", "timeout", "files", "feature", "verify", "pytest_batch", "pytest_select"}, "[[command]]")
     name = _string(item, "name", "[[command]]")
     gates = _strings(item, "gates", DEFAULT_COMMAND_GATES, f"[[command]] {name}")
     unknown = sorted(set(gates) - set(GATES))
@@ -508,6 +517,7 @@ def _command(item: dict) -> Command:
         files=files,
         feature=feature,
         verify=verify,
+        pytest_select=_flag(item, "pytest_select", False, f"[[command]] {name}") if "pytest_select" in item else None,
         pytest_batch=_string(item, "pytest_batch", f"[[command]] {name}") if "pytest_batch" in item else "",
     )
 

@@ -34,6 +34,16 @@ timeout = 300
 files = ["src/*", "tests/*", "scripts/*", "engine.toml", "pyproject.toml"]
 
 [[command]]
+name = "pytest-selection-flow"
+feature = "pytest 本地自动选测"
+run = "sh scripts/run-tests.sh tests/test_pytest_selection.py"
+gates = ["commit", "ci"]
+pytest_batch = "tests-ci"
+timeout = 60
+files = ["src/vibe_engine/pytest_selection.py", "src/vibe_engine/pytest_selection_plugin.py", "src/vibe_engine/runner.py", "tests/test_pytest_selection.py"]
+verify = true
+
+[[command]]
 name = "pytest-batch-flow"
 feature = "pytest 验证去重"
 run = "sh scripts/run-tests.sh tests/test_pytest_batch.py"
@@ -119,6 +129,7 @@ run = "sh scripts/run-tests.sh tests/test_cli_contracts.py tests/test_pytest_bat
 gates = ["hook", "commit"]
 pytest_batch = "tests-ci"
 timeout = 20
+files = ["src/**", "tests/**", "scripts/**", "engine.toml", "pyproject.toml"]
 
 [[command]]
 name = "check-flow"
@@ -297,3 +308,8 @@ gates = ["hook", "commit", "ci"]
 timeout = 60
 files = ["src/vibe_engine/templates/skills/package-manager-migration/SKILL.md", ".claude/skills/package-manager-migration/SKILL.md", ".agents/skills/package-manager-migration/SKILL.md", "src/vibe_engine/agents.py", "src/vibe_engine/scaffold.py", "tests/test_agents.py", "docs-site/reference/commands.md"]
 verify = true
+
+[[loosened]]
+what = "command:tests-fast 限定了文件"
+why = "收工和提交在源码、测试、脚本或项目配置改动时运行快检。普通说明文档由链接检查覆盖，CI 继续运行完整测试套件。"
+date = "2026-12-08"

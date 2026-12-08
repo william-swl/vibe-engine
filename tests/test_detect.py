@@ -113,6 +113,50 @@ def test_slow_commands_stay_out_of_the_agent_gate(repo: Repo) -> None:
     assert 'gates = ["commit", "ci"]' in block and "timeout = 300" in block
 
 
+def test_probe_timeout_can_be_retried_without_registering_a_timeout(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    original = repo.configure(OFF).read_bytes()
+    repo.write("tests/test_ok.py", "def test_ok(): return None")
+    calls: list[int] = []
+
+    def probe(command: str, root: Path, timeout: int) -> tuple[int, str, bool]:
+        calls.append(timeout)
+        return (-1, "", True) if timeout == 180 else (0, "", False)
+
+    monkeypatch.setattr(detect, "_run_shell", probe)
+    args = ["commands", "--root", str(repo.root), "--apply"]
+    assert main(args) == 0
+    assert "--probe-timeout" in capsys.readouterr().out
+    assert (repo.root / "engine.toml").read_bytes() == original
+    for _ in range(2):
+        assert main([*args, "--probe-timeout", "900"]) == 0
+    assert calls == [180, 900]
+    assert len(load_config(repo.root).commands) == 1
+
+
+def test_init_applies_custom_timeout_to_command_probe(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.git("init", "-q")
+    repo.write("package.json", '{"scripts":{"test":"echo ok"}}')
+    fake_tool(repo.root, monkeypatch, "npm")
+    monkeypatch.setattr(detect, "_run_shell", lambda command, root, timeout: (0, "", False) if timeout == 900 else (-1, "", True))
+    assert main(["init", "--root", str(repo.root), "--yes", "--agents", "claude", "--probe-timeout", "900"]) == 0
+    assert [command.name for command in load_config(repo.root).commands] == ["test"]
+
+
+@pytest.mark.parametrize("entry", ["init", "commands"])
+def test_invalid_probe_timeout_fails_before_setup(repo: Repo, entry: str) -> None:
+    with pytest.raises(SystemExit) as error:
+        main([entry, "--root", str(repo.root), "--probe-timeout", "0"])
+    assert error.value.code == 2
+    assert not (repo.root / "engine.toml").exists()
+
+
+def test_long_verified_suite_has_time_to_run_again() -> None:
+    block = detect.render_block(detect.Checked(detect.Candidate("pytest", "pytest", ("**/*.py",), ""), True, 730, ""))
+    assert 'gates = ["commit", "ci"]' in block and "timeout = 2220" in block
+
+
 def test_commands_cli(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(OFF)
     assert main(["commands", "--root", str(repo.root)]) == 0

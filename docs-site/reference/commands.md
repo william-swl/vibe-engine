@@ -23,6 +23,7 @@ flowchart TD
 | --- | --- |
 | `--baseline` / `--no-baseline` | 默认记录首次存量和新启用规则的存量，用 `--no-baseline` 跳过 |
 | `--yes` | 跳过交互，使用新配置的推荐值或现有配置值 |
+| `--probe-timeout SECONDS` | 每条候选命令首次试跑的等待时限，默认 180 秒 |
 | `--no-commands` | 跳过探测和执行仓库的 `[[command]]` 命令 |
 | `--profile minimal\|balanced\|strict` | 选规则的严格程度，见 [快速开始](../getting-started.md) |
 | `--agents claude,codex` | 覆盖本次 Agent 钩子和 Skill 的安装范围。省略时先用已保存的选择，再根据项目文件自动探测 |
@@ -97,10 +98,12 @@ vibe-engine uninstall --yes
 ### commands
 
 ```bash
-vibe-engine commands [--apply]
+vibe-engine commands [--apply] [--probe-timeout SECONDS]
 ```
 
 检测 pytest、`package.json` 的 `test`、`typecheck` / `type-check` / `tsc`、`lint:check` / `lint`（ESLint）脚本，以及仓内已有的 ESLint 配置与依赖。`commands` 即使不带 `--apply` 也会以当前用户权限实际运行尚未接入的候选命令，请只在信任的仓库中使用。`--apply` 会把验证通过的命令写进 `engine.toml`。已接入的候选项只显示现有配置，由 `check` 按关卡运行。发现 Mypy 配置时，提示启用原生 `[mypy]` 并用 `vibe-engine baseline --rule mypy:` 记录存量。
+
+已知套件耗时较长时，可运行 `vibe-engine commands --apply --probe-timeout 600`，给每条候选命令最多 600 秒。超时或失败的命令会显示原因，成功后才登记。写入配置的日常运行时限按实测耗时计算。
 
 ## Git 工作流
 

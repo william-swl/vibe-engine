@@ -80,8 +80,11 @@ def _check(args: argparse.Namespace) -> int:
             if exported.error:
                 raise ConfigError(exported.error)
             config = replace(exported.config, root=root) if exported.config else load_config(root)
-            changed = staged.command_paths(root, exported.tree) if config.git_workflow.changed_checks else None
-            result = run_check(config, args.gate, source=exported.config, command_paths=changed)
+            use_paths = config.git_workflow.changed_checks
+            auto_pytest = any(command.selects_pytest and "commit" in command.gates for command in config.commands)
+            changed = staged.command_paths(root, exported.tree) if use_paths or auto_pytest else None
+            result = run_check(config, args.gate, source=exported.config, command_paths=changed if use_paths else None,
+                               pytest_paths=changed if changed is not None and CONFIG_NAME not in changed else None)
             if exported.config is not None:
                 result.notices.insert(0, exported.notice())
                 result.warnings += exported.warnings
@@ -278,7 +281,7 @@ def _fix(args: argparse.Namespace) -> int:
 
 
 def _commands(args: argparse.Namespace) -> int:
-    print("\n".join(detect.run(load_config(_root(args)), args.apply)))
+    print("\n".join(detect.run(load_config(_root(args)), args.apply, probe_timeout=args.probe_timeout)))
     return 0
 
 
@@ -409,7 +412,7 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
         if run_commands:
             print("\n接入仓库命令", flush=True)
             with state.track(CONFIG_NAME):
-                print("\n".join(detect.run(load_config(root), apply=True)))
+                print("\n".join(detect.run(load_config(root), apply=True, probe_timeout=args.probe_timeout)))
         else:
             print("\n跳过探测和执行仓库命令。")
         if args.baseline:
@@ -540,11 +543,21 @@ def _feedback(args: argparse.Namespace) -> int:
     return 0
 
 
+def _positive_seconds(value: str) -> int:
+    seconds = int(value)
+    if seconds <= 0:
+        raise argparse.ArgumentTypeError("时限必须是正整数（秒）")
+    return seconds
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vibe-engine", description="让每个仓都过同一套确定性检查")
     parser.add_argument("--version", action="version", version=__version__)
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--root", help="仓库根目录（默认从当前目录向上找 engine.toml）")
+    probe = argparse.ArgumentParser(add_help=False)
+    probe.add_argument("--probe-timeout", type=_positive_seconds, default=detect.VALIDATE_TIMEOUT, metavar="SECONDS",
+                       help=f"每条候选命令的试跑时限（默认 {detect.VALIDATE_TIMEOUT} 秒）")
     verbose = argparse.ArgumentParser(add_help=False)
     verbose.add_argument("--verbose", action="store_true", help="展开详细输出（agent 环境默认精简）")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -635,7 +648,7 @@ def build_parser() -> argparse.ArgumentParser:
     table.add_argument("--format", choices=("text", "md", "json"), default="text")
     table.set_defaults(handler=_rules)
 
-    init = commands.add_parser("init", parents=[shared], help="在一个仓里接入配置和三个关卡，可重复运行")
+    init = commands.add_parser("init", parents=[shared, probe], help="在一个仓里接入配置和三个关卡，可重复运行")
     init.add_argument("--install-spec", help="覆盖 CI 的 pip 安装来源（默认从 PyPI 安装当前版本）")
     init.add_argument("--force", action="store_true", help="覆盖已有的 CI 工作流")
     init.add_argument("--profile", choices=scaffold.PROFILES, default="balanced", help="规则的严格程度：minimal 只查会出错的；balanced（默认）再加禁止屏蔽；strict 再加禁止注释、docstring 只留公开接口、风格类规则")
@@ -671,7 +684,7 @@ def build_parser() -> argparse.ArgumentParser:
     fix.set_defaults(handler=_fix)
 
     suggest = commands.add_parser(
-        "commands", parents=[shared], help="探测并运行项目命令，只有 --apply 才写入 engine.toml",
+        "commands", parents=[shared, probe], help="探测并运行项目命令，只有 --apply 才写入 engine.toml",
         description="即使没有 --apply，也会实际执行探测到的项目命令。请只在信任的仓库中运行。",
     )
     suggest.add_argument("--apply", action="store_true", help="把验证通过的命令写进 engine.toml")

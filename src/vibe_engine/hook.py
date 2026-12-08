@@ -267,6 +267,7 @@ def _receipt(config: Config, result: Result, changed: set[str] | None, seconds: 
     parts = [f"vibe-engine：本轮改了 {files} 个文件，新增违规 {len(result.new)} 处"]
     if result.commands:
         parts.append(f"命令 {passed}/{len(result.commands)} 通过")
+        parts.extend(command.selection for command in result.commands if command.selection)
     return "，".join(parts) + f"（{seconds:.1f} 秒）。"
 
 

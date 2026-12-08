@@ -25,7 +25,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 收工钩子
 
-- 功能：agent 每轮结束时按改动选择快检，有新增违规就拦回去，并拦住未记录的规则放宽和缺少收工验证记录的功能改动。明确交由提交和 CI 验证的 pytest 子集不阻塞收工。
+- 功能：agent 每轮结束时按改动选择快检，有新增违规就拦回去，并拦住未记录的规则放宽和缺少收工验证记录的功能改动。明确交由提交和 CI 验证的 pytest 子集不阻塞收工。本仓改 README 正文时仍检查文档链接，跳过通用 `tests-fast`。
 - 使用者怎么到达：agent 结束一轮时由 Claude Code 或 Codex 自动运行 `vibe-engine hook stop`。
 - 入口：`src/vibe_engine/hook.py`
 - 前置条件：仓库有 `engine.toml` 和基线。
@@ -176,3 +176,9 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 入口：`[development_plans]`、`vibe-engine init` 及 Agent 的会话、写入前和收工钩子。
 - 验证命令：`development-plans-flow`
 - 什么结果算通过：标记计划写到错误目录时被拦截，普通文档可继续编辑；自动同步忽略规则，并保留用户已有的规则。
+
+## pytest 本地自动选测
+
+- 入口：Agent 收工钩子和 `vibe-engine check --gate commit`。普通 pytest 套件根据本轮或暂存改动，选择直接和间接依赖的测试。
+- 验证命令：`pytest-selection-flow`。
+- 验收：工作区和暂存区内容不同时，提交关卡只按暂存快照运行。修改公共配置或无法关联的模块时运行原套件。CI 能发现选测范围外的失败，带验证记录的功能命令始终按原范围执行。

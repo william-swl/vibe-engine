@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -7,11 +8,11 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from itertools import groupby
 from pathlib import Path, PurePosixPath
 
-from . import baseline, evidence, pytest_batch, rules_verify
+from . import baseline, evidence, pytest_batch, pytest_selection, rules_verify
 from .architecture import ImportGraph
 from .checks import doclinks, mypy
 from .checks.shared import COMMENT_BAN
@@ -32,6 +33,7 @@ class CommandResult:
     timed_out: bool = False
     seconds: float = 0.0
     shared_from: str = ""
+    selection: str = ""
 
 
 @dataclass
@@ -252,6 +254,24 @@ class _CommandRunner:
                 results.append(self._result(member, digests[member.name], replayed, command.name))
         return results
 
+    def run_selected(self, command: Command, plan_data: pytest_selection.SelectionPlan) -> CommandResult:
+        with tempfile.TemporaryDirectory(prefix="vibe-select-") as folder:
+            plugin = "_vibe_engine_pytest_selection"
+            plan = Path(folder) / "plan.json"
+            plan.write_text(json.dumps(asdict(plan_data)), encoding="utf-8")
+            shutil.copyfile(Path(__file__).with_name("pytest_selection_plugin.py"), plan.with_name(plugin + ".py"))
+            env = _shell_env(self.config.root, self.env)
+            env["PYTHONPATH"] = os.pathsep.join(filter(None, [folder, env.get("PYTHONPATH")]))
+            env["VIBE_ENGINE_PYTEST_SELECTION"] = str(plan)
+            execution = self._execute(command, f" -p {plugin}", env)
+            result = self._result(command, "", execution)
+            report = plan.with_suffix(".result")
+            if report.is_file():
+                kept, total, files = json.loads(report.read_text(encoding="utf-8"))
+                result.selection = f"pytest 选中 {kept}/{total} 项（{len(files)} 个文件）"
+                result.output = result.selection + "：" + "、".join(files) + "\n" + result.output
+            return result
+
     def _run_suite(self, command: Command) -> tuple[_Execution, pytest_batch.SuiteReport | None]:
         with tempfile.TemporaryDirectory(prefix="vibe-pytest-") as folder:
             path = Path(folder) / "results.json"
@@ -285,9 +305,11 @@ def _shared_execution(
     return _Execution(0, f"{prefix}：{len(cases)} 项通过。", False, seconds)
 
 
-def _selected(command: Command, gate: str | None, touched: set[str] | None) -> bool:
+def _selected(config: Config, command: Command, gate: str | None, touched: set[str] | None) -> bool:
     if gate is not None and gate not in command.gates and not (gate == "ci" and command.verify):
         return False
+    if touched is not None and command.selects_pytest and gate in ("hook", "commit") and command.files in ((), ("**/*.py",)):
+        return pytest_selection.suite_inputs(config, touched)
     return touched is None or not command.files or any(evidence.matches(command, path) for path in touched)
 
 
@@ -299,8 +321,12 @@ def run_commands(
     extra_env: dict[str, str] | None = None,
     *,
     record_evidence: bool = True,
+    pytest_paths: set[str] | None = None,
 ) -> list[CommandResult]:
-    selected = (command for command in config.commands if _selected(command, gate, touched))
+    local_paths = pytest_paths if pytest_paths is not None else touched
+    selected = (command for command in config.commands
+                if _selected(config, command, gate, local_paths if command.selects_pytest else touched))
+
     runner = _CommandRunner(config, home, extra_env, record_evidence)
     results: list[CommandResult] = []
     for name, commands in groupby(selected, key=lambda command: command.pytest_batch or command.name):
@@ -311,6 +337,10 @@ def run_commands(
                 results.extend(runner.run(command, []))
             continue
         members = [command for command in block if command is not suite]
+        if (suite.selects_pytest and not members and local_paths and gate in ("hook", "commit")
+                and (plan := pytest_selection.impact(config, local_paths))):
+            results.append(runner.run_selected(suite, plan))
+            continue
         executed = {result.name: result for result in runner.run(suite, members)}
         results.extend(executed[command.name] for command in block)
     return results
@@ -355,6 +385,7 @@ def run_check(
     command_paths: set[str] | None = None,
     *,
     record_evidence: bool = True,
+    pytest_paths: set[str] | None = None,
 ) -> Result:
     started = time.monotonic()
     checked = source or config
@@ -385,7 +416,7 @@ def run_check(
     if command_paths is not None and CONFIG_NAME in command_paths:
         touched = None
     commands = run_commands(
-        checked, gate, touched, config, snapshot_env(checked) if source else None, record_evidence=record_evidence
+        checked, gate, touched, config, snapshot_env(checked) if source else None, record_evidence=record_evidence, pytest_paths=pytest_paths
     ) if with_commands else []
     return Result(
         gate=gate,

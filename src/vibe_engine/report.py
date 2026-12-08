@@ -50,6 +50,8 @@ def _command_lines(result: Result, *, compact: bool) -> list[str]:
         passed = sum(command.ok for command in result.commands)
         lines.append(f"命令：{passed}/{len(result.commands)} 通过（静态 {result.static_seconds:.2f}s，命令 {result.command_seconds:.2f}s）")
     for command in result.commands:
+        if command.selection:
+            lines.append(command.selection)
         if compact and command.ok:
             continue
         status = "通过" if command.ok else "超时" if command.timed_out else "失败"

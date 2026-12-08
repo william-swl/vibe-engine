@@ -252,7 +252,7 @@ def validate(root: Path, candidate: Candidate, timeout: int = VALIDATE_TIMEOUT) 
     code, output, timed_out = _run_shell(candidate.run, root, timeout)
     seconds = time.monotonic() - started
     if timed_out:
-        return Checked(candidate, False, seconds, f"超过 {timeout} 秒没有结束")
+        return Checked(candidate, False, seconds, f"超过 {timeout} 秒没有结束。慢套件可在 commands 或 init 中用 --probe-timeout 指定更长的试跑时限")
     if code != 0:
         tail = " | ".join(line.strip() for line in output.strip().splitlines()[-3:])
         return Checked(candidate, False, seconds, f"现在就不通过（退出码 {code}）：{tail[:200]}")
@@ -262,7 +262,7 @@ def validate(root: Path, candidate: Candidate, timeout: int = VALIDATE_TIMEOUT) 
 def render_block(checked: Checked) -> list[str]:
     seconds = checked.seconds
     gates = ["hook", "commit", "ci"] if seconds <= FAST_SECONDS else ["commit", "ci"]
-    timeout = max(60, min(600, int(seconds * 3) + 30))
+    timeout = max(60, int(seconds * 3) + 30)
     quoted = ", ".join(json.dumps(item) for item in checked.candidate.files)
     return [
         "[[command]]",
@@ -274,7 +274,7 @@ def render_block(checked: Checked) -> list[str]:
     ]
 
 
-def _check_candidate(config: Config, candidate: Candidate, lines: list[str]) -> Checked | None:
+def _check_candidate(config: Config, candidate: Candidate, lines: list[str], timeout: int) -> Checked | None:
     if command := configured_command(config, candidate):
         lines.append(f"已配置：{command.name}（{command.run}）")
         return None
@@ -287,7 +287,7 @@ def _check_candidate(config: Config, candidate: Candidate, lines: list[str]) -> 
     if candidate.name == "pytest" and _python(config.root) != "python3":
         lines.append("pytest 使用 PATH 里的 python3。请在运行检测前和 CI 里先激活装有 pytest 的环境。")
     lines.append(f"检测到 {candidate.name}：{candidate.why}，运行 `{candidate.run}` 验证一次……")
-    checked = validate(config.root, candidate)
+    checked = validate(config.root, candidate, timeout)
     if not checked.ok:
         lines.append(f"    不加：{checked.note}")
         return None
@@ -296,7 +296,7 @@ def _check_candidate(config: Config, candidate: Candidate, lines: list[str]) -> 
     return checked
 
 
-def run(config: Config, apply: bool = False) -> list[str]:
+def run(config: Config, apply: bool = False, *, probe_timeout: int = VALIDATE_TIMEOUT) -> list[str]:
     root = config.root
     lines = []
     additions: list[Checked] = []
@@ -306,7 +306,7 @@ def run(config: Config, apply: bool = False) -> list[str]:
     if not found:
         return ["没有检测到测试或类型检查：没有 pytest、mypy 配置，也没有 package.json 里的 test、typecheck 脚本。", *lines]
     for candidate in found:
-        checked = _check_candidate(config, candidate, lines)
+        checked = _check_candidate(config, candidate, lines, probe_timeout)
         if checked is not None:
             additions.append(checked)
     if not additions:

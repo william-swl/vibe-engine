@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import ast
+import os
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+from .architecture import ImportGraph
+from .config import Config
+from .files import python_inputs
+from .modules import module_name
+
+DOC_SUFFIXES = {".md", ".rst"}
+PYTEST_CONFIGS = ("pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "pyproject.toml", "tox.ini", "setup.cfg")
+
+
+@dataclass
+class SelectionPlan:
+    affected: list[list[str]]
+    always: list[str]
+    known: list[str]
+
+
+def suite_inputs(config: Config, touched: set[str]) -> bool:
+    if any(Path(path).suffix.lower() not in DOC_SUFFIXES for path in touched):
+        return True
+    if "doctest" in os.environ.get("PYTEST_ADDOPTS", ""):
+        return True
+    try:
+        return any("doctest" in path.read_text(encoding="utf-8") for name in PYTEST_CONFIGS if (path := config.root / name).is_file())
+    except (OSError, UnicodeError):
+        return True
+
+
+def _dependents(reverse: dict[str, set[str]], path: str) -> set[str]:
+    seen = {path}
+    pending = [path]
+    while pending:
+        new = reverse.get(pending.pop(), set()) - seen
+        seen.update(new)
+        pending.extend(new)
+    return seen
+
+
+def _opaque(tree: ast.AST, local_names: set[str]) -> bool:
+    return any(
+        isinstance(node, ast.Name) and node.id in {"__import__", "pytest_plugins"}
+        or isinstance(node, ast.Attribute) and node.attr in {"import_module", "load_module", "exec_module", "run_module", "run_path"}
+        or isinstance(node, ast.ImportFrom) and node.module in {"importlib", "runpy"}
+        or isinstance(node, ast.Import) and any(alias.name == "subprocess" for alias in node.names)
+        or isinstance(node, ast.ImportFrom) and node.module == "subprocess"
+        or isinstance(node, ast.Import) and any(alias.name.split(".")[0] in local_names for alias in node.names)
+        or isinstance(node, ast.ImportFrom) and not node.level and (node.module or "").split(".")[0] in local_names
+        for node in ast.walk(tree)
+    )
+
+
+def _reverse_imports(config: Config, paths: list[str]) -> tuple[dict[str, set[str]], set[str]] | None:
+    graph = ImportGraph(config, {"python": paths})
+    if len(graph.python_modules) != len(paths):
+        return None
+    local_names = {part for name in graph.python_modules for part in name.split(".")[1:]} - {
+        name.split(".")[0] for name in graph.python_modules
+    }
+    opaque: set[str] = set()
+    try:
+        for path in paths:
+            tree = ast.parse((config.root / path).read_bytes(), filename=path)
+            if _opaque(tree, local_names):
+                opaque.add(path)
+            graph.add_python(path, tree, *module_name(path, config.source_roots))
+    except (OSError, SyntaxError, ValueError):
+        return None
+    reverse: dict[str, set[str]] = defaultdict(set)
+    for edge in graph.edges:
+        reverse[edge.target].add(edge.source)
+    for path in paths:
+        for parent in Path(path).parents:
+            init = (parent / "__init__.py").as_posix()
+            if init in graph.nodes:
+                reverse[init].add(path)
+    return reverse, opaque
+
+
+def impact(config: Config, touched: set[str]) -> SelectionPlan | None:
+    if not touched or any(Path(path).suffix != ".py" or Path(path).name in {"__init__.py", "conftest.py", "setup.py", "sitecustomize.py"} for path in touched):
+        return None
+    paths = python_inputs(config, (".py",))
+    if not touched.issubset(paths):
+        return None
+    imports = _reverse_imports(config, paths)
+    if imports is None:
+        return None
+    reverse, opaque = imports
+    groups = [_dependents(reverse, path) for path in sorted(touched)]
+    unknown = set().union(*(_dependents(reverse, path) for path in opaque))
+    if any(Path(path).name == "conftest.py" for group in [*groups, unknown] for path in group):
+        return None
+    return SelectionPlan([sorted(group) for group in groups], sorted(unknown), paths)
