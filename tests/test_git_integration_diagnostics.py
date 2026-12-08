@@ -48,7 +48,7 @@ def test_doctor_checks_opted_in_commit_msg_in_the_effective_hook_directory(
 ) -> None:
     repo.git("init", "-q")
     repo.configure(NO_RUFF + "[init]\ncommit_msg = true\n")
-    assert main(["init", "--yes", "--no-commands", "--no-baseline", "--root", str(repo.root)]) == 0
+    assert main(["init", "--advanced", "--yes", "--no-commands", "--no-baseline", "--root", str(repo.root)]) == 0
     capsys.readouterr()
 
     path = repo.root / ".githooks/commit-msg"
@@ -88,7 +88,7 @@ def test_doctor_checks_the_opted_in_pre_commit_framework_stage(repo: Repo, stage
                 language: system
                 stages: [{stage}]
         """)
-    assert main(["init", "--yes", "--no-commands", "--no-baseline", "--root", str(repo.root)]) == 0
+    assert main(["init", "--advanced", "--yes", "--no-commands", "--no-baseline", "--root", str(repo.root)]) == 0
     repo.write(".git/hooks/commit-msg", "#!/bin/sh\nexec python -mpre_commit hook-impl --config=.pre-commit-config.yaml --hook-type=commit-msg\n").chmod(0o755)
 
     status = doctor.diagnose(load_config(repo.root))["gates"]["commit_msg"]["status"]
@@ -141,7 +141,7 @@ def test_init_preserves_workflow_and_doctor_reports_known_push_branch_mismatch(
     path = repo.write(".github/workflows/vibe-engine.yml", contents)
     original = path.read_bytes()
 
-    assert main(["init", "--yes", "--no-commands", "--no-baseline", "--root", str(repo.root)]) == 0
+    assert main(["init", "--advanced", "--yes", "--no-commands", "--no-baseline", "--root", str(repo.root)]) == 0
     init = capsys.readouterr().out
     assert "保留已有 .github/workflows/vibe-engine.yml" in init
     assert ("push 触发分支" in init) is warns
