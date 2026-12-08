@@ -89,6 +89,20 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 什么结果算通过：`init` 记录存量，完成诊断和首次检查。启用模板生成时，CI 默认固定本机版本，能提示重复工作流，并在显式覆盖时使用指定安装来源。已有 Mypy 配置的仓自动绑定，显式绑定可预览。
 - 证据：命令输出和 `.engine/evidence/init-flow-3016c292.json`。
 
+## TypeScript 类型检查
+
+- 入口：`vibe-engine init` 或启用 `[tsc]` 后运行 `vibe-engine baseline --rule tsc:`、`vibe-engine check --gate commit` 和 `vibe-engine doctor`。
+- 验证命令：`tsc-flow`。
+- 什么结果算通过：存量类型错误在源码行移动后仍被基线覆盖，新诊断能拦截。提交只读取暂存项目配置及源码，且不向工作区写增量缓存。编译器或项目出错时检查失败，放宽范围时守卫给出提示。
+- 证据：`.engine/evidence/tsc-flow-8baf0708.json`。另用 TypeScript 5.9.3 的 composite 项目验证过暂存区拦截和缓存清理。
+
+## JS / TS 调试预设
+
+- 入口：启用 `preset:js-debugging` 后运行 `vibe-engine rules verify` 和 `vibe-engine check`。
+- 验证命令：`js-debugging-flow`。
+- 什么结果算通过：JavaScript 和 TypeScript 的空 Promise 拒绝回调均被拦截。回退值、日志、重新抛出或有实际恢复行为的回调通过。
+- 证据：`.engine/evidence/js-debugging-flow-f62df33a.json`。
+
 ## 仓库接入向导
 
 - 入口：首次运行 `vibe-engine init`，或用 `vibe-engine init --advanced` 调整完整配置。已有配置的新克隆可运行 `vibe-engine init --yes` 激活本地钩子。

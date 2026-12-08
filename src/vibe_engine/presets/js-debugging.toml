@@ -24,3 +24,30 @@ why = "捕获后没有处理异常，调用方可能以为操作成功。"
 instead = "提供回退，或让调用方处理错误。"
 bad = "try { work(); } catch {}"
 good = "try { work(); } catch { recover(); }"
+
+[[banned]]
+lang = "js"
+pattern = "$PROMISE.catch($PARAMETERS => {})"
+name = "empty-promise-catch-arrow"
+why = "空 Promise 拒绝回调吞掉失败，后续代码可能把操作当成成功。"
+instead = "返回有效的回退值、处理已知错误，或重新抛出错误。"
+bad = "work().catch(() => {}); work().catch(error => {});"
+good = "work().catch(() => fallback); work().catch((error) => { log(error); });"
+
+[[banned]]
+lang = "js"
+pattern = "$PROMISE.catch(function($$$PARAMETERS) {})"
+name = "empty-promise-catch-function"
+why = "空 Promise 拒绝回调吞掉失败，后续代码可能把操作当成成功。"
+instead = "在回调中处理失败，或把错误交给调用方。"
+bad = "work().catch(function() {}); work().catch(function(error) {});"
+good = "work().catch(function(error) { throw error; });"
+
+[[banned]]
+lang = "js"
+pattern = "$PROMISE.catch(function $NAME($$$PARAMETERS) {})"
+name = "empty-promise-catch-named-function"
+why = "给回调命名也不能让空函数处理 Promise 拒绝。"
+instead = "在回调中处理失败，或把错误交给调用方。"
+bad = "work().catch(function onFailure(error) {});"
+good = "work().catch(function onFailure(error) { recover(error); });"

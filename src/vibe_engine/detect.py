@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from .checks import tsc
 from .config import (
     CONFIG_NAME,
     JS_BUILD_DIRS,
@@ -30,6 +31,7 @@ VALIDATE_TIMEOUT = 180
 FAST_SECONDS = 5
 PYTHON_FILES = ("**/*.py",)
 JS_FILES = ("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs")
+TYPECHECK_SCRIPTS = ("typecheck", "type-check", "tsc")
 
 
 @dataclass
@@ -174,7 +176,7 @@ def candidates(root: Path) -> list[Candidate]:
         scripts = {}
     manager = _package_manager(root)
     if isinstance(scripts, dict) and manager:
-        for script in ("typecheck", "type-check", "tsc"):
+        for script in TYPECHECK_SCRIPTS:
             if script in scripts:
                 found.append(Candidate("typecheck", f"{manager} run {script}", JS_FILES, f"package.json 里有 {script} 脚本"))
                 break
@@ -197,6 +199,30 @@ def _shell_words(text: str) -> list[str]:
         return shlex.split(text, comments=True)
     except ValueError:
         return []
+
+
+def native_tsc_available(config: Config) -> bool:
+    project = config.root / config.tsc.project
+    return bool(
+        "js" in config.languages and (project.is_file() or (project / "tsconfig.json").is_file())
+        and not tsc.solution_only(project) and (config.tsc.command or tsc.executable(config.root))
+    )
+
+
+def has_custom_typecheck(config: Config, candidate: Candidate | None = None) -> bool:
+    for command in config.commands:
+        words = _shell_words(command.run)
+        if command.name in TYPECHECK_SCRIPTS or (candidate and command.run == candidate.run):
+            return True
+        if words and Path(words[0]).name == "tsc":
+            return True
+        if len(words) >= 3 and words[0] in ("npm", "pnpm", "yarn", "bun") and words[1] == "run" and words[2] in TYPECHECK_SCRIPTS:
+            return True
+    return False
+
+
+def suggested(config: Config, candidate: Candidate) -> bool:
+    return candidate.name not in config.init_skip_commands and (candidate.name != "typecheck" or not config.tsc.enabled)
 
 
 def _invokes_pytest(words: list[str]) -> bool:
@@ -303,11 +329,15 @@ def run(config: Config, apply: bool = False, *, probe_timeout: int = VALIDATE_TI
     root = config.root
     lines = []
     additions: list[Checked] = []
-    found = [candidate for candidate in candidates(root) if candidate.name not in config.init_skip_commands]
+    found = [candidate for candidate in candidates(root) if suggested(config, candidate)]
+    if config.tsc.enabled:
+        lines.append("已配置：原生 [tsc] 检查器。")
+    elif native_tsc_available(config) and not has_custom_typecheck(config, next((item for item in found if item.name == "typecheck"), None)):
+        lines.append("检测到 TypeScript 编译器和项目配置。可用 `vibe-engine init --advanced` 接入 [tsc] 并记录存量。")
+    if not found and not lines:
+        lines.append("没有检测到测试或类型检查：没有 pytest、mypy 配置，也没有 package.json 里的 test、typecheck 脚本。")
     if not config.docs.enabled and any(path.lower().endswith(".md") for path in all_files(root)):
         lines.append("检测到 Markdown。可在 engine.toml 启用 [docs]，用 `vibe-engine baseline --rule docs:` 记录已有链接问题。")
-    if not found:
-        return ["没有检测到测试或类型检查：没有 pytest、mypy 配置，也没有 package.json 里的 test、typecheck 脚本。", *lines]
     for candidate in found:
         checked = _check_candidate(config, candidate, lines, probe_timeout)
         if checked is not None:

@@ -41,6 +41,8 @@ def _builtin(config: Config) -> list[Row]:
         rows.append(Row("shellcheck:*", "shellcheck", f"最低严重度：{config.shellcheck_severity}", "见 shellcheck wiki。"))
     if config.mypy.enabled:
         rows.append(Row("mypy:*", "Mypy", f"检查 Python 类型契约（{'、'.join(config.mypy.gates)}）。", "见 Mypy 错误代码文档。", gates=config.mypy.gates))
+    if config.tsc.enabled:
+        rows.append(Row("tsc:*", "TypeScript", f"检查 TypeScript 类型契约（{'、'.join(config.tsc.gates)}）。", "按编译器诊断修复类型错误。", gates=config.tsc.gates))
     if config.docs.enabled:
         rows.append(Row(doclinks.LINK, "引擎", "文档链接的目标必须存在。", "更新链接或恢复目标。", gates=doclinks.GATES))
         rows.append(Row(doclinks.ABSOLUTE, "引擎", "根路径链接的含义随渲染器而变。", "确认目标后使用相对路径。", gates=doclinks.GATES))

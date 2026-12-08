@@ -216,6 +216,15 @@ class Mypy:
 
 
 @dataclass(frozen=True)
+class TscConfig:
+    enabled: bool = False
+    command: tuple[str, ...] = ()
+    project: str = "tsconfig.json"
+    gates: tuple[str, ...] = GATES
+    timeout: int = 60
+
+
+@dataclass(frozen=True)
 class Docs:
     enabled: bool = False
     paths: tuple[str, ...] = ("docs", "README.md")
@@ -289,6 +298,7 @@ class Config:
     import_cycles: bool = False
     frozen: tuple[Frozen, ...] = ()
     mypy: Mypy = Mypy()
+    tsc: TscConfig = TscConfig()
     docs: Docs = Docs()
     loosened: tuple[Loosened, ...] = ()
     extends: tuple[str, ...] = ()
@@ -655,6 +665,28 @@ def _mypy(table: dict, paths: tuple[str, ...], languages: tuple[str, ...]) -> My
     return Mypy(enabled, command, tuple(Path(value).as_posix() for value in targets), gates, timeout, targets_from_paths="targets" not in table)
 
 
+def _tsc(table: dict, languages: tuple[str, ...]) -> TscConfig:
+    where = "[tsc]"
+    defaults = TscConfig()
+    _known(table, {"enabled", "command", "project", "gates", "timeout"}, where)
+    enabled = _flag(table, "enabled", False, where)
+    if enabled and "js" not in languages:
+        raise ConfigError("[tsc] 需要在 languages 中启用 js")
+    command = _strings(table, "command", (), where)
+    if "command" in table and (not command or not command[0].strip() or any("\0" in part for part in command)):
+        raise ConfigError("[tsc] command 缺少可执行文件或含无效参数")
+    project = Path(_string(table, "project", where) if "project" in table else defaults.project)
+    if project.is_absolute() or ".." in project.parts or not project.name or "\0" in str(project):
+        raise ConfigError("[tsc] project 必须是仓内相对路径")
+    gates = _strings(table, "gates", defaults.gates, where)
+    if not gates or set(gates) - set(GATES):
+        raise ConfigError(f"[tsc] gates 至少写一个关卡，可选：{', '.join(GATES)}")
+    timeout = table.get("timeout", defaults.timeout)
+    if type(timeout) is not int or timeout < 1:
+        raise ConfigError("[tsc] timeout 必须是正整数秒数")
+    return TscConfig(enabled, command, project.as_posix(), gates, timeout)
+
+
 def _docs(table: dict) -> Docs:
     where = "[docs]"
     defaults = Docs()
@@ -809,6 +841,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
             "rules",
             "ruff",
             "mypy",
+            "tsc",
             "docs",
             "shellcheck",
             "hook",
@@ -872,6 +905,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
         import_cycles=cycles == "on",
         frozen=tuple(_frozen(item) for item in _tables(data, "frozen")),
         mypy=_mypy(_table(data, "mypy"), paths, languages),
+        tsc=_tsc(_table(data, "tsc"), languages),
         docs=_docs(_table(data, "docs")),
         dependency_roots=_dependency_roots(data),
         git_workflow=_git_workflow(_table(data, "git_workflow")),

@@ -4,7 +4,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import baseline, development_plans, freeze, loosening
-from .checks import mypy
+from .checks import mypy, tsc
 from .checks.doclinks import ABSOLUTE, LINK
 from .checks.ruff import selector_covers
 from .checks.shared import COMMENT_BAN, DOCSTRING_BAN, NO_SUPPRESSION
@@ -23,10 +23,16 @@ from .config import (
 from .files import git
 from .modules import matches
 
-TRACKED_TOOLS = ("ruff", "shellcheck", "ast-grep", "vibe-engine", "mypy")
+TRACKED_TOOLS = ("ruff", "shellcheck", "ast-grep", "vibe-engine", "mypy", "tsc")
 ENGINE_TOOLS = ("vibe-engine", "ast-grep")
-OWN_TOOLS = ("ruff", "shellcheck", "mypy")
-LINTER_CONFIGS = ("pyproject.toml", "ruff.toml", ".ruff.toml", ".shellcheckrc", "shellcheckrc", "mypy.ini", ".mypy.ini", "setup.cfg")
+OWN_TOOLS = ("ruff", "shellcheck", "mypy", "tsc")
+LINTER_CONFIGS = ("pyproject.toml", "ruff.toml", ".ruff.toml", ".shellcheckrc", "shellcheckrc", "mypy.ini", ".mypy.ini", "setup.cfg", "tsconfig.json")
+
+
+def tool_config(path: str, *configs: Config | None) -> bool:
+    name = Path(path).name
+    return (name in LINTER_CONFIGS or (name.startswith("tsconfig.") and name.endswith(".json"))
+            or any(config and config.tsc.enabled and config.tsc.project == path for config in configs))
 
 
 def _show(root: Path, ref: str, name: str) -> str | None:
@@ -100,6 +106,8 @@ def _boundary_expanded(name: str, before: Config, after: Config) -> bool:
 def _tool_rule_tightened(kind: str, name: str, before: Config, after: Config) -> bool:
     if kind == "mypy":
         return after.mypy.enabled and not before.mypy.enabled
+    if kind == "tsc":
+        return after.tsc.enabled and not before.tsc.enabled
     if kind == "shellcheck":
         stricter = SHELLCHECK_SEVERITIES.index(after.shellcheck_severity) > SHELLCHECK_SEVERITIES.index(before.shellcheck_severity)
         optional = {"check-set-e-suppressed": {"SC2310", "SC2311"}}
@@ -142,6 +150,8 @@ def _totals(entries: Counter, scope: Config | None, *, after: Config | None = No
                 in_scope = scope.docs.covers(path)
             elif rule.startswith("mypy:"):
                 in_scope = scope.mypy.enabled and scope.mypy.covers(path) and scope.in_paths(path)
+            elif rule.startswith(tsc.PREFIX):
+                in_scope = scope.tsc.enabled and scope.in_scope(path)
             else:
                 in_scope = scope.in_scope(path)
             if not in_scope:
@@ -159,10 +169,9 @@ def _tool_upgrades(root: Path, base_text: str | None, before: Config | None, aft
     was, now = baseline.recorded_tools(base_text), baseline.recorded_tools(head_text)
     changed_tools = {tool for tool in TRACKED_TOOLS if now.get(tool) and was.get(tool) != now.get(tool)}
     actual = baseline.tool_versions(after.languages) if changed_tools else {}
-    if "mypy" in changed_tools and after.mypy.enabled:
-        mypy_version = mypy.version(after)
-        if mypy_version is not None:
-            actual["mypy"] = mypy_version
+    for name, enabled, version in (("mypy", after.mypy.enabled, mypy.version), ("tsc", after.tsc.enabled, tsc.version)):
+        if name in changed_tools and enabled and (current := version(after)):
+            actual[name] = current
     upgraded = {tool for tool in changed_tools if now[tool] == actual.get(tool)}
     mismatches = [
         f"基线记录的 {tool} 版本 {now[tool]} 与当前工具不符（当前：{actual.get(tool) or '无法确定'}）。"
@@ -237,7 +246,7 @@ def run_guard(root: Path, ref: str) -> tuple[bool, list[str]]:
             f"相对 {ref} 放宽了 {len(slack)} 项检查，engine.toml 里没有对应的 [[loosened]] 记录（what 写下面的原文，再写 why 和 date）：",
             *[f"  {item}" for item in slack],
         ]
-    changed = sorted(path for path in paths if Path(path).name in LINTER_CONFIGS)
+    changed = sorted(path for path in paths if tool_config(path, before, after))
     notices = [f"提示：工具配置 {path} 相对 {ref} 有改动，请评审其对检查范围和严格度的影响。" for path in changed]
     if lines:
         return False, [*lines, *notices]

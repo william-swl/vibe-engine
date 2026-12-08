@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from . import agents, baseline, detect, init_toml, loosening, onboarding
-from .checks import mypy
+from .checks import mypy, tsc
 from .checks.ruff import selector_covers
 from .config import (
     DEFAULT_RUFF_SELECT,
@@ -138,16 +138,9 @@ def pages(
             Option("shell-style", "检查 style 级问题", enabled and level >= 3),
             Option("shell-errexit", "检查 set -e 被抑制的情况", enabled and SHELL_OPTIONAL in config.shellcheck_enable),
         ]))
-    if found.get("js") or "js" in config.languages and any(name in candidates for name in ("test", "typecheck", "eslint")):
-        test = candidates.get("test")
-        result.append(("JS / TS", [
-            _command_option(config, candidates, "eslint", "复用项目的 ESLint"),
-            _command_option(config, candidates, "typecheck", "复用项目的 TypeScript 类型检查"),
-            Option("js-tests", "测试完整性（only 和 skip）", _preset_active(config, JS_TEST), test is not None),
-            Option("js-debug", "遗留 debugger 和空 catch", _preset_active(config, PRESETS["js-debug"]), True),
-            Option("js-any", "禁止 TypeScript 的 as any", _preset_active(config, PRESETS["js-any"])),
-            _command_option(config, candidates, "test", "纳入项目测试脚本"),
-        ]))
+    native = config.tsc.enabled or detect.native_tsc_available(config)
+    if found.get("js") or "js" in config.languages and (native or any(name in candidates for name in ("test", "typecheck", "eslint"))):
+        result.append(("JS / TS", _js_options(config, candidates, native, fresh)))
     if fresh and not advanced:
         core = [option for option in result[0][1] if option.key in {"no_suppression", "cycles", "docs"}]
         languages = result[1:]
@@ -180,6 +173,23 @@ def pages(
         Option("generate_ci", "缺少时生成 GitHub Actions 模板（可改为沿用已有 CI）", config.init_generate_ci),
     ]))
     return result
+
+
+def _js_options(config: Config, candidates: dict[str, detect.Candidate], native: bool, fresh: bool) -> list[Option]:
+    script = _command_option(config, candidates, "typecheck", "复用项目的 TypeScript 类型检查")
+    options = [_command_option(config, candidates, "eslint", "复用项目的 ESLint")]
+    if native:
+        custom = detect.has_custom_typecheck(config, candidates.get("typecheck"))
+        options.append(Option("tsc", "TypeScript 类型检查（按行记录存量）", config.tsc.enabled,
+                              fresh and not custom, custom and not config.tsc.enabled))
+        script = replace(script, recommended=script.recommended and not (config.tsc.enabled or (fresh and not custom)))
+    return [
+        *options, script,
+        Option("js-tests", "测试完整性（only 和 skip）", _preset_active(config, JS_TEST), "test" in candidates),
+        Option("js-debug", "遗留 debugger 和空 catch", _preset_active(config, PRESETS["js-debug"]), True),
+        Option("js-any", "禁止 TypeScript 的 as any", _preset_active(config, PRESETS["js-any"])),
+        _command_option(config, candidates, "test", "纳入项目测试脚本"),
+    ]
 
 
 def _preset_active(config: Config, ref: str) -> bool:
@@ -431,6 +441,8 @@ def _apply(text: str, config: Config, candidates: dict[str, detect.Candidate], c
         text = init_toml.set_key(text, "init", "commit_msg", changes["commit_msg"])
     if "mypy" in changes and ("mypy" in tomllib.loads(text) or not changes["mypy"]):
         text = init_toml.set_key(text, "mypy", "enabled", changes["mypy"])
+    if "tsc" in changes:
+        text = init_toml.set_key(text, "tsc", "enabled", changes["tsc"])
     text = _apply_commands(text, config, candidates, changes)
     for option, section, key in (("docs", "docs", "enabled"), ("autofix", "hook", "autofix"),
                                  ("generate_ci", "init", "generate_ci")):
@@ -488,10 +500,11 @@ def save_changes(path: Path, original: str, text: str, before: Config, after: Co
                      ruff_extend_select=after.ruff_extend_select, shellcheck_enabled=after.shellcheck_enabled,
                      shellcheck_enable=after.shellcheck_enable, shellcheck_severity=after.shellcheck_severity,
                      comment_ban=after.comment_ban, no_suppression=after.no_suppression, docstrings=after.docstrings,
-                     import_cycles=after.import_cycles, mypy=after.mypy, docs=after.docs, extends=after.extends)
+                     import_cycles=after.import_cycles, mypy=after.mypy, tsc=after.tsc, docs=after.docs, extends=after.extends)
+    new_tsc = after.tsc.enabled and not before.tsc.enabled
     if stored is not None and active != before:
-        previous = collect_full(before, with_mypy=False)
-        current = collect_full(after, with_mypy=after.mypy.enabled and not before.mypy.enabled)
+        previous = collect_full(before, with_mypy=False, with_tsc=False)
+        current = collect_full(after, with_mypy=after.mypy.enabled and not before.mypy.enabled, with_tsc=new_tsc)
         if previous.errors or current.errors:
             raise ConfigError("无法补记新规则的基线：" + "；".join([*previous.errors, *current.errors]))
         old = baseline.count(previous.violations)
@@ -505,7 +518,9 @@ def save_changes(path: Path, original: str, text: str, before: Config, after: Co
         return []
     try:
         mypy_version = mypy.version(after) if after.mypy.enabled and not before.mypy.enabled else None
-        baseline.save(before.root, stored, after.languages, after.shared_digests, after.shared_rule_names, mypy_version=mypy_version)
+        tsc_version = tsc.version(after) if new_tsc else None
+        baseline.save(before.root, stored, after.languages, after.shared_digests, after.shared_rule_names,
+                      mypy_version=mypy_version, tsc_version=tsc_version)
     except OSError:
         if init_toml.read_config_text(path) == text:
             write_atomic(path, original)

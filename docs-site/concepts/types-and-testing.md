@@ -8,7 +8,7 @@
 
 ### 1. 类型检查的接入方式与三语言差异
 
-`vibe-engine` 默认不强制要求类型注解。按语言区分，**Python 支持原生 `[mypy]` 基线集成**，JS / TS 通过 `[[command]]` 运行类型检查器：
+`vibe-engine` 默认不强制要求类型注解。Python 的 `[mypy]` 和 JS / TS 的 `[tsc]` 都能将源码类型诊断写入基线。
 
 === "Python（原生 `[mypy]` + 可选 Ruff `ANN`）"
 
@@ -35,17 +35,15 @@
 
       - **升级 Mypy 后检查基线**：如果当前版本与基线记录不同，`vibe-engine doctor` 会显示两个版本并给出重录命令。先运行 `vibe-engine check --all`，核对新出现的诊断确属历史存量，再运行 `vibe-engine baseline --rule mypy:`。
 
-=== "JS / TS（通过 `[[command]]` 跑 `tsc`）"
+=== "JS / TS（原生 `[tsc]`）"
 
-    - JS/TS 的 TypeScript 类型检查不内置在语言包里，而是通过 `[[command]]` 整体运行（`vibe-engine commands --apply` 会自动探测 `package.json` 里的 `typecheck` 脚本）：
+    - 使用原生检查时，诊断按规则、仓内路径和源码行记录。插入空行后，内容相同的存量诊断仍由基线覆盖。项目默认使用 `tsconfig.json`。
       ```toml
-      [[command]]
-      name = "typecheck"
-      run = "npm run typecheck"   # 例如 tsc --noEmit
-      gates = ["commit", "ci"]
-      timeout = 120
+      [tsc]
+      enabled = true
+      gates = ["hook", "commit", "ci"]
       ```
-    - **与 Python `[mypy]` 的区别**：`[[command]]` 属于**整体通过或失败**（退出码 0 / 非 0），不能像 Python 的 `[mypy]` 那样按行进基线、只拦新增。
+    - 使用 `vibe-engine baseline --rule tsc:` 记录存量，再用 `vibe-engine check --all` 核对诊断。对于包含构建、代码生成或多个项目的自定义脚本，可以保留项目原有的 `[[command]]`。
     - **禁止 `as any` 绕过类型检查**：可以在 `extends` 中加入内置预设 `preset:js-explicit-any`（或在 `vibe-engine init` 交互向导中勾选），按行拦截 TypeScript 中的 `$VALUE as any` 并支持存量基线。
 
 === "Shell"

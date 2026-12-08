@@ -88,6 +88,18 @@ run = "npm run typecheck"
 | `gates` | 运行类型检查的关卡 | `["commit", "ci"]` |
 | `timeout` | 单次 Mypy 进程最长运行秒数 | `300` |
 
+## `[tsc]`
+
+| 字段 | 含义 | 默认值 |
+| --- | --- | --- |
+| `enabled` | 启用原生 TypeScript 类型检查，需要启用 `js` 语言 | `false` |
+| `command` | 编译器启动参数列表，例如 `["npx", "--no-install", "tsc"]` | 先找仓根的 `node_modules/.bin/tsc`，再找 PATH 中的 `tsc` |
+| `project` | 传给 `tsc -p` 的仓内相对路径 | `"tsconfig.json"` |
+| `gates` | 运行类型检查的关卡 | `["hook", "commit", "ci"]` |
+| `timeout` | 单次编译器进程的最长秒数 | `60` |
+
+编译器使用 `--noEmit --pretty false`，将增量缓存定向到运行后清除的临时目录。源码诊断用 `tsc:TS2322` 等规则名，基线按规则名、仓内路径和去掉首尾空白的源码行计数。收工检查将新增诊断限定在本轮改动文件，提交和 CI 检查完整项目。使用 `vibe-engine baseline --rule tsc:` 记录该检查器的存量，使用 `vibe-engine doctor` 核对编译器和基线版本。
+
 ## `[shellcheck]`
 
 | 字段 | 含义 | 默认值 |

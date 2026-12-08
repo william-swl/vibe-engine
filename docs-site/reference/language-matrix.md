@@ -16,8 +16,8 @@
 | **Docstring 识别（`docstrings`）** | 模块/类/函数体顶部的原生 AST 字符串常量 | 紧跟第 1 行 shebang（或第 1 行起）的连续头部注释块（`allow`/`public` 均放行，`ban` 拦截） | 独立占行且紧贴代码声明的 `/** */` JSDoc（`public` 模式仅放行紧贴 `export` 的 JSDoc） |
 | **通用 Linter 集成** | **Ruff**（`ruff:*`），默认 `F`、`E9`、`B`、`PLE`；检测到 pytest 时加选定 `PT`，`strict` 档加整个 `PT`；`strict` 或首次接入 Mypy 时加 `ANN001`/`ANN201` | **ShellCheck**（`shellcheck:SC*`），遵守项目 `.shellcheckrc`，支持 `[shellcheck].enable` 开启可选检查；**`.zsh` 跳过 ShellCheck** | **不接 ESLint / Biome**（如需运行请通过 `[[command]]`；`init` / `commands` 可自动探测复用项目已有 ESLint） |
 | **自动修复 `vibe-engine fix`** | **支持**：`ruff check --fix --no-unsafe-fixes` | **支持**：`shellcheck -f diff \| git apply`（非 Git 用 `patch`） | **不支持**（均属非自动修复规则） |
-| **类型检查** | **原生 `[mypy]`**（`mypy:*` 进基线、只拦新增、支持 `[[guidance]]`） | 无 | 通过 `[[command]]` 跑 `tsc --noEmit`（整体通过或失败，不进基线） |
-| **内置预设（`preset:*`）** | `preset:python-test-integrity` / `preset:test-integrity`（禁 `pytest.mark.skip`、`pytest.mark.xfail`） | 无内置预设 | `preset:js-test-integrity` / `preset:test-integrity`（禁 `it/test/describe` 的 `.skip` 与 `.only`）<br>`preset:js-debugging`（禁 `debugger` 与空 `catch`）<br>`preset:js-explicit-any`（禁 TS `as any`） |
+| **类型检查** | **原生 `[mypy]`**（`mypy:*` 进基线、只拦新增、支持 `[[guidance]]`） | 无 | **原生 `[tsc]`**（`tsc:TS*` 按行进基线、只拦新增、支持 `[[guidance]]`） |
+| **内置预设（`preset:*`）** | `preset:python-test-integrity` / `preset:test-integrity`（禁 `pytest.mark.skip`、`pytest.mark.xfail`） | 无内置预设 | `preset:js-test-integrity` / `preset:test-integrity`（禁 `it/test/describe` 的 `.skip` 与 `.only`）<br>`preset:js-debugging`（禁 `debugger`、空 `catch` 块和空 `.catch()` 回调）<br>`preset:js-explicit-any`（禁 TS `as any`） |
 | **提交快照隔离注意事项** | 自动设 `PYTHONPATH` 指向快照；symlink 复用 `.venv`；Mypy 禁用持久缓存 | 保留执行权限；快照无 `.git` | symlink 复用 `node_modules`；Monorepo 工作区包有未暂存改动时打印警告；勿在 `commit` 跑 `npm ci` |
 
 需要逐项看代码实例与详细原理，请跳转对应核心概念页：

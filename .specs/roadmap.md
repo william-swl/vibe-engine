@@ -12,7 +12,7 @@
 
 ## 技术栈
 
-Python 3.9+、Git、TOML、Ruff、ShellCheck、ast-grep、可选 Mypy、pytest、MkDocs 和 GitHub Actions。
+Python 3.9+、Git、TOML、Ruff、ShellCheck、ast-grep、可选 Mypy 和 TypeScript 编译器、pytest、MkDocs 和 GitHub Actions。
 
 ## 里程碑
 
@@ -20,6 +20,9 @@ Python 3.9+、Git、TOML、Ruff、ShellCheck、ast-grep、可选 Mypy、pytest�
 - [x] 让普通收工尽快反馈。本仓 `init-cli-dispatch` 检查非交互初始化的分发和副作用。完整初始化、检查器、报告、架构与卸载流程由提交和 CI 验证。编辑和收工保持冻结路径、规则放宽、新增违规和基线保护。共享 `config.py` 及集成脚本仍触发其覆盖的完整流程。
 - [x] 在 Git 提交自动补齐功能验证。可重复的仓内检查可配置 `defer_to_commit = true`。部分暂存时执行导出的暂存内容。同一 HEAD、暂存树、命令和文件内容的成功记录可复用。候选内容变动后对应命令重新执行，CI 执行实际检查。
 - [x] 在隔离 FitPL 副本验证普通交付和测试完整性规则。把阶段安排及按改动检查作为仓库配置启用。
+- [x] 首次接入默认最多两页，完整向导可随时打开。团队新克隆可快速激活本地钩子，保留配置和基线。
+- [x] 自动接入的 pytest 默认启用本地选测，CI 跑全套。试跑超过 5 秒的命令移出收工关卡。
+- [x] TypeScript 原生检查支持按源码行记存量，提交使用暂存快照，增量缓存留在临时目录。JS 调试预设覆盖空 Promise 拒绝回调。
 
 ## 开发减负验证
 

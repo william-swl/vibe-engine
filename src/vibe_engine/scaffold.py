@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__, baseline, codex_status, detect, development_plans, engine_dir, install_state, onboarding
 from . import agents as agents_mod
-from .checks import mypy
+from .checks import mypy, tsc
 from .config import BASELINE_NAME, CONFIG_NAME, Config, ConfigError, load_config, parse_config
 from .files import discover, git, write_atomic
 
@@ -534,5 +534,7 @@ def record_existing_baseline(root: Path) -> str:
         raise ConfigError(f"没有记录基线，已生成的接入文件已保留。检查器出错：{details}。修复后重新运行 `vibe-engine init --baseline`。")
     entries = baseline.count(collected.violations)
     version = mypy.version(config) if config.mypy.enabled else None
-    baseline.save(root, entries, config.languages, config.shared_digests, config.shared_rule_names, mypy_version=version)
+    tsc_version = tsc.version(config) if config.tsc.enabled else None
+    baseline.save(root, entries, config.languages, config.shared_digests, config.shared_rule_names,
+                  mypy_version=version, tsc_version=tsc_version)
     return f"基线已写入：{sum(entries.values())} 处存量违规。"

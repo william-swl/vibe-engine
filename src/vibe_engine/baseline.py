@@ -77,6 +77,7 @@ def save(
     shared_rules: dict[str, list[str]] | None = None,
     *,
     mypy_version: str | None = None,
+    tsc_version: str | None = None,
 ) -> None:
     nested: dict = {}
     for (rule, path, fingerprint), count in sorted(entries.items()):
@@ -88,9 +89,9 @@ def save(
         previous = recorded_tools(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, UnicodeError):
         previous = {}
-    recorded_mypy = mypy_version or previous.get("mypy")
-    if recorded_mypy:
-        tools["mypy"] = recorded_mypy
+    for name, version in (("mypy", mypy_version), ("tsc", tsc_version)):
+        if recorded := version or previous.get(name):
+            tools[name] = recorded
     document = {"version": 1, "tools": tools, "entries": nested}
     if shared_rules:
         document["shared_rules"] = shared_rules

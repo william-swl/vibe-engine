@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, agents, astgrep, baseline, codex_status, events, freeze, onboarding
-from .checks import mypy
+from .checks import mypy, tsc
 from .config import BASELINE_NAME, Config, shared_path
 from .files import discover, git
 
@@ -42,18 +42,6 @@ def skill_checks(config: Config) -> list[dict]:
                 status = "ready" if copy.read_bytes() == (TEMPLATES / template_skill(name)).read_bytes() else "stale"
             found.append({"agent": agent, "skill": name, "path": relative, "status": status})
     return found
-
-
-def _tasks(config: Config, *, has_baseline: bool, python_files: bool) -> list[onboarding.Task]:
-    from . import detect
-
-    return [
-        task for task in onboarding.tasks(config, has_baseline=has_baseline, python_files=python_files)
-        if task.command != "vibe-engine commands" or any(
-            item.name != "mypy" and detect.configured_command(config, item) is None
-            for item in detect.candidates(config.root)
-        )
-    ]
 
 
 def _item(level: str, title: str, detail: str = "", command: str = "") -> dict[str, str]:
@@ -215,21 +203,25 @@ def _workflow_status(config: Config) -> dict:
             "claude_edit": prepare, "codex_edit": False, "pre_push": push}
 
 
-def _mypy_version_notes(root: Path, tools: list[dict[str, str]], has_baseline: bool) -> list[str]:
-    current_mypy = next((tool["version"] for tool in tools if tool["name"] == "mypy"), "")
-    if not current_mypy or not has_baseline:
+def _type_version_notes(root: Path, tools: list[dict[str, str]], has_baseline: bool) -> list[str]:
+    if not has_baseline:
         return []
     try:
-        recorded_mypy = baseline.recorded_tools((root / BASELINE_NAME).read_text(encoding="utf-8")).get("mypy")
+        recorded = baseline.recorded_tools((root / BASELINE_NAME).read_text(encoding="utf-8"))
     except (OSError, UnicodeError):
         return []
-    if isinstance(recorded_mypy, str) and recorded_mypy and recorded_mypy != current_mypy:
-        note = (
-            f"Mypy 版本已变化：基线记录为 {recorded_mypy}，当前为 {current_mypy}。"
-            "请核对诊断变化，确认是存量后运行 `vibe-engine baseline --rule mypy:`。"
+    labels = {"mypy": "Mypy", "tsc": "TypeScript"}
+    notes = []
+    for tool in tools:
+        name, version = tool["name"], tool["version"]
+        previous = recorded.get(name)
+        if name not in labels or not version or not isinstance(previous, str) or not previous or previous == version:
+            continue
+        notes.append(
+            f"{labels[name]} 版本已变化：基线记录为 {previous}，当前为 {version}。"
+            f"请核对诊断变化，确认是存量后运行 `vibe-engine baseline --rule {name}:`。"
         )
-        return [note]
-    return []
+    return notes
 
 
 def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: list[dict] | None = None) -> dict:
@@ -251,9 +243,9 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
         codex_notes.append(_item("warning", "本机保留的事件中没有 Codex 收工钩子的运行记录。"))
     skills = skill_checks(config)
     warnings = [*missing_references(config), *feature_map_problems(config), *shared_warnings(config), *expired_freezes(config), *_stale_skill_notes(skills)]
-    tasks = _tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")))
+    tasks = onboarding.tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")))
     tools = tool_checks(config, counts)
-    warnings.extend(_mypy_version_notes(config.root, tools, stored is not None))
+    warnings.extend(_type_version_notes(config.root, tools, stored is not None))
     warnings.extend(onboarding.ci_branch_warnings(config))
     missing = [item for item in tools if item["status"] == "missing"]
     commit = commit_gate(config.root)
@@ -406,11 +398,16 @@ def tool_checks(config: Config, counts: dict[str, int]) -> list[dict[str, str]]:
             detail = f"{name}：{'需要' if needs[name] else '没有文件需要'}，安装方式 `pip install {package}`"
         status = "ready" if installed else ("missing" if needs[name] else "unused")
         found.append({"name": name, "status": status, "detail": _redact_home(detail), "version": version or "", "where": _redact_home(str(location)) if location else ""})
-    if config.mypy.enabled:
-        version = mypy.version(config)
-        invocation = shlex.join(mypy.command(config))
-        detail = f"Mypy {version}（{invocation}）" if version else f"Mypy 缺失或无法运行（{invocation}）。请在项目环境安装 Mypy，或设置 [mypy].command。"
-        found.append({"name": "mypy", "status": "ready" if version else "missing", "detail": _redact_home(detail), "version": version or "", "where": _redact_home(invocation)})
+    checkers = (("mypy", "Mypy", config.mypy.enabled, mypy), ("tsc", "TypeScript", config.tsc.enabled, tsc))
+    for name, label, enabled, checker in checkers:
+        if not enabled:
+            continue
+        version = checker.version(config)
+        invocation = shlex.join(checker.command(config))
+        detail = (f"{label} {version}（{invocation}）" if version else
+                  f"{label} 缺失或无法运行（{invocation}）。请在项目环境安装 {label}，或设置 [{name}].command。")
+        found.append({"name": name, "status": "ready" if version else "missing", "detail": _redact_home(detail),
+                      "version": version or "", "where": _redact_home(invocation)})
     return found
 
 

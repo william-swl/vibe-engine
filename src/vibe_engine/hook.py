@@ -26,7 +26,7 @@ from . import (
     touch,
 )
 from .config import BASELINE_NAME, CONFIG_NAME, Config, ConfigError, find_root, load_config
-from .guard import LINTER_CONFIGS, _may_grow, _totals
+from .guard import _may_grow, _totals, tool_config
 from .languages.python import SYNTAX_RULES
 from .model import Violation
 from .runner import Result, run_check, run_files
@@ -631,7 +631,7 @@ def _stop_policy(
     root: Path, config: Config, before: Config | None, changed: set[str] | None
 ) -> tuple[list[Violation], set[str], str]:
     frozen_paths = changed if changed is not None else set(touch.dirty(root) or {})
-    linter_paths = sorted(path for path in frozen_paths if Path(path).name in LINTER_CONFIGS)
+    linter_paths = sorted(path for path in frozen_paths if tool_config(path, before, config))
     linter_note = (
         f"本轮改了工具配置 {'、'.join(linter_paths)}，请评审其对检查范围和严格度的影响。"
         if linter_paths else ""
@@ -644,7 +644,7 @@ def _stop_policy(
 
 def _run_stop_checks(config: Config, changed: set[str] | None, editable: set[str]) -> Result:
     if config.hook_autofix and editable:
-        fixes = run_check(config, "hook", with_commands=False, only=editable, with_mypy=False).new
+        fixes = run_check(config, "hook", with_commands=False, only=editable, with_mypy=False, with_tsc=False).new
         fixing.apply(config, fixes, paths=sorted(editable))
     return run_check(config, "hook", only=changed)
 

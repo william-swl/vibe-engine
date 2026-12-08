@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from . import baseline, evidence, pytest_batch, pytest_selection, rules_verify
 from .architecture import ImportGraph
-from .checks import doclinks, mypy
+from .checks import doclinks, mypy, tsc
 from .checks.shared import COMMENT_BAN
 from .config import CONFIG_NAME, IMPORT_CYCLE, Command, Config, Guidance, under
 from .files import discover, python_stubs
@@ -87,7 +87,7 @@ def _with_guidance(violations: list[Violation], guidance: tuple[Guidance, ...]) 
 
 def collect_full(
     config: Config, restrict: set[str] | None = None, *, with_mypy: bool = True, staged: bool = False,
-    with_cycles: bool = True, graph_only: bool = False,
+    with_cycles: bool = True, graph_only: bool = False, with_tsc: bool = True,
 ) -> Collected:
     discovered = discover(config)
     if graph_only:
@@ -108,19 +108,9 @@ def collect_full(
         files.update(discovered[name])
     if graph is not None and not graph_only:
         violations += graph.violations()
-    if config.mypy.enabled and with_mypy and restrict is None and not graph_only:
-        type_files = {path for path in (*discovered["python"], *python_stubs(config)) if config.mypy.covers(path)}
-        files.update(type_files)
-        typed, error, type_notices = mypy.check(config, type_files, _shell_env(config.root, snapshot_env(config) if staged else None), staged)
-        violations += typed
-        notices += type_notices
-        if error:
-            errors.append(error)
-    if config.docs.enabled and restrict is None and not graph_only:
-        links, docs_errors, docs_files = doclinks.check(config)
-        violations += links
-        errors += docs_errors
-        files.update(docs_files)
+    collected = Collected(violations, errors, notices, files, graph)
+    if restrict is None and not graph_only:
+        _project_checks(config, discovered, collected, staged, with_mypy, with_tsc)
     if config.comment_exclude:
         violations = [
             violation
@@ -128,7 +118,34 @@ def collect_full(
             if not (violation.rule == COMMENT_BAN and any(under(violation.path, prefix) for prefix in config.comment_exclude))
         ]
     violations.sort(key=lambda violation: (violation.path, violation.line, violation.rule))
-    return Collected(_with_guidance(violations, config.guidance), errors, notices, files, graph)
+    collected.violations = _with_guidance(violations, config.guidance)
+    return collected
+
+
+def _project_checks(
+    config: Config, discovered: dict[str, list[str]], collected: Collected, staged: bool, with_mypy: bool, with_tsc: bool,
+) -> None:
+    check_mypy = config.mypy.enabled and with_mypy
+    check_tsc = config.tsc.enabled and with_tsc
+    env = _shell_env(config.root, snapshot_env(config) if staged else None) if check_mypy or check_tsc else {}
+    if check_mypy:
+        type_files = {path for path in (*discovered["python"], *python_stubs(config)) if config.mypy.covers(path)}
+        collected.files.update(type_files)
+        typed, mypy_error, type_notices = mypy.check(config, type_files, env, staged)
+        collected.violations.extend(typed)
+        collected.notices.extend(type_notices)
+        if mypy_error:
+            collected.errors.append(mypy_error)
+    if check_tsc:
+        typed, tsc_error = tsc.check(config, set(discovered["js"]), env)
+        collected.violations.extend(typed)
+        if tsc_error:
+            collected.errors.append(tsc_error)
+    if config.docs.enabled:
+        links, docs_errors, docs_files = doclinks.check(config)
+        collected.violations.extend(links)
+        collected.errors.extend(docs_errors)
+        collected.files.update(docs_files)
 
 
 def collect(config: Config) -> tuple[list[Violation], list[str], set[str]]:
@@ -393,6 +410,7 @@ def run_check(
     with_mypy: bool | None = None,
     command_paths: set[str] | None = None,
     *,
+    with_tsc: bool = True,
     record_evidence: bool = True,
     pytest_paths: set[str] | None = None,
     commit_tree: str | None = None,
@@ -403,11 +421,12 @@ def run_check(
     if gate == "hook" and only is not None:
         run_mypy = run_mypy and any(path.endswith((".py", ".pyi")) for path in only)
     run_cycles = gate != "hook"
-    collected = collect_full(checked, with_mypy=run_mypy, staged=source is not None, with_cycles=run_cycles)
+    run_tsc = with_tsc and (gate is None or gate in checked.tsc.gates) and (gate != "hook" or tsc.affected(checked, only))
+    collected = collect_full(checked, with_mypy=run_mypy, staged=source is not None, with_cycles=run_cycles, with_tsc=run_tsc)
     stored = baseline.load(checked.root)
     base = stored if stored is not None else Counter()
-    held = Counter({key: count for key, count in base.items() if
-                    (not run_mypy and key[0].startswith(mypy.PREFIX)) or (not run_cycles and key[0] == IMPORT_CYCLE)})
+    skipped = {rule for run, rule in ((run_mypy, mypy.PREFIX), (run_tsc, tsc.PREFIX), (run_cycles, IMPORT_CYCLE)) if not run}
+    held = Counter({key: count for key, count in base.items() if key[0].startswith(tuple(skipped))})
     comparison = baseline.compare(collected.violations, base - held, collected.files)
     comparison.allowed.update(held)
     rewrote = False

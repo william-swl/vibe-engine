@@ -371,3 +371,22 @@ date = "2026-12-08"
 what = "command:uninstall-flow 关卡减少"
 why = "卸载与恢复流程在提交和 CI 验证，共享 CLI 改动可先完成收工。"
 date = "2026-12-08"
+
+[[command]]
+name = "tsc-flow"
+feature = "TypeScript 类型检查"
+run = "sh scripts/run-tests.sh tests/test_tsc.py"
+gates = ["commit", "ci"]
+pytest_batch = "tests-ci"
+timeout = 60
+files = ["src/vibe_engine/checks/tsc.py", "src/vibe_engine/config.py", "src/vibe_engine/runner.py", "src/vibe_engine/cli.py", "src/vibe_engine/baseline.py", "src/vibe_engine/guard.py", "src/vibe_engine/loosening.py", "src/vibe_engine/doctor.py", "src/vibe_engine/detect.py", "src/vibe_engine/init_wizard.py", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/staged.py", "src/vibe_engine/jsresolve.py", "docs-site/reference/engine-toml.md", "scripts/run-tests.sh", "tests/test_tsc.py"]
+verify = true
+
+[[command]]
+name = "js-debugging-flow"
+feature = "JS / TS 调试预设"
+run = "sh scripts/run-tests.sh tests/test_shared_rules.py -k test_js_debugging_preset_only_flags_empty_promise_handlers"
+gates = ["hook", "commit", "ci"]
+timeout = 60
+files = ["src/vibe_engine/presets/js-debugging.toml", "src/vibe_engine/languages/js.py", "src/vibe_engine/astgrep.py", "tests/test_shared_rules.py", "docs-site/guides/shared-rules.md"]
+verify = true

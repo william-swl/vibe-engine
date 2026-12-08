@@ -33,6 +33,35 @@ def test_preset_examples_all_prove_their_rules(repo: Repo) -> None:
     assert rules_verify.unproven(config) == []
 
 
+@pytest.mark.parametrize("extension", ["js", "ts"])
+def test_js_debugging_preset_only_flags_empty_promise_handlers(repo: Repo, extension: str) -> None:
+    repo.configure('extends = ["preset:js-debugging"]\n' + JS)
+    repo.write(f"web/a.{extension}", """\
+        promise.catch(() => {});
+        promise.catch(error => {});
+        promise.catch((error) => {});
+        promise.catch(function() {});
+        promise.catch(function(error) {});
+        promise.catch(function onFailure(error) {});
+        promise.catch(() => fallback);
+        promise.catch(error => { log(error); });
+        promise.catch(function(error) { throw error; });
+        promise.catch(function onFailure(error) { recover(error); });
+        promise.catch(onFailure);
+        promise.then(() => {});
+    """)
+    assert cli(repo, "rules", "verify") == 0
+    found = run_check(load_config(repo.root), "ci").violations
+    assert [(item.line, item.rule) for item in found] == [
+        (1, "banned:empty-promise-catch-arrow"),
+        (2, "banned:empty-promise-catch-arrow"),
+        (3, "banned:empty-promise-catch-arrow"),
+        (4, "banned:empty-promise-catch-function"),
+        (5, "banned:empty-promise-catch-function"),
+        (6, "banned:empty-promise-catch-named-function"),
+    ]
+
+
 def test_inherited_rules_for_a_language_that_is_off_are_dropped_silently(repo: Repo) -> None:
     repo.configure('extends = ["preset:test-integrity"]\nlanguages = ["python"]\n' + NO_RUFF)
     config = load_config(repo.root)

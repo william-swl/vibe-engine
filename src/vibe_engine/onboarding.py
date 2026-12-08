@@ -237,9 +237,12 @@ def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci:
         found.append(Task("接入 GitHub Actions（可选）", "vibe-engine init"))
     candidates = detect.candidates(root)
     commands = {command.name for command in config.commands}
-    if any(item.name != "mypy" and item.name not in config.init_skip_commands and not detect.configured_command(config, item)
+    if any(item.name != "mypy" and detect.suggested(config, item) and not detect.configured_command(config, item)
            for item in candidates):
         found.append(Task("检查并接入已有测试或类型检查命令", "vibe-engine commands"))
+    typecheck = next((candidate for candidate in candidates if candidate.name == "typecheck"), None)
+    if not config.tsc.enabled and detect.native_tsc_available(config) and not detect.has_custom_typecheck(config, typecheck):
+        found.append(Task("接入 TypeScript 按行基线（可选）", "vibe-engine init --advanced"))
     if config.mypy.enabled and config.ruff_enabled and config.ruff_select is not None and not signature_checks_enabled(config):
         found.append(Task('按需启用函数签名类型检查，在 [ruff].extend_select 加入 "ANN001"、"ANN201"（可选）'))
     if python_files and not config.mypy.enabled and "mypy" not in commands:

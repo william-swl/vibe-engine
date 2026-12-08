@@ -140,6 +140,7 @@ def _flags(before: Config, after: Config) -> list[str]:
         ("rules.import_cycles", before.import_cycles, after.import_cycles),
         ("ruff.enabled", before.ruff_enabled, after.ruff_enabled),
         ("mypy.enabled", before.mypy.enabled, after.mypy.enabled),
+        ("tsc.enabled", before.tsc.enabled, after.tsc.enabled),
         ("docs.enabled", before.docs.enabled, after.docs.enabled),
         ("git_workflow", before.git_workflow.mode != "off", after.git_workflow.mode != "off"),
         ("shellcheck.enabled", before.shellcheck_enabled, after.shellcheck_enabled),
@@ -187,12 +188,25 @@ def _scope(before: Config, after: Config) -> list[str]:
         if not set(before.mypy.gates) <= set(after.mypy.gates):
             found.append("mypy.gates 关卡减少")
         found += [f"mypy.targets 不再覆盖 {target}" for target in before.mypy.targets if not after.mypy.covers(target)]
+    found += _tsc_scope(before, after)
     if before.docs.enabled and after.docs.enabled:
         if before.docs.absolute == "ban" and after.docs.absolute != "ban":
             found.append("docs.absolute 放宽为 resolve")
         found += [f"docs.paths 不再覆盖 {prefix}" for prefix in before.docs.paths if not _covers(after.docs.paths, prefix)]
         found += _added(before.docs.exclude, after.docs.exclude, "docs.exclude")
     return found
+
+
+def _tsc_scope(before: Config, after: Config) -> list[str]:
+    if not (before.tsc.enabled and after.tsc.enabled):
+        return []
+    rules = (
+        ("tsc.command 更换命令", before.tsc.command != after.tsc.command),
+        ("tsc.project 更换项目", before.tsc.project != after.tsc.project),
+        ("tsc.timeout 缩短", after.tsc.timeout < before.tsc.timeout),
+        ("tsc.gates 关卡减少", not set(before.tsc.gates) <= set(after.tsc.gates)),
+    )
+    return [text for text, changed in rules if changed]
 
 
 def _frozen(before: Config, after: Config) -> list[str]:

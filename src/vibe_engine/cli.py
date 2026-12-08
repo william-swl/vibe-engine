@@ -37,7 +37,7 @@ from . import (
     webreport,
     worktree_deps,
 )
-from .checks import mypy
+from .checks import mypy, tsc
 from .config import (
     BASELINE_NAME,
     CONFIG_NAME,
@@ -137,14 +137,16 @@ def _write_baseline(args: argparse.Namespace, root: Path) -> int:
             file=sys.stderr,
         )
         return 1
-    records_mypy = not args.rule or any(
-        mypy.PREFIX.startswith(prefix) or prefix.startswith(mypy.PREFIX) for prefix in args.rule
-    )
-    mypy_version = mypy.version(config) if config.mypy.enabled and records_mypy else None
+    def records(prefix: str) -> bool:
+        return not args.rule or any(prefix.startswith(rule) or rule.startswith(prefix) for rule in args.rule)
+
+    mypy_version = mypy.version(config) if config.mypy.enabled and records(mypy.PREFIX) else None
+    tsc_version = tsc.version(config) if config.tsc.enabled and records(tsc.PREFIX) else None
     recorded = install_state.InstallState.load(root)
     track = recorded is not None and (BASELINE_NAME in recorded.changes or not (root / BASELINE_NAME).exists())
     with recorded.track(BASELINE_NAME) if recorded and track else nullcontext():
-        baseline.save(root, entries, config.languages, config.shared_digests, config.shared_rule_names, mypy_version=mypy_version)
+        baseline.save(root, entries, config.languages, config.shared_digests, config.shared_rule_names,
+                      mypy_version=mypy_version, tsc_version=tsc_version)
     print(f"基线已写入 {BASELINE_NAME}：共 {sum(entries.values())} 处存量违规。")
     return 0
 
@@ -392,7 +394,7 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
         print("已取消接入。")
         return 130
     run_commands = not args.no_commands
-    pending = [item.run for item in candidates.values() if item.name not in (*planned.init_skip_commands, "mypy")
+    pending = [item.run for item in candidates.values() if item.name != "mypy" and detect.suggested(planned, item)
                and detect.configured_command(planned, item) is None]
     runs = list(dict.fromkeys([*(item.run for item in planned.commands), *pending]))
     if interactive and run_commands and runs:

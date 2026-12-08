@@ -32,7 +32,7 @@ extends = ["preset:test-integrity", "rules/shared.toml"]
 | `preset:test-integrity` | Python、JS / TS | 合并版测试完整性预设，同时包含 `preset:python-test-integrity` 与 `preset:js-test-integrity` 的全部规则 |
 | `preset:python-test-integrity` | Python | `banned:pytest.mark.skip`（禁止跳过测试）、`banned:pytest.mark.xfail`（禁止标为预期失败悄悄放行） |
 | `preset:js-test-integrity` | JS / TS | `banned:it.skip` / `test.skip` / `describe.skip`（禁止跳过测试）、`banned:it.only` / `test.only` / `describe.only`（禁止 `.only` 导致其余用例不跑） |
-| `preset:js-debugging` | JS / TS | `banned:debugger`（禁止遗留调试断点）、`banned:empty-catch-binding` 与 `banned:empty-catch`（禁止空 `catch` 吞掉异常） |
+| `preset:js-debugging` | JS / TS | 禁止遗留 `debugger`、空 `catch` 块和空 Promise `.catch()` 回调 |
 | `preset:js-explicit-any` | TypeScript | `banned:as-any`（禁止 `$VALUE as any`，仅在 `.ts` / `.tsx` 文件中匹配） |
 
 *注：Shell 当前没有内置预设；如果 `extends` 中引用了本仓未启用语言的预设，对应规则会被静默跳过，不会报错。*
