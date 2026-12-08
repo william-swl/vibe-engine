@@ -52,6 +52,9 @@ def _command_lines(result: Result, *, compact: bool) -> list[str]:
     for command in result.commands:
         if command.selection:
             lines.append(command.selection)
+        if command.reused_evidence:
+            lines.append(f"命令 {command.name}：{command.output}")
+            continue
         if compact and command.ok:
             continue
         status = "通过" if command.ok else "超时" if command.timed_out else "失败"

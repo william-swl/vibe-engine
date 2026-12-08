@@ -89,7 +89,8 @@ CHANGED_DURING_RUN = "验证期间覆盖的文件变了，这次运行不算数�
 
 
 def write(
-    config: Config, command: Command, output: str, seconds: float, checked: str, record_to: Path | None = None
+    config: Config, command: Command, output: str, seconds: float, checked: str, record_to: Path | None = None,
+    *, commit_tree: str | None = None,
 ) -> None:
     home = (record_to or config.root).resolve()
     target = _target(home, command.name)
@@ -102,6 +103,8 @@ def write(
         "seconds": round(seconds, 1),
         "tail": output.strip().splitlines()[-TAIL:],
     }
+    if commit_tree is not None:
+        record["commit_tree"] = commit_tree
     content = (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     admin = engine_dir.managed_admin(home)
     if admin is None:
@@ -157,6 +160,7 @@ def settle(
     record_to: Path | None = None,
     *,
     record_evidence: bool = True,
+    commit_tree: str | None = None,
 ) -> str | None:
     home = record_to or config.root
     after = digest(config, command)
@@ -166,7 +170,7 @@ def settle(
         if not before:
             return no_coverage(command)
         if record_evidence:
-            write(config, command, output, seconds, before, home)
+            write(config, command, output, seconds, before, home, commit_tree=commit_tree)
         return None
     if record_evidence and not timed_out:
         _discard(home, command.name, before, after)
@@ -196,10 +200,20 @@ def load(root: Path, name: str) -> dict | None:
 
 def is_fresh(config: Config, command: Command) -> bool:
     record = load(config.root, command.name)
+    return _matches(config, command, record)
+
+
+def _matches(config: Config, command: Command, record: dict | None) -> bool:
     if not record or record.get("run") != command.run:
         return False
     current = digest(config, command)
     return bool(current) and record.get("digest") == current
+
+
+def reusable_commit(config: Config, command: Command, home: Path, tree: str) -> bool:
+    record = load(home, command.name)
+    return bool(record and record.get("commit_tree") == tree and record.get("head") == touch.head(home)
+                and _matches(config, command, record))
 
 
 def stale(config: Config, touched: set[str] | None, ran: set[str]) -> list[Command]:

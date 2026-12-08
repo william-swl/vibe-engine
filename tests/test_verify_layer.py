@@ -188,6 +188,73 @@ def test_ci_gate_runs_a_verify_command_even_without_the_ci_gate_listed(repo: Rep
     assert not result.ok and result.commands[0].name == "export"
 
 
+@pytest.mark.parametrize("gates", ['["hook", "commit", "ci"]', '["ci"]', '["commit"]'])
+def test_deferred_verification_requires_commit_and_ci_without_stop(repo: Repo, gates: str) -> None:
+    config = SLOW.replace('["commit", "ci"]', gates)
+    repo.configure(NO_RUFF + config + "defer_to_commit = true\n")
+    with pytest.raises(ConfigError, match="defer_to_commit"):
+        load_config(repo.root)
+
+
+def test_deferred_verification_runs_automatically_and_reuses_the_same_candidate(
+    repo: Repo, capsys: pytest.CaptureFixture[str],
+) -> None:
+    command = SLOW.replace("test -f out.txt", "grep -q good src/report/a.py && echo ran")
+    project(repo, command + "defer_to_commit = true\n")
+    hook.prompt(payload(repo, "deferred", "UserPromptSubmit"))
+    repo.write("src/report/a.py", "good\n")
+    repo.git("add", "src/report/a.py")
+    capsys.readouterr()
+    assert hook.stop(payload(repo, "deferred", "Stop")) == 0
+    assert evidence.load(repo.root, "export") is None
+    capsys.readouterr()
+    assert cli(repo, "verify", "--needed") == 0
+    assert capsys.readouterr().out.splitlines() == ["export（report export）：提交时自动验证"]
+    assert cli(repo, "verify", "export") == 0
+    repo.write("src/report/a.py", "unstaged\n")
+    capsys.readouterr()
+    assert cli(repo, "check", "--gate", "commit", "--format", "json") == 0
+    result = json.loads(capsys.readouterr().out)["summary"]["commands"][0]
+    assert result["output"] == "ran"
+    assert cli(repo, "check", "--gate", "commit", "--format", "json") == 0
+    result = json.loads(capsys.readouterr().out)["summary"]["commands"][0]
+    assert result["reused_evidence"]
+    assert cli(repo, "check", "--gate", "ci") == 1
+    repo.git("add", "src/report/a.py")
+    assert cli(repo, "check", "--gate", "commit") == 1
+    repo.write("src/report/a.py", "good = 2\n")
+    repo.git("add", "src/report/a.py")
+    capsys.readouterr()
+    assert cli(repo, "check", "--gate", "commit", "--format", "json") == 0
+    result = json.loads(capsys.readouterr().out)["summary"]["commands"][0]
+    assert not result["reused_evidence"]
+    assert result["output"] == "ran"
+
+
+def test_commit_retry_runs_failed_command_and_reuses_successful_sibling(
+    repo: Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    verified = SLOW.replace("test -f out.txt", "echo first")
+    flaky = SLOW.replace('name = "export"', 'name = "second"').replace(
+        'run = "test -f out.txt"', """run = 'test "$CHECK_RESULT" = ready'""",
+    )
+    project(repo, verified + "defer_to_commit = true\n" + flaky + "defer_to_commit = true\n")
+    repo.write("src/report/a.py", "x = 2\n")
+    repo.git("add", "src/report/a.py")
+    repo.write("src/report/a.py", "x = 3\n")
+    capsys.readouterr()
+    monkeypatch.setenv("CHECK_RESULT", "failed")
+    assert cli(repo, "check", "--gate", "commit", "--format", "json") == 1
+    first, second = json.loads(capsys.readouterr().out)["summary"]["commands"]
+    assert first["ok"] and not second["ok"]
+    assert evidence.load(repo.root, "second") is None
+    monkeypatch.setenv("CHECK_RESULT", "ready")
+    assert cli(repo, "check", "--gate", "commit", "--format", "json") == 0
+    first, second = json.loads(capsys.readouterr().out)["summary"]["commands"]
+    assert first["reused_evidence"] and not second["reused_evidence"]
+    assert evidence.load(repo.root, "second") is not None
+
+
 def test_verify_add_runs_the_command_first_and_registers_it(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure(NO_RUFF)
     repo.write("tool.py", "print(1)\n")

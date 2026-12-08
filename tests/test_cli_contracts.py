@@ -6,6 +6,7 @@ import sys
 
 import pytest
 from conftest import Repo
+
 from vibe_engine import events, init_wizard, rules_table, stats
 from vibe_engine.checks import shellcheck
 from vibe_engine.cli import main
@@ -14,6 +15,14 @@ from vibe_engine.config import BASELINE_NAME, load_config
 
 def cli(repo: Repo, *args: str) -> int:
     return main([*args, "--root", str(repo.root)])
+
+
+def test_init_dispatches_noninteractive_install(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.git("init", "-q")
+    assert cli(repo, "init", "--yes", "--no-commands", "--no-baseline", "--agents", "claude") == 0
+    assert (repo.root / "engine.toml").is_file()
+    assert (repo.root / ".githooks/pre-commit").is_file()
+    assert "跳过探测和执行仓库命令" in capsys.readouterr().out
 
 
 def test_wizard_empty_selection_survives_check_and_can_be_reenabled(

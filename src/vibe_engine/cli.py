@@ -84,7 +84,8 @@ def _check(args: argparse.Namespace) -> int:
             auto_pytest = any(command.selects_pytest and "commit" in command.gates for command in config.commands)
             changed = staged.command_paths(root, exported.tree) if use_paths or auto_pytest else None
             result = run_check(config, args.gate, source=exported.config, command_paths=changed if use_paths else None,
-                               pytest_paths=changed if changed is not None and CONFIG_NAME not in changed else None)
+                               pytest_paths=changed if changed is not None and CONFIG_NAME not in changed else None,
+                               commit_tree=exported.tree)
             if exported.config is not None:
                 result.notices.insert(0, exported.notice())
                 result.warnings += exported.warnings

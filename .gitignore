@@ -11,3 +11,5 @@ build/
 site/
 .DS_Store
 /.claude/settings.local.json
+# vibe-engine development_plans
+/.specs/plans/

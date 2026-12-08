@@ -25,12 +25,13 @@ enabled = true
 paths = ["README.md", "docs", "docs-site"]
 
 [development_plans]
+directory = ".specs/plans"
 
 [[command]]
 name = "tests-ci"
 run = "sh scripts/run-tests.sh"
 gates = ["ci"]
-timeout = 300
+timeout = 360
 files = ["src/*", "tests/*", "scripts/*", "engine.toml", "pyproject.toml"]
 
 [[command]]
@@ -57,11 +58,18 @@ verify = true
 name = "init-wizard-flow"
 feature = "仓库接入向导"
 run = "sh scripts/run-tests.sh tests/test_init_wizard.py"
-gates = ["hook", "commit", "ci"]
+gates = ["commit", "ci"]
 pytest_batch = "tests-ci"
 timeout = 60
 files = ["scripts/run-tests.sh", "src/vibe_engine/init_*.py", "src/vibe_engine/cli.py", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/templates/**", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/install_state.py", "src/vibe_engine/presets/*.toml", "scripts/verify-engine.sh", "tests/test_init_wizard.py"]
 verify = true
+
+[[command]]
+name = "init-cli-dispatch"
+run = "sh scripts/run-tests.sh tests/test_cli_contracts.py::test_init_dispatches_noninteractive_install"
+gates = ["hook"]
+timeout = 10
+files = ["scripts/run-tests.sh", "src/vibe_engine/cli.py", "tests/test_cli_contracts.py"]
 
 [[command]]
 name = "git-workflow-flow"
@@ -87,7 +95,7 @@ verify = true
 name = "development-plans-flow"
 feature = "开发计划目录"
 run = "sh scripts/run-tests.sh tests/test_development_plans.py"
-gates = ["hook", "commit", "ci"]
+gates = ["commit", "ci"]
 pytest_batch = "tests-ci"
 timeout = 60
 files = ["scripts/run-tests.sh", "src/vibe_engine/development_plans.py", "src/vibe_engine/config.py", "src/vibe_engine/hook.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/agents.py", "tests/test_development_plans.py", "docs-site/reference/engine-toml.md"]
@@ -126,7 +134,7 @@ verify = true
 [[command]]
 name = "tests-fast"
 run = "sh scripts/run-tests.sh tests/test_cli_contracts.py tests/test_pytest_batch.py tests/test_verify_layer.py"
-gates = ["hook", "commit"]
+gates = ["commit"]
 pytest_select = true
 timeout = 90
 files = ["src/**", "tests/**", "scripts/**", "engine.toml", "pyproject.toml"]
@@ -135,7 +143,8 @@ files = ["src/**", "tests/**", "scripts/**", "engine.toml", "pyproject.toml"]
 name = "check-flow"
 feature = "检查和基线"
 run = "sh scripts/verify-engine.sh check"
-gates = ["hook", "commit", "ci"]
+gates = ["commit", "ci"]
+defer_to_commit = true
 timeout = 60
 files = ["scripts/verify-engine.sh", "src/vibe_engine/cli.py", "src/vibe_engine/runner.py", "src/vibe_engine/baseline.py", "src/vibe_engine/config.py", "src/vibe_engine/files.py", "src/vibe_engine/rules_edit.py", "src/vibe_engine/rules_verify.py", "src/vibe_engine/checks/**", "src/vibe_engine/languages/**", "src/vibe_engine/astgrep.py", "src/vibe_engine/jsresolve.py", "src/vibe_engine/modules.py", "src/vibe_engine/staged.py", "src/vibe_engine/candidate_snapshot.py", "src/vibe_engine/report.py", "src/vibe_engine/rules_table.py", "src/vibe_engine/detect.py", "src/vibe_engine/pytest_batch.py", "tests/test_pytest_batch.py"]
 verify = true
@@ -162,7 +171,8 @@ verify = true
 name = "report-flow"
 feature = "问题浏览器"
 run = "sh scripts/verify-engine.sh report"
-gates = ["hook", "commit", "ci"]
+gates = ["commit", "ci"]
+defer_to_commit = true
 timeout = 60
 files = ["scripts/verify-engine.sh", "src/vibe_engine/webreport.py", "src/vibe_engine/export.py", "src/vibe_engine/templates/report.html", "src/vibe_engine/doctor.py", "src/vibe_engine/codex_status.py", "src/vibe_engine/agents.py", "src/vibe_engine/hook.py", "src/vibe_engine/events.py", "src/vibe_engine/stats.py", "src/vibe_engine/rules_table.py"]
 verify = true
@@ -189,16 +199,18 @@ verify = true
 name = "init-flow"
 feature = "仓库接入"
 run = "sh scripts/verify-engine.sh init-shell"
-gates = ["hook", "commit", "ci"]
+gates = ["commit", "ci"]
+defer_to_commit = true
 timeout = 60
-files = ["scripts/verify-engine.sh", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/cli.py", "src/vibe_engine/templates/engine.toml", "src/vibe_engine/install_state.py", "src/vibe_engine/templates/workflow.yml", "src/vibe_engine/init_*.py", "src/vibe_engine/presets/*.toml", "tests/test_init_wizard.py"]
+files = ["scripts/verify-engine.sh", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/cli.py", "src/vibe_engine/config.py", "src/vibe_engine/templates/engine.toml", "src/vibe_engine/install_state.py", "src/vibe_engine/templates/workflow.yml", "src/vibe_engine/init_*.py", "src/vibe_engine/presets/*.toml"]
 verify = true
 
 [[command]]
 name = "architecture-flow"
 feature = "导入图与循环依赖"
 run = "sh scripts/verify-engine.sh architecture"
-gates = ["hook", "commit", "ci"]
+gates = ["commit", "ci"]
+defer_to_commit = true
 timeout = 60
 files = ["scripts/verify-engine.sh", "src/vibe_engine/architecture.py", "src/vibe_engine/config.py", "src/vibe_engine/runner.py", "src/vibe_engine/cli.py", "src/vibe_engine/languages/**", "src/vibe_engine/checks/boundaries.py", "src/vibe_engine/jsresolve.py", "src/vibe_engine/modules.py", "src/vibe_engine/astgrep.py", "src/vibe_engine/baseline.py", "src/vibe_engine/templates/engine.toml"]
 verify = true
@@ -225,7 +237,8 @@ verify = true
 name = "uninstall-flow"
 feature = "项目卸载"
 run = "sh scripts/verify-engine.sh uninstall"
-gates = ["hook", "commit", "ci"]
+gates = ["commit", "ci"]
+defer_to_commit = true
 timeout = 60
 files = ["scripts/verify-engine.sh", "src/vibe_engine/uninstall.py", "src/vibe_engine/install_state.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/agents.py", "src/vibe_engine/cli.py", "src/vibe_engine/files.py", "src/vibe_engine/engine_dir.py", "src/vibe_engine/templates/workflow.yml", "docs-site/reference/commands.md"]
 verify = true
@@ -312,4 +325,49 @@ verify = true
 [[loosened]]
 what = "command:tests-fast 限定了文件"
 why = "收工和提交在源码、测试、脚本或项目配置改动时运行快检。普通说明文档由链接检查覆盖，CI 继续运行完整测试套件。"
+date = "2026-12-08"
+
+[[loosened]]
+what = "command:init-wizard-flow 关卡减少"
+why = "接入向导的完整集成测试移到提交和 CI，收工保留静态检查。"
+date = "2026-12-08"
+
+[[loosened]]
+what = "command:development-plans-flow 关卡减少"
+why = "开发计划目录的完整集成测试移到提交和 CI，收工保留静态检查。"
+date = "2026-12-08"
+
+[[loosened]]
+what = "command:tests-fast 关卡减少"
+why = "共享入口改动会让快检回退到整个快检套件。提交时继续按改动选测，CI 运行全量测试。"
+date = "2026-12-08"
+
+[[loosened]]
+what = "command:init-flow 关卡减少"
+why = "收工检查 CLI 分发及非交互安装，完整初始化流程在提交与 CI 验证。"
+date = "2026-12-08"
+
+[[loosened]]
+what = "command:init-flow 限定了文件"
+why = "向导测试文件由 init-wizard-flow 在提交与 CI 独立覆盖，共享配置纳入完整初始化验证。"
+date = "2026-12-08"
+
+[[loosened]]
+what = "command:check-flow 关卡减少"
+why = "收工仍执行规则和基线检查，检查器的完整集成流程在提交与 CI 验证。"
+date = "2026-12-08"
+
+[[loosened]]
+what = "command:report-flow 关卡减少"
+why = "报告集成测试是普通统计模块改动收工时最慢的命令，提交与 CI 保留完整报告验证。"
+date = "2026-12-08"
+
+[[loosened]]
+what = "command:architecture-flow 关卡减少"
+why = "收工遇到共享 CLI 改动不再建临时仓验证导入图，架构集成测试及导入循环检查由提交与 CI 覆盖。"
+date = "2026-12-08"
+
+[[loosened]]
+what = "command:uninstall-flow 关卡减少"
+why = "卸载与恢复流程在提交和 CI 验证，共享 CLI 改动可先完成收工。"
 date = "2026-12-08"

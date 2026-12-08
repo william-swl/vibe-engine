@@ -224,6 +224,7 @@ Agent 在会话开始时收到约定，并根据内容判断要写的文件是�
 | `files` | 影响 `hook` 的命令选择与 `verify` 的验证范围。启用 `git_workflow.changed_checks` 后也用于本地 `commit` 和交付关卡的命令选择。通配规则见 [功能验证](../guides/verification.md) | 无 |
 | `feature` | 对应的功能名称（用于 `docs/feature-map.md` 核对） | 无 |
 | `verify` | `true` 表示开启基于文件内容哈希的功能验证 | `false` |
+| `defer_to_commit` | 配合 `verify = true` 与 `gates = ["commit", "ci"]`，把收工的验证要求交给提交关卡。同一 HEAD 与暂存树的成功记录可用于本地重试 | `false` |
 | `pytest_batch` | 指向一个全量 pytest 命令的 `name` | 无 |
 | `pytest_select` | 本地按 Python 导入关系选择测试。可显式关闭，或为透传 pytest 参数的脚本启用 | 标准 pytest 套件自动识别 |
 

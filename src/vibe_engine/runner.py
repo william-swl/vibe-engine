@@ -34,6 +34,7 @@ class CommandResult:
     seconds: float = 0.0
     shared_from: str = ""
     selection: str = ""
+    reused_evidence: bool = False
 
 
 @dataclass
@@ -214,6 +215,7 @@ class _CommandRunner:
     home: Config | None
     env: dict[str, str] | None
     record_evidence: bool
+    commit_tree: str | None
 
     def _digest(self, command: Command) -> str:
         return evidence.digest(self.config, command) if command.verify else ""
@@ -233,13 +235,17 @@ class _CommandRunner:
         if command.verify and execution.conclusive:
             problem = evidence.settle(self.config, command, before, passed, execution.timed_out,
                                       execution.output, execution.seconds, self.home.root if self.home else None,
-                                      record_evidence=self.record_evidence)
+                                      record_evidence=self.record_evidence,
+                                      commit_tree=self.commit_tree if command.defer_to_commit else None)
             if problem:
                 passed = False
                 tail = f"{tail}\n{problem}".strip()
         return CommandResult(command.name, command.run, passed, tail, execution.timed_out, execution.seconds, shared_from)
 
     def run(self, command: Command, group: list[Command]) -> list[CommandResult]:
+        if (not group and command.defer_to_commit and self.commit_tree and self.home
+                and evidence.reusable_commit(self.config, command, self.home.root, self.commit_tree)):
+            return [CommandResult(command.name, command.run, True, "已复用同一暂存快照的验证记录。", reused_evidence=True)]
         before = self._digest(command)
         if not group:
             return [self._result(command, before, self._execute(command))]
@@ -322,12 +328,13 @@ def run_commands(
     *,
     record_evidence: bool = True,
     pytest_paths: set[str] | None = None,
+    commit_tree: str | None = None,
 ) -> list[CommandResult]:
     local_paths = pytest_paths if pytest_paths is not None else touched
     selected = (command for command in config.commands
                 if _selected(config, command, gate, local_paths if command.selects_pytest else touched))
 
-    runner = _CommandRunner(config, home, extra_env, record_evidence)
+    runner = _CommandRunner(config, home, extra_env, record_evidence, commit_tree)
     results: list[CommandResult] = []
     for name, commands in groupby(selected, key=lambda command: command.pytest_batch or command.name):
         block = list(commands)
@@ -388,6 +395,7 @@ def run_check(
     *,
     record_evidence: bool = True,
     pytest_paths: set[str] | None = None,
+    commit_tree: str | None = None,
 ) -> Result:
     started = time.monotonic()
     checked = source or config
@@ -418,7 +426,8 @@ def run_check(
     if command_paths is not None and CONFIG_NAME in command_paths:
         touched = None
     commands = run_commands(
-        checked, gate, touched, config, snapshot_env(checked) if source else None, record_evidence=record_evidence, pytest_paths=pytest_paths
+        checked, gate, touched, config, snapshot_env(checked) if source else None, record_evidence=record_evidence,
+        pytest_paths=pytest_paths, commit_tree=commit_tree,
     ) if with_commands else []
     return Result(
         gate=gate,

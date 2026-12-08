@@ -178,6 +178,7 @@ class Command:
     verify: bool = False
     pytest_batch: str = ""
     pytest_select: bool | None = None
+    defer_to_commit: bool = False
 
     @property
     def selects_pytest(self) -> bool:
@@ -189,7 +190,9 @@ class Command:
 
     @property
     def defers_hook_evidence(self) -> bool:
-        return bool(self.pytest_batch) and "hook" not in self.gates and {"commit", "ci"} <= set(self.gates)
+        return self.defer_to_commit or (
+            bool(self.pytest_batch) and "hook" not in self.gates and {"commit", "ci"} <= set(self.gates)
+        )
 
 
 @dataclass(frozen=True)
@@ -493,7 +496,8 @@ def _guidance(item: dict) -> Guidance:
 
 
 def _command(item: dict) -> Command:
-    _known(item, {"name", "run", "gates", "timeout", "files", "feature", "verify", "pytest_batch", "pytest_select"}, "[[command]]")
+    _known(item, {"name", "run", "gates", "timeout", "files", "feature", "verify", "pytest_batch", "pytest_select",
+                  "defer_to_commit"}, "[[command]]")
     name = _string(item, "name", "[[command]]")
     gates = _strings(item, "gates", DEFAULT_COMMAND_GATES, f"[[command]] {name}")
     unknown = sorted(set(gates) - set(GATES))
@@ -506,6 +510,9 @@ def _command(item: dict) -> Command:
     verify = _flag(item, "verify", False, f"[[command]] {name}")
     if verify and not files:
         raise ConfigError(f"[[command]] {name} 写了 verify = true，就必须写 files：说明改了哪些文件要重新验证")
+    deferred = _flag(item, "defer_to_commit", False, f"[[command]] {name}")
+    if deferred and (not verify or set(gates) != {"commit", "ci"}):
+        raise ConfigError(f'[[command]] {name} 的 defer_to_commit 需要 verify = true 与 gates = ["commit", "ci"]')
     feature = item.get("feature", "")
     if not isinstance(feature, str):
         raise ConfigError(f"[[command]] {name} 的 feature 必须是字符串")
@@ -519,6 +526,7 @@ def _command(item: dict) -> Command:
         verify=verify,
         pytest_select=_flag(item, "pytest_select", False, f"[[command]] {name}") if "pytest_select" in item else None,
         pytest_batch=_string(item, "pytest_batch", f"[[command]] {name}") if "pytest_batch" in item else "",
+        defer_to_commit=deferred,
     )
 
 

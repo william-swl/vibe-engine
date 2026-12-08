@@ -128,9 +128,12 @@ def needed(config: Config, paths: list[str] | None = None, *, verbose: bool = Fa
         if evidence.is_fresh(config, command):
             if verbose:
                 lines.append(f"{label}：已覆盖且有效")
+            continue
+        if command.defer_to_commit:
+            lines.append(f"{label}：提交时自动验证")
         else:
             lines.append(f"{label}：待验证 → vibe-engine verify {shlex.quote(command.name)}")
-            pending = True
+        pending = True
     if not pending:
         lines.append("当前改动没有待验证的功能命令。")
     return lines

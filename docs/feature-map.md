@@ -25,7 +25,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 收工钩子
 
-- 功能：agent 每轮结束时按改动选择快检，有新增违规就拦回去，并拦住未记录的规则放宽和缺少收工验证记录的功能改动。明确交由提交和 CI 验证的 pytest 子集不阻塞收工。本仓 `tests-fast` 按改动选测。只改 pytest 测试模块时运行该文件及静态依赖它的测试。只改 README 正文时跳过 pytest，仍检查文档链接。
+- 功能：agent 每轮结束时按改动选择快检，拦住新增违规、未记录的规则放宽和缺少收工验证记录的功能改动。配置为交由提交和 CI 验证的功能由 Git 提交关卡自动执行。冻结路径、规则与基线保护仍在收工时检查。本仓在提交时运行 `tests-fast`，按改动选测。只改 pytest 测试模块时运行该文件及静态依赖它的测试。只改 README 正文时跳过 pytest，仍检查文档链接。
 - 使用者怎么到达：agent 结束一轮时由 Claude Code 或 Codex 自动运行 `vibe-engine hook stop`。
 - 入口：`src/vibe_engine/hook.py`
 - 前置条件：仓库有 `engine.toml` 和基线。
@@ -85,6 +85,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 入口：`vibe-engine init`，实现位于 `src/vibe_engine/cli.py`。
 - 怎么运行：`sh scripts/verify-engine.sh init-shell`
 - 验证命令：`init-flow`
+- 关卡：收工运行 `init-cli-dispatch`，用 `tests/test_cli_contracts.py::test_init_dispatches_noninteractive_install` 检查 `init --no-commands` 分发、配置和提交钩子的安装。共享接入代码、配置和集成脚本改动会在提交触发完整 `init-flow`，CI 始终执行该流程。向导交互单独由 `init-wizard-flow` 覆盖。
 - 什么结果算通过：`init` 记录存量，完成诊断和首次检查。启用模板生成时，CI 默认固定本机版本，能提示重复工作流，并在显式覆盖时使用指定安装来源。已有 Mypy 配置的仓自动绑定，显式绑定可预览。
 - 证据：命令输出和 `.engine/evidence/init-flow-3016c292.json`。
 
@@ -94,6 +95,12 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 验证命令：`init-wizard-flow`。
 - 什么结果算通过：菜单能独立接入测试命令、调整文档路径、切换 Git 和开发计划策略，以及设置 Agent 检查和安装范围。重跑时沿用已有选择，保留用户设置和已有 CI。
 - 证据：`sh scripts/run-tests.sh tests/test_init_wizard.py` 的结果和对应验证记录。
+
+## 提交时功能验证
+
+- 入口：普通 `git commit` 调用 `vibe-engine check --gate commit`。
+- 验证命令：`tests-fast` 在相关改动的提交关卡运行，CI 通过 `tests-ci` 执行同一批回归测试，包括 `tests/test_verify_layer.py`。
+- 验收：标记 `defer_to_commit` 的命令由暂存快照驱动。工作区验证记录不能代替暂存验证。同一 HEAD 与暂存树的重试可复用已有成功记录，重新暂存改动后会再验，CI 始终实跑。
 
 ## 项目卸载
 
