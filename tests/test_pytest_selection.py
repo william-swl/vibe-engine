@@ -92,3 +92,27 @@ def test_dynamic_import_and_shared_fixture_stay_covered(repo: Repo, monkeypatch:
     repo.write("conftest.py", "from invoice import TOTAL as TOTAL\n")
     result, = run_commands(config, "hook", {"price.py"})
     assert not result.ok and not result.selection
+
+
+def test_scoped_quick_check_runs_changed_test_outside_fallback(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    _project(repo, monkeypatch)
+    repo.write("scripts/run-tests.sh", 'exec python3 -m pytest -q "$@"\n')
+    repo.configure(NO_RUFF + SUITE.replace("python3 -m pytest -x -q", "sh scripts/run-tests.sh tests/test_invoice.py") + "pytest_select = true\n")
+    repo.write("tests/conftest.py", "import subprocess\n")
+    repo.write("tests/__init__.py", "")
+    repo.write("tests/test_consumer.py", "from tests import test_other\ndef test_consumer():\n    assert callable(test_other.test_other)\n")
+    config = load_config(repo.root)
+    changed = {"tests/test_other.py"}
+    result, = run_commands(config, "hook", changed)
+    assert not result.ok and "pytest 选中 2/3" in result.selection
+    assert "tests/test_other.py::test_other" in result.output and "tests/test_consumer.py" in result.output
+    for mixed in ("price.py", "tests/conftest.py"):
+        result, = run_commands(config, "hook", changed | {mixed})
+        assert not result.ok and "pytest 选中 3/3" in result.selection
+    repo.write("tests/test_another_consumer.py", "from invoice import TOTAL\ndef test_consumer():\n    assert TOTAL == 4\n")
+    repo.write("tests/test_price.py", "from price import VALUE\ndef test_price():\n    assert VALUE == 3\n")
+    result, = run_commands(config, "hook", {"price.py"})
+    assert not result.ok and "pytest 选中 2/5" in result.selection
+    assert "tests/test_price.py::test_price" in result.output
+    result, = run_commands(config, "hook", {"tests/conftest.py"})
+    assert result.ok and not result.selection

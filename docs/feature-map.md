@@ -25,7 +25,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 收工钩子
 
-- 功能：agent 每轮结束时按改动选择快检，有新增违规就拦回去，并拦住未记录的规则放宽和缺少收工验证记录的功能改动。明确交由提交和 CI 验证的 pytest 子集不阻塞收工。本仓改 README 正文时仍检查文档链接，跳过通用 `tests-fast`。
+- 功能：agent 每轮结束时按改动选择快检，有新增违规就拦回去，并拦住未记录的规则放宽和缺少收工验证记录的功能改动。明确交由提交和 CI 验证的 pytest 子集不阻塞收工。本仓 `tests-fast` 按改动选测。只改 pytest 测试模块时运行该文件及静态依赖它的测试。只改 README 正文时跳过 pytest，仍检查文档链接。
 - 使用者怎么到达：agent 结束一轮时由 Claude Code 或 Codex 自动运行 `vibe-engine hook stop`。
 - 入口：`src/vibe_engine/hook.py`
 - 前置条件：仓库有 `engine.toml` 和基线。

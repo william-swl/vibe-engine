@@ -83,7 +83,43 @@ def _reverse_imports(config: Config, paths: list[str]) -> tuple[dict[str, set[st
     return reverse, opaque
 
 
-def impact(config: Config, touched: set[str]) -> SelectionPlan | None:
+def _test_module(path: str) -> bool:
+    name = Path(path).name
+    return (name.startswith("test_") and name.endswith(".py")) or name.endswith("_test.py")
+
+
+def _scoped_tests(config: Config, touched: set[str], fallback: tuple[str, ...]) -> SelectionPlan | None:
+    tests = {path for path in touched if _test_module(path)}
+    paths = python_inputs(config, (".py",))
+    if not set(fallback).issubset(paths):
+        return None
+    uncertain = SelectionPlan([], paths, paths) if tests else None
+    if any(Path(path).name in {*PYTEST_CONFIGS, "conftest.py", "__init__.py", "setup.py", "sitecustomize.py"} for path in touched):
+        return uncertain
+    sources = (touched - tests).intersection(paths)
+    if not tests and not sources:
+        return None
+    imports = _reverse_imports(config, paths)
+    if imports is None or not tests.issubset(paths):
+        return uncertain
+    reverse, opaque = imports
+    groups = [_dependents(reverse, path) for path in sorted(tests)]
+    additional: set[str] = set().union(*(_dependents(reverse, path) for path in sources))
+    if any(Path(path).name == "conftest.py" for group in [*groups, additional] for path in group):
+        return uncertain
+    if any(Path(path).name == "conftest.py" for path in opaque):
+        stems = {Path(path).stem for path in sources}
+        filenames = {name for stem in stems for name in (f"test_{stem}.py", f"{stem}_test.py")}
+        additional = {path for path in additional if Path(path).name in filenames}
+    if not tests and not any(_test_module(path) for path in additional):
+        return None
+    always = sorted(additional.union(fallback)) if touched != tests else []
+    return SelectionPlan([sorted(group) for group in groups], always, paths)
+
+
+def impact(config: Config, touched: set[str], fallback: tuple[str, ...] = ()) -> SelectionPlan | None:
+    if fallback:
+        return _scoped_tests(config, touched, fallback)
     if not touched or any(Path(path).suffix != ".py" or Path(path).name in {"__init__.py", "conftest.py", "setup.py", "sitecustomize.py"} for path in touched):
         return None
     paths = python_inputs(config, (".py",))

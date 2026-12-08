@@ -337,9 +337,11 @@ def run_commands(
                 results.extend(runner.run(command, []))
             continue
         members = [command for command in block if command is not suite]
+        fallback = pytest_batch.selectors(suite.run) if suite.selects_pytest else ()
         if (suite.selects_pytest and not members and local_paths and gate in ("hook", "commit")
-                and (plan := pytest_selection.impact(config, local_paths))):
-            results.append(runner.run_selected(suite, plan))
+                and (plan := pytest_selection.impact(config, local_paths, fallback))):
+            invocation = replace(suite, run=pytest_batch.INVOCATION) if fallback else suite
+            results.append(runner.run_selected(invocation, plan))
             continue
         executed = {result.name: result for result in runner.run(suite, members)}
         results.extend(executed[command.name] for command in block)
