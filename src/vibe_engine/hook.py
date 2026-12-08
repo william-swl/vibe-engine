@@ -14,6 +14,7 @@ from . import (
     agents,
     baseline,
     development_plans,
+    doctor,
     events,
     evidence,
     fixing,
@@ -389,8 +390,12 @@ def session_summary(config: Config) -> str:
         shown += 1
     if len(rows) > shown:
         lines.append(f"- 其余 {len(rows) - shown} 条规则：运行 `vibe-engine rules` 查看。")
+    reminder = ""
+    if (config.root / CONFIG_NAME).is_file() and doctor.commit_gate(config.root)["status"] == "inactive":
+        reminder = "\n本地 Git 提交钩子尚未激活，请运行 vibe-engine init --yes 激活。"
     text = "\n".join(lines)
-    return text if len(text) <= SESSION_LIMIT else text[: SESSION_LIMIT - 1] + "…"
+    budget = SESSION_LIMIT - len(reminder)
+    return (text if len(text) <= budget else text[: budget - 1] + "…") + reminder
 
 
 def session(raw: str) -> int:

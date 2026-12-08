@@ -341,8 +341,10 @@ def _init(args: argparse.Namespace) -> int:
     if args.dry_run:
         print("\n".join(scaffold.init(root, args.install_spec, args.force, names, args.profile, with_mypy=True, package=args.package, dry_run=True)))
         return 0
+    interactive = not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
     try:
-        return _run_init(args, root, names)
+        activated = _activate_clone(args, root, names, interactive)
+        return _run_init(args, root, names, interactive) if activated is None else activated
     except (EOFError, KeyboardInterrupt):
         print("\n已取消接入。", file=sys.stderr)
         return 130
@@ -373,15 +375,15 @@ def _confirm_installation(before: Config, after: Config, names: tuple[str, ...] 
     return input("应用以上安装变更？[y/N] ").strip().lower() in ("y", "yes")
 
 
-def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | None) -> int:
+def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | None, interactive: bool) -> int:
     path = root / CONFIG_NAME
     fresh = not path.is_file()
     text = scaffold.render_config(args.profile) if fresh else init_toml.read_config_text(path)
-    interactive = not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
     config = parse_config(text, root)
     candidates = {item.name: item for item in detect.candidates(root)}
     updated, auto_mypy, notes = init_wizard.select(
         text, config, candidates, fresh=fresh, interactive=interactive, explicit_mypy=args.with_mypy, agent_override=names,
+        advanced=args.advanced,
     )
     if not fresh and updated != text:
         updated = init_wizard.record_loosening(updated, config)
@@ -432,6 +434,22 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
     if result.ok and diagnostics["status"] == "ok" and not diagnostics["tasks"] and gates_ready:
         print("接入完整。")
     return 0 if result.ok else 1
+
+
+def _activate_clone(args: argparse.Namespace, root: Path, names: tuple[str, ...] | None, interactive: bool) -> int | None:
+    if args.advanced or args.with_mypy or args.force or args.install_spec:
+        return None
+    if not (root / CONFIG_NAME).is_file() or not (root / ".git").exists():
+        return None
+    if (root / install_state.STATE).is_file() and doctor.commit_gate(root)["active"]:
+        return None
+    if interactive and input("检测到本仓已接入 vibe-engine，仅激活本地 Git / Agent 钩子并诊断环境？[Y/n] ").strip().lower() not in ("", "y", "yes"):
+        return None
+    config = load_config(root)
+    lines = scaffold.activate_local(config, names)
+    diagnostics, ok = doctor.report(config)
+    print("\n".join([*lines, "", "环境诊断", *diagnostics]))
+    return 0 if ok else 1
 
 
 def _uninstall(args: argparse.Namespace) -> int:
@@ -551,8 +569,25 @@ def _positive_seconds(value: str) -> int:
     return seconds
 
 
+class _MainHelp(argparse.RawDescriptionHelpFormatter):
+    def add_argument(self, action: argparse.Action) -> None:
+        if action.dest != "command":
+            super().add_argument(action)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="vibe-engine", description="让每个仓都过同一套确定性检查")
+    parser = argparse.ArgumentParser(
+        prog="vibe-engine", description="让每个仓都过同一套确定性检查",
+        formatter_class=_MainHelp,
+        epilog=(
+            "日常使用\n  init, check, fix, verify, doctor\n\n"
+            "规则与基线\n  rule, rules, baseline, guard, feedback\n\n"
+            "报告与洞察\n  report, stats, graph, commands\n\n"
+            "工作流与维护\n  git, deps, install-hooks, uninstall\n\n"
+            "内部调用\n  hook\n\n"
+            "运行 vibe-engine <命令> --help 查看用法。"
+        ),
+    )
     parser.add_argument("--version", action="version", version=__version__)
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--root", help="仓库根目录（默认从当前目录向上找 engine.toml）")
@@ -561,7 +596,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help=f"每条候选命令的试跑时限（默认 {detect.VALIDATE_TIMEOUT} 秒）")
     verbose = argparse.ArgumentParser(add_help=False)
     verbose.add_argument("--verbose", action="store_true", help="展开详细输出（agent 环境默认精简）")
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     deps = migration.register(commands, shared)
     deps.add_parser("prepare", parents=[shared, verbose], help="准备本工作树的依赖环境").set_defaults(handler=_deps_prepare)
@@ -652,6 +687,7 @@ def build_parser() -> argparse.ArgumentParser:
     init = commands.add_parser("init", parents=[shared, probe], help="在一个仓里接入配置和三个关卡，可重复运行")
     init.add_argument("--install-spec", help="覆盖 CI 的 pip 安装来源（默认从 PyPI 安装当前版本）")
     init.add_argument("--force", action="store_true", help="覆盖已有的 CI 工作流")
+    init.add_argument("--advanced", action="store_true", help="打开完整接入选项，包括项目工作流、Agent 检查和安装范围")
     init.add_argument("--profile", choices=scaffold.PROFILES, default="balanced", help="规则的严格程度：minimal 只查会出错的；balanced（默认）再加禁止屏蔽；strict 再加禁止注释、docstring 只留公开接口、风格类规则")
     base = init.add_mutually_exclusive_group()
     base.add_argument("--baseline", action="store_true", default=True, help="接入后记录存量基线（默认，兼容旧用法）")

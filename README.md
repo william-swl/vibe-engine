@@ -30,6 +30,8 @@ pipx install vibe-engine
 
 如果终端找不到 `vibe-engine`，运行 `pipx ensurepath` 后重新打开终端，再用 `vibe-engine --help` 确认安装成功。
 
+也可以用 `uv tool install vibe-engine` 持久安装 CLI，供 Git 和 Agent 钩子调用。
+
 如果已激活项目的虚拟环境，也可以运行 `python -m pip install vibe-engine`。要为 pipx 指定 Python 版本，见 [快速开始](https://william-swl.github.io/vibe-engine/getting-started/)。
 
 已经在使用 0.2？见 [0.3 升级说明](https://william-swl.github.io/vibe-engine/releases/0.3/)，了解如何同步本地与 CI 版本，以及哪些配置变更现在需要留痕。
@@ -41,7 +43,9 @@ cd 你的仓
 vibe-engine init
 ```
 
-交互终端会依次显示 Python、Shell、JS/TS 规则页，跳过仓库里没有的语言。用 ↑/↓ 移动、空格勾选、Enter 下一页或确认、Esc 返回上一页、Ctrl+C 取消。再次运行 `init` 可以从现有勾选状态继续调整。
+首次接入时，向导默认最多两页，展示通用约束和项目采用的语言规则。`vibe-engine init --advanced` 打开完整向导，可配置 Git 交付、Agent 检查和 CI 安装范围。用 ↑/↓ 移动、空格勾选、Enter 下一页或确认、Esc 返回上一页、Ctrl+C 取消。
+
+克隆已有 `engine.toml` 的项目后，运行 `vibe-engine init --yes` 激活本地 Git 和 Agent 钩子并诊断环境。项目配置和基线保持原样，也跳过仓库命令试跑。
 
 `init` 会接入通过试跑的测试、类型检查和 ESLint 命令，记录存量基线，并运行诊断和首次检查。只在信任的仓库中执行，或传 `--no-commands` 跳过仓库脚本。
 

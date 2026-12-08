@@ -15,6 +15,19 @@ from vibe_engine.config import load_config
 OFF = NO_RUFF + "[shellcheck]\nenabled = false\n"
 
 
+def test_session_reminds_only_when_local_commit_hook_is_inactive(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.git("init", "-q")
+    repo.configure(OFF)
+    payload = json.dumps({"cwd": str(repo.root)})
+    reminder = "本地 Git 提交钩子尚未激活，请运行 vibe-engine init --yes 激活。"
+    assert hook.session(payload) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1] == reminder
+    assert main(["init", "--root", str(repo.root), "--yes", "--agents", "claude"]) == 0
+    capsys.readouterr()
+    assert hook.session(payload) == 0
+    assert reminder not in capsys.readouterr().out
+
+
 @pytest.fixture
 def homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "home"

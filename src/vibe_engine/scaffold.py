@@ -88,11 +88,11 @@ def _commit_gate(root: Path, state: install_state.InstallState) -> list[str]:
     return _default_commit_gate(root, state)
 
 
-def _default_commit_gate(root: Path, state: install_state.InstallState) -> list[str]:
+def _default_commit_gate(root: Path, state: install_state.InstallState, *, prefer_shared: bool = True) -> list[str]:
     active = _active_hooks(root)
     if active is None:
         return [*_shared_hook(root), "提交关卡：无法查找当前 Git 钩子，请手动接入 .githooks/pre-commit"]
-    if not active[1]:
+    if prefer_shared and not active[1]:
         lines = _shared_hook(root)
         if state.shared is None or install_state.local_hooks_path(root) is not None:
             return [*lines, "提交关卡：无法安全设置 Git 钩子配置，请手动接入 .githooks/pre-commit"]
@@ -109,6 +109,8 @@ def _default_commit_gate(root: Path, state: install_state.InstallState) -> list[
     if existing is None or existing == GIT_HOOK:
         with state.track(install_state.LOCAL_HOOK):
             write_atomic(target, GIT_HOOK, mode=0o755)
+        if not names:
+            return [f"提交关卡：已启用 {target}"]
         return [
             (f"提交关卡：本仓已有 Git 钩子（{kept}），没有改 core.hooksPath，以免停用它们；"
              f"提交检查装进了 {target}（不随仓库提交，每个克隆需重新运行 `vibe-engine init`）")
@@ -118,9 +120,41 @@ def _default_commit_gate(root: Path, state: install_state.InstallState) -> list[
     return [f"提交关卡：{target} 已有别的内容，没有改，也没有改 core.hooksPath；请手动加一行 `vibe-engine check --gate commit`"]
 
 
+def activate_local(config: Config, agents: tuple[str, ...] | None) -> list[str]:
+    root = config.root
+    with installation(root) as state:
+        with state.track(install_state.IGNORE):
+            engine_dir.ensure_ignore(root, (*engine_dir.LOCAL_FILES, Path(install_state.STATE).name))
+        lines = _activate_commit_gate(state)
+        lines += _install_agent_hooks(state, selected_agents(config, agents), restore_unselected=False)
+        if git(root, "config", "--get", "core.hooksPath").returncode == 1 and not (root / ".pre-commit-config.yaml").is_file():
+            if config.init_commit_msg:
+                lines += _commit_message_gate(state)
+            if config.git_workflow.mode != "off":
+                lines += _pre_push_gate(state)
+        state.save()
+        return lines
+
+
+def _activate_commit_gate(state: install_state.InstallState) -> list[str]:
+    root = state.root
+    if git(root, "config", "--get", "core.hooksPath").returncode != 1 or (root / ".pre-commit-config.yaml").is_file():
+        return []
+    local = install_state.target(root, install_state.LOCAL_HOOK)
+    if (local is not None and local.is_file() and os.access(local, os.X_OK)
+            and onboarding.direct_commit(local.read_text(encoding="utf-8", errors="replace"))):
+        with state.track(install_state.LOCAL_HOOK):
+            return [f"提交关卡：保留已生效的 {local}"]
+    shared = root / install_state.SHARED_HOOK
+    usable = shared.is_file() and os.access(shared, os.X_OK) and onboarding.direct_commit(shared.read_text(encoding="utf-8"))
+    return _default_commit_gate(root, state, prefer_shared=usable)
+
+
 def _shared_hook(root: Path) -> list[str]:
     hook = root / ".githooks" / "pre-commit"
     existing = hook.read_text(encoding="utf-8") if hook.exists() else None
+    if existing == GIT_HOOK and os.access(hook, os.X_OK):
+        return ["保留已有 .githooks/pre-commit"]
     if existing is not None and existing != GIT_HOOK:
         if "vibe-engine" not in existing:
             return ["提交关卡：.githooks/pre-commit 已有别的内容，请手动加一行 `vibe-engine check --gate commit`"]

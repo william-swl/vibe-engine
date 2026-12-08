@@ -132,7 +132,9 @@ def test_probe_timeout_can_be_retried_without_registering_a_timeout(
     for _ in range(2):
         assert main([*args, "--probe-timeout", "900"]) == 0
     assert calls == [180, 900]
-    assert len(load_config(repo.root).commands) == 1
+    command, = load_config(repo.root).commands
+    assert command.pytest_select is True
+    assert "本地按改动选测" in capsys.readouterr().out
 
 
 def test_init_applies_custom_timeout_to_command_probe(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -155,6 +157,15 @@ def test_invalid_probe_timeout_fails_before_setup(repo: Repo, entry: str) -> Non
 def test_long_verified_suite_has_time_to_run_again() -> None:
     block = detect.render_block(detect.Checked(detect.Candidate("pytest", "pytest", ("**/*.py",), ""), True, 730, ""))
     assert 'gates = ["commit", "ci"]' in block and "timeout = 2220" in block
+
+
+@pytest.mark.parametrize(("elapsed", "gates"), [(5.0, ("hook", "commit", "ci")), (5.01, ("commit", "ci"))])
+def test_detected_pytest_config_uses_selection_and_measured_gates(repo: Repo, elapsed: float, gates: tuple[str, ...]) -> None:
+    candidate = detect.Candidate("pytest", "pytest", detect.PYTHON_FILES, "")
+    repo.configure("\n".join(detect.render_block(detect.Checked(candidate, True, elapsed, ""))))
+    command, = load_config(repo.root).commands
+    assert command.gates == gates
+    assert command.pytest_select is True
 
 
 def test_commands_cli(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:

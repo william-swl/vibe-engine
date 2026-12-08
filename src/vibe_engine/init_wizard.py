@@ -95,6 +95,7 @@ def _modes(group: str, label: str, modes: dict[str, str], current: str) -> list[
 def pages(
     config: Config, candidates: dict[str, detect.Candidate], fresh: bool, explicit_mypy: bool,
     agent_override: tuple[str, ...] | None = None, plan_directory: str = DevelopmentPlans().directory,
+    *, advanced: bool = False,
 ) -> list[tuple[str, list[Option]]]:
     found = discover(config)
     docstring_labels = {"allow": "允许", "public": "仅允许公开接口", "ban": "全部禁止"}
@@ -147,6 +148,14 @@ def pages(
             Option("js-any", "禁止 TypeScript 的 as any", _preset_active(config, PRESETS["js-any"])),
             _command_option(config, candidates, "test", "纳入项目测试脚本"),
         ]))
+    if fresh and not advanced:
+        core = [option for option in result[0][1] if option.key in {"no_suppression", "cycles", "docs"}]
+        languages = result[1:]
+        if len(languages) > 1:
+            languages = [("语言规则", [
+                replace(option, label=f"{title} · {option.label}") for title, options in languages for option in options
+            ])]
+        return [("通用约束", core), *languages]
     workflow = config.git_workflow
     plans = config.development_plans
     plan_mode = ("tracked" if plans.git_tracked else "local") if plans else "off"
@@ -279,12 +288,12 @@ def _choose(choices: list[tuple[str, list[Option]]], selected: set[str]) -> None
 
 def select(
     text: str, config: Config, candidates: dict[str, detect.Candidate], *, fresh: bool, interactive: bool, explicit_mypy: bool,
-    agent_override: tuple[str, ...] | None = None,
+    agent_override: tuple[str, ...] | None = None, advanced: bool = False,
 ) -> tuple[str, bool, list[str]]:
     if not (fresh or interactive):
         return text, True, onboarding.dependency_preview(config)
     plan_directory = tomllib.loads(text).get("development_plans", {}).get("directory", DevelopmentPlans().directory)
-    choices = pages(config, candidates, fresh, explicit_mypy, agent_override, plan_directory)
+    choices = pages(config, candidates, fresh, explicit_mypy, agent_override, plan_directory, advanced=advanced)
     active = {option.key for _, options in choices for option in options if option.active}
     recommended = {option.key for _, options in choices for option in options
                    if option.recommended and (fresh or option.key in COMMAND_OPTIONS)}

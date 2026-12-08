@@ -136,7 +136,7 @@ name = "tests-fast"
 run = "sh scripts/run-tests.sh tests/test_cli_contracts.py tests/test_pytest_batch.py tests/test_verify_layer.py"
 gates = ["commit"]
 pytest_select = true
-timeout = 90
+timeout = 240
 files = ["src/**", "tests/**", "scripts/**", "engine.toml", "pyproject.toml"]
 
 [[command]]

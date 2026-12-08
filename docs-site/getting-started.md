@@ -23,6 +23,8 @@ vibe-engine --help
 
 如果终端找不到 `vibe-engine`，运行 `pipx ensurepath` 后重新打开终端，再试一次。以后可用 `pipx upgrade vibe-engine` 升级。如果已激活项目的虚拟环境，也可以用 `python -m pip install vibe-engine` 安装。
 
+使用 uv 时可运行 `uv tool install vibe-engine`，使命令能在之后触发 Git 或 Agent 钩子时继续使用。
+
 !!! tip "选择能解析项目语法的 Python 版本"
     `vibe-engine` 使用自身运行环境里的 `ast` 模块。如果项目使用了 Python 3.12 新增的语法（如 `def f[T](x: T)`），而工具运行在 Python 3.10，引擎会提示并跳过该文件的 AST 检查，Ruff 仍会运行。初次安装时，如果本机已安装 Python 3.13，可用下面的命令替代 `pipx install vibe-engine`：
 
@@ -38,13 +40,17 @@ vibe-engine --help
 vibe-engine init
 ```
 
-终端依次显示「通用约束」、当前仓库的语言页、「项目工作流」、「Agent 检查」和「安装范围」。可以选择 Markdown 链接检查及目录，分别接入检测到的 Python 和 JS 测试命令，设置 Git 交付和开发计划策略，以及选择要安装钩子的 Agent 和 CI 模板。Git 或开发计划启用后，可勾选对应的调整项填写远程、基准分支或计划目录。
+首次接入时，终端最多显示两页。通用约束包括禁止就地屏蔽、循环导入和 Markdown 链接。语言页汇集仓库实际使用的 Python、Shell 和 JS/TS 规则。
+
+`vibe-engine init --advanced` 打开完整向导，提供独立的语言页以及「项目工作流」「Agent 检查」「安装范围」。可调整文档路径、Git 交付、计划目录，以及选择要安装钩子的 Agent 和 CI 模板。
 
 用 ↑/↓ 移动焦点，空格选择，Enter 下一页或确认，Esc 返回上一页，Ctrl+C 取消。再次运行会读取 `engine.toml` 中的现有配置，只回写变更。放宽检查时需要说明原因，修改安装范围或工作流时会先预览并确认。
 
 `init` 接入本地关卡，试跑项目测试、类型检查和已有 ESLint，通过的命令写入 `[[command]]`，然后记录基线、诊断环境并运行一次完整检查。已有基线保留，新启用的规则只补记自己的存量。首次检查通过，且诊断确认三个关卡已接入、没有待办或警告时，终端会显示「接入完整」。首次检查失败时 `init` 返回非零退出码。
 
 非交互环境或使用 `--yes` 时直接采用推荐值（首次接入）或现有值（重新接入）。命令探测会执行项目脚本，请只在信任的仓库中运行。`--no-commands` 跳过探测和仓库命令，`--no-baseline` 跳过接入时记录存量。
+
+自动接入命令时，试跑超过 5 秒的命令只进入提交和 CI 关卡。自动接入的 pytest 默认按改动选测，无法确定影响范围时回退全量，CI 始终运行完整测试命令。
 
 ### 在 GitHub Actions 接入 CI
 
@@ -104,7 +110,7 @@ vibe-engine init
     `vibe-engine` 不会往你的提示词文档里塞规则。会话开始时，`SessionStart` 钩子会自动把精简规则摘要注入给 AI。如果你的仓库已有很长的 `AGENTS.md`，请看下一篇 [旧仓落地与 AGENTS.md 瘦身](onboarding-workflow.md)。
 
 !!! warning "团队新克隆仓库要记住的一件事"
-    Git 的 `core.hooksPath` 写在本地 `.git/config` 里，不会随 `git clone` 同步。每个新克隆仓库的成员需要运行一次 `vibe-engine init` 才能激活本地 `pre-commit` 提交关卡。
+    Git 的 `core.hooksPath` 写在本地 `.git/config` 里，不会随 `git clone` 同步。新克隆已有 `engine.toml` 的项目后运行 `vibe-engine init --yes` 激活本地 Git 和 Agent 钩子并运行诊断。快速激活保留 `engine.toml` 和 `.engine/baseline.json`，也跳过命令试跑。交互运行时可接受默认选项，或输入 `n` 进入完整配置。自定义钩子目录或 pre-commit 框架需要按诊断指引接入。Agent 会话开始时会提示尚未生效的提交检查。
 
 ## 第 3 步：日常拦截输出示例
 

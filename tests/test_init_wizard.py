@@ -13,9 +13,9 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from vibe_engine import agents, baseline, detect, doctor, init_toml, rules_verify
+from vibe_engine import agents, baseline, detect, doctor, init_toml, init_wizard, rules_verify, scaffold
 from vibe_engine.cli import main
-from vibe_engine.config import DEFAULT_RUFF_SELECT, load_config
+from vibe_engine.config import DEFAULT_RUFF_SELECT, load_config, parse_config
 
 UP = "\x1b[A"
 DOWN = "\x1b[B"
@@ -36,6 +36,53 @@ def _keys(monkeypatch: pytest.MonkeyPatch, keys: str, *answers: str) -> Iterator
 
 def _init(repo: Repo, *args: str) -> int:
     return main(["init", "--root", str(repo.root), "--agents", "claude", *args])
+
+
+def test_fresh_wizard_shows_at_most_two_pages(repo: Repo) -> None:
+    config = parse_config(scaffold.render_config("balanced"), repo.root)
+    assert [title for title, _ in init_wizard.pages(config, {}, True, False)] == ["通用约束"]
+    repo.write("app.py", "value = 1\n")
+    assert [title for title, _ in init_wizard.pages(config, {}, True, False)] == ["通用约束", "Python"]
+    repo.write("app.sh", "#!/bin/sh\ntrue\n")
+    repo.write("app.ts", "const value = 1;\n")
+    core, languages = init_wizard.pages(config, {}, True, False)
+    assert {option.key for option in core[1]} == {"no_suppression", "cycles", "docs"}
+    assert {"python-basics", "shell-basics", "js-debug"} <= {option.key for option in languages[1]}
+    full = init_wizard.pages(config, {}, True, False, advanced=True)
+    assert [title for title, _ in full] == ["通用约束", "Python", "Shell", "JS / TS", "项目工作流", "Agent 检查", "安装范围"]
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_clone_activation_preserves_tracked_configuration_and_skips_checks(
+    repo: Repo, capsys: pytest.CaptureFixture[str], shared: bool,
+) -> None:
+    path = repo.configure('[[command]]\nname = "existing"\nrun = "touch executed"\n')
+    stored = repo.write(".engine/baseline.json", '{"version": 1, "entries": {}}\n')
+    if shared:
+        repo.write(".githooks/pre-commit", scaffold.GIT_HOOK).chmod(0o755)
+    repo.commit_all()
+    assert _init(repo, "--yes") == 0
+    assert doctor.commit_gate(repo.root)["active"]
+    assert path.read_bytes() == b'[[command]]\nname = "existing"\nrun = "touch executed"\n'
+    assert stored.read_bytes() == b'{"version": 1, "entries": {}}\n'
+    assert repo.git("diff", "--name-only", "HEAD") == ""
+    assert (repo.root / ".engine/.gitignore").is_file()
+    assert (repo.root / ".claude/settings.json").is_file()
+    assert not (repo.root / "executed").exists()
+    output = capsys.readouterr().out
+    assert "环境诊断" in output and "首次检查" not in output
+
+
+@pytest.mark.parametrize("answer", ["", "n"])
+def test_clone_prompt_can_activate_or_open_full_wizard(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str,
+) -> None:
+    repo.git("init", "-q")
+    repo.configure()
+    with _keys(monkeypatch, ENTER * 4, answer):
+        assert _init(repo, "--no-commands") == 0
+    assert doctor.commit_gate(repo.root)["active"]
+    assert ("首次检查" in capsys.readouterr().out) == (answer == "n")
 
 
 def test_init_uses_defaults_without_a_terminal_and_runs_the_full_setup(
@@ -104,7 +151,7 @@ def test_init_previews_mixed_roots_and_wires_ci_without_installing(repo: Repo, c
     repo.git("init", "-q", "-b", "main")
     repo.write("backend/uv.lock", "")
     repo.write("web/pnpm-lock.yaml", "")
-    assert _init(repo, "--yes", "--no-commands") == 0
+    assert _init(repo, "--advanced", "--yes", "--no-commands") == 0
     output = capsys.readouterr().out
     assert "backend · uv · uv sync --locked" in output
     assert "web · pnpm · pnpm install --frozen-lockfile" in output
@@ -208,7 +255,7 @@ def test_general_constraints_save_choices_and_toggle_the_commit_hook(
 ) -> None:
     repo.git("init", "-q")
     with _keys(monkeypatch, " " + DOWN + " " + DOWN + " " + DOWN * 2 + " " + DOWN + " " + ENTER * 4, "y"):
-        assert _init(repo, "--no-commands") == 0
+        assert _init(repo, "--advanced", "--no-commands") == 0
 
     config = load_config(repo.root)
     assert config.init_commit_msg is True
@@ -305,7 +352,7 @@ def test_project_workflow_docs_and_installation_choices_roundtrip(
         + DOWN + " " + DOWN + " " + ENTER
     )
     with _keys(monkeypatch, keys, "docs-site", "upstream", "release/next", "notes/plans", "y"):
-        assert main(["init", "--root", str(repo.root), "--no-commands"]) == 0
+        assert main(["init", "--root", str(repo.root), "--advanced", "--no-commands"]) == 0
     config = load_config(repo.root)
     assert (config.git_workflow.mode, config.git_workflow.remote, config.git_workflow.base) == ("pr", "upstream", "release/next")
     assert config.development_plans and config.development_plans.directory == "notes/plans"
@@ -373,7 +420,7 @@ def test_test_command_selection_is_independent_of_integrity_rules(
     js_tests = detect.Candidate("test", "touch js-tests-ran", detect.JS_FILES, "package test script")
     monkeypatch.setattr(detect, "candidates", lambda _: [python_tests, js_tests])
     with _keys(monkeypatch, ENTER * 2 + UP + " " + ENTER * 4, "y"):
-        assert _init(repo) == 0
+        assert _init(repo, "--advanced") == 0
     config = load_config(repo.root)
     assert [item.name for item in config.commands] == ["pytest"]
     assert config.init_skip_commands == ("test",)
@@ -402,7 +449,7 @@ def test_conflicting_plan_tracking_leaves_the_existing_choices_in_place(
 ) -> None:
     repo.git("init", "-q")
     config = repo.configure("[development_plans]\n")
-    assert _init(repo, "--yes", "--no-commands") == 0
+    assert _init(repo, "--advanced", "--yes", "--no-commands") == 0
     capsys.readouterr()
     ignore = repo.root / ".gitignore"
     ignore.write_text(ignore.read_text() + "/internal/**\n")

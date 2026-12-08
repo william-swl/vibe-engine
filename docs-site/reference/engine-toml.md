@@ -228,7 +228,7 @@ Agent 在会话开始时收到约定，并根据内容判断要写的文件是�
 | `pytest_batch` | 指向一个全量 pytest 命令的 `name` | 无 |
 | `pytest_select` | 本地按 Python 导入关系选择测试。可显式关闭，或为透传 pytest 参数的脚本启用 | 标准 pytest 套件自动识别 |
 
-自动识别独立的 `pytest`、`python -m pytest`、`python3 -m pytest`，允许独立的 `-x`、`-q` 参数，且 `files` 为空或为 `["**/*.py"]`。已接入且符合这些条件的命令升级后直接生效。自定义脚本可写 `pytest_select = true`，脚本须将参数传给同一次 pytest 调用并沿用项目根目录。自定义 `files` 继续控制该命令的触发范围。
+`init` 和 `commands --apply` 新接入的 pytest 命令会写入 `pytest_select = true`。自动接入的命令试跑用时超过 5 秒时，默认只进入提交和 CI。未显式设置 `pytest_select` 的标准命令仍可自动识别，包括独立的 `pytest`、`python -m pytest`、`python3 -m pytest`，允许独立的 `-x`、`-q` 参数，且 `files` 为空或为 `["**/*.py"]`。自定义脚本可写 `pytest_select = true`，脚本须将参数传给同一次 pytest 调用并沿用项目根目录。自定义 `files` 继续控制该命令的触发范围。
 
 收工和提交分别读取本轮改动和暂存快照，提交选测可独立于 Git 工作流启用。pytest 按项目自己的配置收集用例，再按改动文件和反向导入关系筛选。共享 fixture、删除的文件、无法定位到测试的改动、测试配置和依赖文件触发原套件。普通 Markdown/RST 变更跳过标准套件，配置了 doctest 的项目或显式匹配文档的命令仍执行。使用运行时注册、外部服务或自定义数据加载的项目，可以设置 `pytest_select = false` 保留原执行方式。CI、显式 `verify` 和 `verify = true` 的功能命令保持完整验证范围。
 

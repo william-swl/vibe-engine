@@ -25,6 +25,18 @@ def test_init_dispatches_noninteractive_install(repo: Repo, capsys: pytest.Captu
     assert "跳过探测和执行仓库命令" in capsys.readouterr().out
 
 
+def test_main_help_groups_all_commands(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as finished:
+        main(["--help"])
+    assert finished.value.code == 0
+    stdout = capsys.readouterr().out
+    assert "日常使用\n  init, check, fix, verify, doctor" in stdout
+    assert "规则与基线\n  rule, rules, baseline, guard, feedback" in stdout
+    assert "报告与洞察\n  report, stats, graph, commands" in stdout
+    assert "工作流与维护\n  git, deps, install-hooks, uninstall" in stdout
+    assert "内部调用\n  hook" in stdout
+
+
 def test_wizard_empty_selection_survives_check_and_can_be_reenabled(
     repo: Repo,
     monkeypatch: pytest.MonkeyPatch,

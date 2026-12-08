@@ -494,7 +494,7 @@ def test_pre_push_preserves_custom_hook(clones: tuple[Repo, Repo, Repo]) -> None
     ours = repo.write(".githooks/pre-push", "#!/bin/sh\nexit 0\n")
     ours.chmod(0o755)
     for _ in range(2):
-        assert "保留已有" in engine(repo, "init", "--yes", "--agents", "claude", "--no-baseline", "--no-commands")
+        assert "保留已有" in engine(repo, "init", "--advanced", "--yes", "--agents", "claude", "--no-baseline", "--no-commands")
     engine(repo, "uninstall", "--yes")
     assert ours.read_text() == "#!/bin/sh\nexit 0\n"
 
@@ -509,7 +509,7 @@ def test_inactive_configuration_does_not_fetch(repo: Repo) -> None:
 def test_custom_base_drives_generated_workflow(repo: Repo) -> None:
     repo.configure('[git_workflow]\nmode = "pr"\nbase = "release/next"\n')
     repo.commit_all()
-    engine(repo, "init", "--yes", "--agents", "codex", "--no-baseline", "--no-commands")
+    engine(repo, "init", "--advanced", "--yes", "--agents", "codex", "--no-baseline", "--no-commands")
     workflow = (repo.root / ".github/workflows/vibe-engine.yml").read_text()
     assert 'branches: ["release/next"]' in workflow
     assert "BEFORE_SHA: ${{ github.event.before }}" in workflow

@@ -91,9 +91,9 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 仓库接入向导
 
-- 入口：交互运行 `vibe-engine init`。
+- 入口：首次运行 `vibe-engine init`，或用 `vibe-engine init --advanced` 调整完整配置。已有配置的新克隆可运行 `vibe-engine init --yes` 激活本地钩子。
 - 验证命令：`init-wizard-flow`。
-- 什么结果算通过：菜单能独立接入测试命令、调整文档路径、切换 Git 和开发计划策略，以及设置 Agent 检查和安装范围。重跑时沿用已有选择，保留用户设置和已有 CI。
+- 什么结果算通过：首次接入最多两页，混合语言合并显示。完整模式能独立接入测试命令，调整文档路径、Git 和开发计划策略、Agent 检查及安装范围。快速激活使当前 Git 钩子生效，保留配置和基线字节，跳过仓库命令与首次检查。会话启动时提示未激活的提交钩子。
 - 证据：`sh scripts/run-tests.sh tests/test_init_wizard.py` 的结果和对应验证记录。
 
 ## 提交时功能验证

@@ -14,7 +14,7 @@ PLAN = f"{MARKER}\n# Checkout redesign\n\nSplit the implementation into two rele
 
 
 def init(repo: Repo) -> int:
-    return main(["init", "--root", str(repo.root), "--agents", "claude", "--yes", "--no-commands"])
+    return main(["init", "--root", str(repo.root), "--agents", "claude", "--advanced", "--yes", "--no-commands"])
 
 
 def hook(repo: Repo, monkeypatch: pytest.MonkeyPatch, event: str, command: str, **fields: str | dict[str, str]) -> int:

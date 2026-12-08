@@ -140,7 +140,7 @@ def test_uninstall_without_receipt_removes_only_recognizable_setup(
     if mypy_enabled:
         repo.configure('[mypy]\nenabled = true\n')
         repo.write("requirements-dev.txt", "mypy\n")
-    assert cli(repo, "init", "--agents", "claude,codex") == 0
+    assert cli(repo, "init", "--advanced", "--agents", "claude,codex") == 0
     (repo.root / install_state.STATE).unlink()
     settings = repo.root / ".claude/settings.json"
     value = json.loads(settings.read_text(encoding="utf-8"))
@@ -169,7 +169,7 @@ def test_uninstall_in_fresh_clone_recognizes_generated_dependency_workflow(repo:
     repo.git("init", "-b", "main")
     repo.configure('[git_workflow]\nmode = "pr"\n')
     repo.write("uv.lock", "")
-    assert cli(repo, "init", "--no-baseline") == 0
+    assert cli(repo, "init", "--advanced", "--no-baseline") == 0
     workflow = repo.root / install_state.WORKFLOW
     assert "astral-sh/setup-uv@" in workflow.read_text()
     assert "vibe-engine deps prepare" in workflow.read_text()

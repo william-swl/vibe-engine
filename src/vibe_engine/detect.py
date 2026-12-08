@@ -27,7 +27,7 @@ from .files import all_files, write_atomic
 from .runner import _run_shell
 
 VALIDATE_TIMEOUT = 180
-FAST_SECONDS = 30
+FAST_SECONDS = 5
 PYTHON_FILES = ("**/*.py",)
 JS_FILES = ("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs")
 
@@ -271,6 +271,7 @@ def render_block(checked: Checked) -> list[str]:
         f"gates = [{', '.join(json.dumps(gate) for gate in gates)}]",
         f"timeout = {timeout}",
         f"files = [{quoted}]",
+        *(["pytest_select = true"] if checked.candidate.name == "pytest" else []),
     ]
 
 
@@ -293,6 +294,8 @@ def _check_candidate(config: Config, candidate: Candidate, lines: list[str], tim
         return None
     gates = "agent 收工、提交、CI" if checked.seconds <= FAST_SECONDS else "提交、CI（太慢，不放进 agent 收工）"
     lines.append(f"    可用：通过，用时 {checked.seconds:.1f} 秒，会用于 {gates}")
+    if candidate.name == "pytest":
+        lines.append("    pytest：本地按改动选测，无法确定范围时跑全量，CI 始终跑全量。")
     return checked
 
 
