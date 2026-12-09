@@ -8,7 +8,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from . import __version__, baseline, codex_status, detect, development_plans, engine_dir, install_state, onboarding
+from . import (
+    __version__,
+    baseline,
+    codex_status,
+    detect,
+    development_plans,
+    engine_dir,
+    gitignore,
+    install_state,
+    onboarding,
+)
 from . import agents as agents_mod
 from .checks import mypy, tsc
 from .config import BASELINE_NAME, CONFIG_NAME, Config, ConfigError, load_config, parse_config
@@ -463,6 +473,23 @@ def _install_optional_gates(state: install_state.InstallState, config: Config, i
     return lines
 
 
+def _install_settings(
+    root: Path, text: str, existed: bool, *, configure_mypy: bool, with_mypy: bool, package: str | None,
+    mypy_baseline: bool, import_ignores: bool,
+) -> list[str]:
+    lines = ["已完成：", _create(root / CONFIG_NAME, text, root)]
+    try:
+        if configure_mypy:
+            lines += onboarding.configure_mypy(load_config(root), explicit=with_mypy, package=package, preview=False, record_baseline=mypy_baseline)
+        if not existed and import_ignores:
+            lines += gitignore.import_defaults(load_config(root))
+    except ConfigError:
+        if not existed:
+            (root / CONFIG_NAME).unlink(missing_ok=True)
+        raise
+    return lines
+
+
 def apply_init(
     state: install_state.InstallState,
     install_spec: str | None,
@@ -476,6 +503,7 @@ def apply_init(
     config_text: str | None = None,
     auto_mypy: bool = True,
     mypy_baseline: bool = True,
+    import_ignores: bool = True,
 ) -> list[str]:
     root = state.root
     existed = (root / CONFIG_NAME).exists()
@@ -491,14 +519,10 @@ def apply_init(
         text = onboarding.profile_rules(text, typed=typed, pytest=pytest, strict=profile == "strict" and python_files)
     update_ignore = development_plans.updating_ignore(parse_config(text, root)) if not existed else nullcontext()
     with state.track(CONFIG_NAME, BASELINE_NAME), update_ignore:
-        lines = ["已完成：", _create(root / CONFIG_NAME, text, root)]
-        if with_mypy or auto_mypy and (not existed or config_text is not None):
-            try:
-                lines += onboarding.configure_mypy(load_config(root), explicit=with_mypy, package=package, preview=False, record_baseline=mypy_baseline)
-            except ConfigError:
-                if not existed:
-                    (root / CONFIG_NAME).unlink(missing_ok=True)
-                raise
+        lines = _install_settings(
+            root, text, existed, configure_mypy=with_mypy or auto_mypy and (not existed or config_text is not None),
+            with_mypy=with_mypy, package=package, mypy_baseline=mypy_baseline, import_ignores=import_ignores,
+        )
     if existed and config_text is None:
         lines.append(f"（已有 {CONFIG_NAME}，所以 --profile {profile} 没有用上）")
     config = load_config(root)

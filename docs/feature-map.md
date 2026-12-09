@@ -110,6 +110,15 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 什么结果算通过：首次接入最多两页，混合语言合并显示。完整模式能独立接入测试命令，调整文档路径、Git 和开发计划策略、Agent 检查及安装范围。快速激活使当前 Git 钩子生效，保留配置和基线字节，跳过仓库命令与首次检查。会话启动时提示未激活的提交钩子。
 - 证据：`sh scripts/run-tests.sh tests/test_init_wizard.py` 的结果和对应验证记录。
 
+## Git 忽略规则
+
+- 入口：首次 `vibe-engine init` 自动导入，`--no-gitignore` 跳过。`vibe-engine ignore` 扫描当前 Git 工作树，交互确认或 `--apply` 一次导入。
+- 验证命令：`gitignore-flow`。
+- 自动导入：`.DS_Store` 为通用规则。Python 源码或项目标记启用字节码、虚拟环境和工具缓存规则。`package.json` 启用 `node_modules/`。目录规则遇到明确指向其内部的例外时跳过。对应 `test_first_init_imports_defaults_for_detected_projects`、`test_init_before_git_and_opt_out` 和 `test_init_preserves_scoped_exceptions_for_future_files`。
+- 扫描：使用 Git 当前未跟踪且可见的路径，按实际位置建议规则。建议涵盖已知缓存、依赖目录、Python 字节码、`.DS_Store`、`.env` 和 `.env.local`。建议显示一条命中路径，不读取文件内容。对应 `test_ignore_previews_from_subdir_and_apply_preserves_index`。
+- 确认与写入：非交互下默认预览，回车取消交互导入。已有规则保持原顺序和内容，Git 标记为显式例外的命中路径保留。再次扫描已导入的路径得到空结果。仓库索引保留。对应 `test_ignore_confirmation_and_language_preference`、`test_ignore_respects_explicit_exceptions_and_other_ignore_sources`、`test_ignore_detects_changes_during_confirmation` 和 `test_ignore_requires_git_and_rejects_symlink`。
+- 验收：`vibe-engine verify gitignore-flow` 运行临时 Git 仓库用例，检查 CLI 输出、文件内容和 `git status`。证据由该命令写入 `.engine/evidence/`。
+
 ## 提交时功能验证
 
 - 入口：普通 `git commit` 调用 `vibe-engine check --gate commit`。

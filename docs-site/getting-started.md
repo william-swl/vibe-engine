@@ -54,6 +54,14 @@ vibe-engine init
 
 首次接入检测到可用的 `tsc` 和仓根 TypeScript 项目配置时，默认启用原生 `[tsc]`，类型诊断可按行记录存量。已有接入可运行 `vibe-engine init --advanced` 勾选类型检查。项目已经登记自定义类型检查命令时，向导会保留原设置。
 
+### 检查 `.gitignore`
+
+首次接入会加入 `.DS_Store`，并根据项目标记补充 Python 缓存、虚拟环境或 `node_modules/` 等常见规则。可用 `vibe-engine init --no-gitignore` 跳过。
+
+在 Git 仓库任意目录运行 `vibe-engine ignore`，可查看仍出现在未跟踪文件里的缓存、依赖目录和 `.env`、`.env.local` 等文件。每条建议都附一条实际命中的路径。输入 `y` 将建议一次写入仓库根目录的 `.gitignore`。在非交互环境中，命令默认预览，可用 `vibe-engine ignore --apply` 显式导入。
+
+英文为命令的默认语言。可加 `--lang zh` 临时切换中文，或用 `git config --local vibe-engine.language zh` 保存当前仓库的语言偏好。
+
 ### 在 GitHub Actions 接入 CI
 
 `init` 默认生成工作流，固定安装 `vibe-engine==<本机版本>`。「安装范围」页可取消勾选模板生成以沿用已有 CI。需要指定其他安装来源时可用 `--install-spec`，需要覆盖生成的工作流时加 `--force`。

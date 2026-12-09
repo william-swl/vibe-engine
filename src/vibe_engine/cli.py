@@ -20,6 +20,7 @@ from . import (
     export,
     fixing,
     git_workflow,
+    gitignore,
     hook,
     init_toml,
     init_wizard,
@@ -288,6 +289,11 @@ def _commands(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ignore(args: argparse.Namespace) -> int:
+    folder = Path(args.root).resolve() if args.root else Path.cwd()
+    return gitignore.run(folder, apply=args.apply, preference=args.lang)
+
+
 def _verify_needed(args: argparse.Namespace) -> int:
     if args.name is not None or args.add:
         raise ConfigError("--needed 不能与命令名或 --add 同时使用")
@@ -411,7 +417,7 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
         lines = scaffold.apply_init(
             state, args.install_spec, args.force, names, args.profile,
             with_mypy=args.with_mypy, package=args.package, config_text=updated,
-            auto_mypy=auto_mypy and (fresh or interactive), mypy_baseline=args.baseline,
+            auto_mypy=auto_mypy and (fresh or interactive), mypy_baseline=args.baseline, import_ignores=not args.no_gitignore,
         )
         print("\n".join([*lines, *notes]), flush=True)
         if run_commands:
@@ -585,7 +591,7 @@ def build_parser() -> argparse.ArgumentParser:
             "日常使用\n  init, check, fix, verify, doctor\n\n"
             "规则与基线\n  rule, rules, baseline, guard, feedback\n\n"
             "报告与洞察\n  report, stats, graph, commands\n\n"
-            "工作流与维护\n  git, deps, install-hooks, uninstall\n\n"
+            "工作流与维护\n  git, deps, install-hooks, uninstall, ignore\n\n"
             "内部调用\n  hook\n\n"
             "运行 vibe-engine <命令> --help 查看用法。"
         ),
@@ -695,12 +701,19 @@ def build_parser() -> argparse.ArgumentParser:
     base.add_argument("--baseline", action="store_true", default=True, help="接入后记录存量基线（默认，兼容旧用法）")
     base.add_argument("--no-baseline", dest="baseline", action="store_false", help="跳过接入时记录存量基线")
     init.add_argument("--no-commands", action="store_true", help="跳过探测和执行仓库命令")
+    init.add_argument("--no-gitignore", action="store_true", help="Skip importing common .gitignore rules on first setup")
     init.add_argument("--yes", action="store_true", help="跳过交互，首次使用推荐值，重跑沿用已保存的选择")
     init.add_argument("--agents", help="覆盖本次接入的 Agent，逗号分隔：claude、codex（省略时使用已保存的选择或自动探测）")
     init.add_argument("--with-mypy", action="store_true", help="接入 Mypy 并记录已有类型违规，必要时用 uv 添加开发依赖")
     init.add_argument("--package", help="把 Mypy 添加到指定的 uv 工作区成员")
     init.add_argument("--dry-run", action="store_true", help="预览 --with-mypy 的变更")
     init.set_defaults(handler=_init)
+
+    ignore = commands.add_parser("ignore", help="Suggest .gitignore rules for untracked files")
+    ignore.add_argument("--root", help="Path inside the Git worktree (defaults to the current directory)")
+    ignore.add_argument("--apply", action="store_true", help="Write the proposed rules without prompting")
+    ignore.add_argument("--lang", choices=("en", "zh"), help="Override the repository's language preference")
+    ignore.set_defaults(handler=_ignore)
 
     remove = commands.add_parser("uninstall", parents=[shared], help="预览移除当前项目的接入配置")
     remove.add_argument("--yes", action="store_true", help="执行卸载")

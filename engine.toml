@@ -390,3 +390,13 @@ gates = ["hook", "commit", "ci"]
 timeout = 60
 files = ["src/vibe_engine/presets/js-debugging.toml", "src/vibe_engine/languages/js.py", "src/vibe_engine/astgrep.py", "tests/test_shared_rules.py", "docs-site/guides/shared-rules.md"]
 verify = true
+
+[[command]]
+name = "gitignore-flow"
+feature = "Git 忽略规则"
+run = "sh scripts/run-tests.sh tests/test_gitignore.py"
+gates = ["commit", "ci"]
+pytest_batch = "tests-ci"
+timeout = 60
+files = ["scripts/run-tests.sh", "src/vibe_engine/cli.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/files.py", "src/vibe_engine/gitignore.py", "src/vibe_engine/ignore_messages.py", "tests/test_gitignore.py", "docs-site/getting-started.md", "docs/feature-map.md", ".specs/prototype/gitignore-cli.md"]
+verify = true
