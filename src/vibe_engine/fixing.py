@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from .messages import tr
 from . import astgrep, engine_dir
 from .checks.doclinks import ABSOLUTE
 from .checks.ruff import CHUNK
@@ -84,9 +85,9 @@ def _fix_ruff(config: Config, codes: set[str], files: list[str]) -> str | None:
         try:
             finished = subprocess.run(batch, cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
         except OSError as error:
-            return f"ruff 无法启动：{error}"
+            return tr("Cannot start Ruff: {0}").format(error)
         if finished.returncode != 0:
-            return f"ruff 运行失败：{finished.stderr.strip()[-STDERR_TAIL:]}"
+            return tr("Ruff failed: {0}").format(finished.stderr.strip()[-STDERR_TAIL:])
     return None
 
 
@@ -94,22 +95,25 @@ def _shell_command(config: Config, executable: str, name: str, codes: set[str]) 
     return [executable, "-f", "diff", "-S", config.shellcheck_severity, *optional_args(config), f"--include={','.join(sorted(codes))}", "--", name]
 
 
-def _fix_shell(config: Config, files: list[str], codes: set[str]) -> list[str]:
+def _fix_shell(config: Config, files: list[str], codes: set[str], *, dry_run: bool) -> list[str]:
     executable = astgrep.find_tool("shellcheck")
     if executable is None:
-        return [astgrep.missing("shellcheck", "shellcheck-py", "shellcheck 自动修复")]
+        return [astgrep.missing("shellcheck", "shellcheck-py", tr("ShellCheck fixes"))]
     notes = []
     for name in files:
         command = _shell_command(config, executable, name, codes)
+        if dry_run:
+            notes.append(f"  {shlex.join(command)} | {shlex.join(_patch_command(config))}")
+            continue
         try:
             finished = subprocess.run(command, cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
         except OSError as error:
-            notes.append(f"shellcheck 无法启动：{error}")
+            notes.append(tr("Cannot start ShellCheck: {0}").format(error))
             break
         if finished.returncode not in (0, 1):
-            notes.append(f"{name} 的 shellcheck 运行失败：{finished.stderr.strip()[-STDERR_TAIL:]}")
+            notes.append(tr("ShellCheck failed on {0}: {1}").format(name, finished.stderr.strip()[-STDERR_TAIL:]))
         elif finished.stdout.strip() and not _apply_diff(config, finished.stdout):
-            notes.append(f"{name} 的 shellcheck 补丁没能应用，请手动处理")
+            notes.append(tr("Could not apply the ShellCheck patch to {0}.").format(name))
     return notes
 
 
@@ -143,9 +147,9 @@ def _fix_text(config: Config, violations: list[Violation]) -> list[str]:
                 end = edit.start + len(edit.original)
                 updated = updated[:edit.start] + edit.replacement + updated[end:]
             if not _write_text_edit(path, source, updated):
-                notes.append(f"{rel} 在检查后变了，请重新运行修复。")
+                notes.append(tr("{0} changed after checking. Run fix again.").format(rel))
         except (OSError, UnicodeError) as error:
-            notes.append(f"{rel} 无法应用修复：{error}")
+            notes.append(tr("Cannot fix {0}: {1}").format(rel, error))
     return notes
 
 
@@ -156,6 +160,22 @@ def selected_fixes(violations: list[Violation], rules: list[str] | None, paths: 
         if (not rules or any(violation.rule.startswith(prefix) for prefix in rules))
         and (not paths or any(under(violation.path, prefix) for prefix in paths))
     ]
+
+
+def _tool_fixes(config: Config, chosen: list[Violation], dry_run: bool) -> list[str]:
+    lines: list[str] = []
+    ruff_files = sorted({violation.path for violation in chosen if violation.rule.startswith("ruff:")})
+    if ruff_files:
+        codes = {violation.rule.partition(":")[2] for violation in chosen if violation.rule.startswith("ruff:")}
+        if dry_run:
+            lines.extend("  " + shlex.join(batch) for batch in ruff_batches(config, codes, ruff_files))
+        elif problem := _fix_ruff(config, codes, ruff_files):
+            lines.append(problem)
+    shell_files = sorted({violation.path for violation in chosen if violation.rule.startswith("shellcheck:")})
+    if shell_files:
+        shell_codes = {violation.rule.partition(":")[2] for violation in chosen if violation.rule.startswith("shellcheck:")}
+        lines += _fix_shell(config, shell_files, shell_codes, dry_run=dry_run)
+    return lines
 
 
 def apply(
@@ -171,26 +191,15 @@ def apply(
         by_rule[violation.rule].append(violation)
     lines: list[str] = []
     if not chosen:
-        return FixReport(["没有可以安全自动修复的违规。"], 0)
+        return FixReport([tr("No safe fixes available.")], 0)
     for rule, found in sorted(by_rule.items()):
         files = sorted({violation.path for violation in found})
-        lines.append(f"{rule}：{len(found)} 处，涉及 {len(files)} 个文件")
+        lines.append(tr("{0}: {1} findings in {2} files").format(rule, len(found), len(files)))
         if dry_run and rule == ABSOLUTE:
             lines += [f"    {item.path}:{item.line}：{item.fix.message}" for item in found if item.fix]
-        elif dry_run:
-            command = auto_fix_command(rule, files)
-            lines.append(f"    将运行：{command}" if command else "    没有对应的自动修复命令")
     if dry_run:
-        return FixReport(lines, len(chosen))
-    ruff_files = sorted({violation.path for violation in chosen if violation.rule.startswith("ruff:")})
-    if ruff_files:
-        codes = {violation.rule.partition(":")[2] for violation in chosen if violation.rule.startswith("ruff:")}
-        problem = _fix_ruff(config, codes, ruff_files)
-        if problem:
-            lines.append(problem)
-    shell_files = sorted({violation.path for violation in chosen if violation.rule.startswith("shellcheck:")})
-    if shell_files:
-        shell_codes = {violation.rule.partition(":")[2] for violation in chosen if violation.rule.startswith("shellcheck:")}
-        lines += _fix_shell(config, shell_files, shell_codes)
-    lines += _fix_text(config, by_rule.get(ABSOLUTE, []))
+        lines.insert(0, tr("Run from {0}").format(config.root))
+    lines.extend(_tool_fixes(config, chosen, dry_run))
+    if not dry_run:
+        lines += _fix_text(config, by_rule.get(ABSOLUTE, []))
     return FixReport(lines, len(chosen))

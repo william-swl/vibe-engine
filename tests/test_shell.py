@@ -5,6 +5,7 @@ import json
 import pytest
 from conftest import NO_RUFF, Repo
 
+from vibe_engine.messages import tr
 from vibe_engine import astgrep, rules_edit
 from vibe_engine.checks import shellcomments
 from vibe_engine.checks.shared import DEAD_CODE_MESSAGE, EXPLANATION_MESSAGE, MARKER_MESSAGE
@@ -98,7 +99,7 @@ def test_comment_messages_say_what_to_do(repo: Repo) -> None:
     repo.configure(NO_CHECKER)
     repo.write("run.sh", 'echo a\n# TODO: handle retries\n# rm -rf "$build"\n# it explains the obvious\n')
     messages = [violation.message for violation in violations_in(repo)]
-    assert messages == [MARKER_MESSAGE, DEAD_CODE_MESSAGE, EXPLANATION_MESSAGE]
+    assert messages == [tr(MARKER_MESSAGE), tr(DEAD_CODE_MESSAGE), tr(EXPLANATION_MESSAGE)]
 
 
 @pytest.mark.parametrize(

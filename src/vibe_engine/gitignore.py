@@ -10,7 +10,7 @@ from pathlib import Path
 from . import install_state
 from .config import Config, ConfigError
 from .files import discover, find_named, git, git_root, write_atomic
-from .ignore_messages import translations
+from .messages import translations
 
 PYTHON_DIRS = ("__pycache__", ".venv", ".pytest_cache", ".mypy_cache", ".ruff_cache")
 NODE_DIRS = ("node_modules",)
@@ -149,17 +149,26 @@ def _init_rules(config: Config) -> list[str]:
     return rules
 
 
-def import_defaults(config: Config) -> list[str]:
+def pending_defaults(config: Config) -> tuple[IgnoreFile, list[str]]:
     root = config.root
     located = git_root(root)
-    lang = translations(root)
+    lang = translations()
     try:
         target = IgnoreFile.read(root, lang)
         wanted = target.missing(_init_rules(config))
         protected = _default_exceptions(root, wanted, lang, has_git=located is not None)
         wanted = [rule for rule in wanted if rule not in protected]
-        if not wanted:
-            return []
+        return target, wanted
+    except OSError as error:
+        raise ConfigError(lang.gettext("Could not update .gitignore ({error}).").format(error=error)) from error
+
+
+def import_defaults(config: Config) -> list[str]:
+    target, wanted = pending_defaults(config)
+    if not wanted:
+        return []
+    lang = translations()
+    try:
         target.write(wanted, lang)
     except OSError as error:
         raise ConfigError(lang.gettext("Could not update .gitignore ({error}).").format(error=error)) from error
@@ -194,9 +203,9 @@ def _display(value: str) -> str:
     return value if value.isprintable() else repr(value)
 
 
-def run(folder: Path, *, apply: bool, preference: str | None) -> int:
+def run(folder: Path, *, apply: bool) -> int:
     root = git_root(folder)
-    lang = translations(root or folder, preference)
+    lang = translations()
     if root is None:
         raise ConfigError(lang.gettext("Run this command in a Git worktree or pass --root PATH."))
     try:

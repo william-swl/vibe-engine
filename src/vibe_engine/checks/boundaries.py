@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 
+from ..messages import tr
 from ..config import Boundary
 from ..model import Violation
 from ..modules import matches, resolve_relative
@@ -46,7 +47,7 @@ def check(
                         f"boundary:{item.source}",
                         rel,
                         node.lineno,
-                        f"{item.message}（{item.source} 不得依赖 {crossed}）",
+                        tr("{0} ({1} must not depend on {2})").format(item.message, item.source, crossed),
                         lines[node.lineno - 1].strip(),
                     )
                 )

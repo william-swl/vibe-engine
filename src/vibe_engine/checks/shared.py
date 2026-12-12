@@ -3,23 +3,20 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+from ..messages import tr
 COMMENT_BAN = "engine:comment-ban"
 NO_SUPPRESSION = "engine:no-suppression"
 DOCSTRING_BAN = "engine:docstring-ban"
 
 EXPLANATION_MESSAGE = (
-    "禁止注释：注释不可执行、容易过时。不要只删掉这一行而保留它所辩解的做法。"
-    "它在解释一个绕路或例外：先把那个做法改对。"
-    "它在说明代码做什么：用改名或拆函数让代码自己说清楚。"
-    "它在提醒“这里不能改”：把约束写成测试，或用 `vibe-engine rule ban` / `vibe-engine rule boundary` 写成规则。"
+    "Comments go stale. Fix any workaround first. Use names or functions to explain behavior and enforce constraints with tests, `vibe-engine rule ban` or `vibe-engine rule boundary`."
 )
 MARKER_MESSAGE = (
-    "这条注释标记了一个未完成或临时的做法。现在把它做完或改对；"
-    "做不完就告诉用户，并把它写成会失败的测试或 `vibe-engine rule ban`，不要留言了事。"
+    "This comment marks unfinished or temporary work. Complete it now or report the issue and capture it with a failing test or `vibe-engine rule ban`."
 )
-DEAD_CODE_MESSAGE = "这是被注释掉的代码：直接删除，历史在 git 里。"
+DEAD_CODE_MESSAGE = "Remove commented-out code. Git retains the history."
 SUPPRESSION_MESSAGE = (
-    "禁止就地屏蔽检查：修复根因。若这条规则确实不适用于本仓，在 engine.toml 里调整规则并说明原因，让改动可被审查。"
+    "Inline suppressions are prohibited. Fix the cause or document a project-specific rule change in engine.toml."
 )
 
 MARKER = re.compile(
@@ -30,7 +27,7 @@ MARKER = re.compile(
 
 def message_for(body: str, is_dead_code: Callable[[str], bool]) -> str:
     if MARKER.search(body):
-        return MARKER_MESSAGE
+        return tr(MARKER_MESSAGE)
     if is_dead_code(body):
-        return DEAD_CODE_MESSAGE
-    return EXPLANATION_MESSAGE
+        return tr(DEAD_CODE_MESSAGE)
+    return tr(EXPLANATION_MESSAGE)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import sys
 
+from ..messages import tr
 from .. import astgrep
 from ..checks import banned, boundaries, comments, ruff, strings
 from ..architecture import ImportGraph
@@ -12,11 +13,10 @@ from .base import Language, Outcome
 
 
 def _unparsed(rel: str, error: Exception) -> str:
-    detail = f"第 {error.lineno} 行：{error.msg}" if isinstance(error, SyntaxError) else str(error)
+    detail = tr("Line {0}: {1}").format(error.lineno, error.msg) if isinstance(error, SyntaxError) else str(error)
     running = f"{sys.version_info.major}.{sys.version_info.minor}"
     return (
-        f"{rel} 的语法树检查被跳过（{detail}）：禁用 API、依赖方向、导入图和裸字符串没有覆盖它，注释和 ruff 检查照常。"
-        f"vibe-engine 运行在 Python {running}，文件若用了更新的语法，用更新的 Python 重装 vibe-engine 即可消除这条提示。"
+        tr("Skipped syntax tree checks for {0} ({1}). Banned APIs, dependency direction, import graph and bare strings are unchecked. Comments and ruff still run. vibe-engine uses Python {2}. Reinstall with a newer Python for newer syntax.").format(rel, detail, running)
     )
 
 

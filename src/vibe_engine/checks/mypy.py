@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from ..messages import tr
 from .. import engine_dir
 from ..config import Config, under
 from ..files import python_inputs
@@ -91,9 +92,9 @@ def _violations(
             if rel not in lines:
                 lines[rel] = (root / rel).read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError as error:
-            return [], f"Mypy 无法读取诊断对应的文件：{error}"
+            return [], tr("Cannot read file for Mypy diagnostic: {0}").format(error)
         if row > len(lines[rel]):
-            return [], f"Mypy 诊断的行号超出文件范围：{rel}:{row}"
+            return [], tr("Mypy diagnostic beyond end of file: {0}:{1}").format(rel, row)
         found.append(Violation(f"{PREFIX}{code}", rel, row, message, lines[rel][row - 1].strip()))
     return found, None
 
@@ -122,21 +123,21 @@ def check(
                 "--", *targets,
             ])
     except subprocess.TimeoutExpired:
-        return [], f"Mypy 超过 {config.mypy.timeout} 秒没有结束", []
+        return [], tr("Mypy timed out after {0}s").format(config.mypy.timeout), []
     except (OSError, ValueError) as error:
-        return [], f"Mypy 无法运行：{error}。请在项目环境安装 Mypy，或设置 [mypy].command。", []
+        return [], tr("Cannot run Mypy: {0}. Install Mypy in the project environment or set [mypy].command.").format(error), []
     if result.returncode not in (0, 1):
         detail = (result.stderr.strip() or result.stdout.strip())[-2000:]
-        return [], f"Mypy 运行失败（退出码 {result.returncode}）：{detail}", []
+        return [], tr("Mypy failed (exit {0}): {1}").format(result.returncode, detail), []
     try:
         errors = _parse(result.stdout, legacy)
     except ValueError as error:
-        return [], f"Mypy 输出无法解析：{str(error)[:300]}", []
+        return [], tr("Cannot parse Mypy output: {0}").format(str(error)[:300]), []
     if bool(errors) != (result.returncode == 1):
-        return [], f"Mypy 的诊断与退出码 {result.returncode} 不一致", []
+        return [], tr("Mypy diagnostics conflict with exit code {0}").format(result.returncode), []
     found, issue = _violations(config.root, files, errors)
     if issue is not None:
         return [], issue, []
     stderr = result.stderr.strip()
-    notices = [f"Mypy 标准错误输出：{stderr[-2000:]}"] if stderr else []
+    notices = [tr("Mypy stderr: {0}").format(stderr[-2000:])] if stderr else []
     return found, None, notices

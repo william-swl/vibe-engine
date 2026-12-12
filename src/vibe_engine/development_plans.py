@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from .messages import tr
 from . import install_state
 from .config import Config, ConfigError, DevelopmentPlans
 from .files import git, in_work_tree, write_atomic
@@ -42,21 +43,21 @@ def is_plan(path: Path, fields: dict, root: Path) -> bool:
 def _directory(root: Path, plans: DevelopmentPlans) -> Path:
     directory = root / plans.directory
     if directory.resolve() != directory or (directory.exists() and not directory.is_dir()):
-        raise ConfigError(f"开发计划目录必须是仓库内的普通目录：{plans.directory}/")
+        raise ConfigError(tr("Plan directory must be a regular directory in the repository: {0}/").format(plans.directory))
     return directory
 
 
 def _ignored(root: Path, relative: str) -> bool:
     result = git(root, "check-ignore", "--no-index", "-q", "--", relative)
     if result.returncode not in (0, 1):
-        raise ConfigError(f"无法检查开发计划的 Git 忽略状态：{result.stderr.strip()}")
+        raise ConfigError(tr("Cannot check Git ignore status for development plans: {0}").format(result.stderr.strip()))
     return result.returncode == 0
 
 
 def _tracked(root: Path, relative: str) -> bool:
     result = git(root, "ls-files", "-z", "--", f":(literal){relative}")
     if result.returncode:
-        raise ConfigError(f"无法检查已跟踪的开发计划：{result.stderr.strip()}")
+        raise ConfigError(tr("Cannot check tracked development plans: {0}").format(result.stderr.strip()))
     return bool(result.stdout)
 
 
@@ -64,10 +65,10 @@ def _ignore_update(root: Path, plans: DevelopmentPlans) -> tuple[Path, str, str]
     _directory(root, plans)
     has_git = in_work_tree(root)
     if has_git and not plans.git_tracked and _tracked(root, f"{plans.directory}/"):
-        raise ConfigError(f"{plans.directory}/ 已含 Git 跟踪的文件。请迁移这些文件或设置 git_tracked = true。")
+        raise ConfigError(tr("{0}/ already contains tracked files. Move them or set git_tracked = true.").format(plans.directory))
     path = root / ".gitignore"
     if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise ConfigError("仓库根目录的 .gitignore 必须是普通文件。")
+        raise ConfigError(tr("The root .gitignore must be a regular file."))
     original = path.read_bytes().decode("utf-8", errors="surrogateescape") if path.exists() else ""
     updated = original
     rule = f"/{plans.directory}/"
@@ -84,12 +85,12 @@ def _ignore_update(root: Path, plans: DevelopmentPlans) -> tuple[Path, str, str]
 def preview_ignore(config: Config) -> str:
     plans = config.development_plans
     if plans is None:
-        return "保留已有 .gitignore 规则"
+        return tr("keep the existing ignore rule for")
     _, original, updated = _ignore_update(config.root, plans)
     if original == updated:
-        return "保持 .gitignore 现有内容"
-    action = "移除引擎添加的规则" if plans.git_tracked else "加入忽略规则"
-    return f".gitignore 将{action} /{plans.directory}/"
+        return tr("keep existing content for")
+    action = tr("remove the engine rule for") if plans.git_tracked else tr("add an ignore rule for")
+    return tr(".gitignore will {0} /{1}/").format(action, plans.directory)
 
 
 @contextmanager
@@ -106,7 +107,7 @@ def updating_ignore(config: Config) -> Iterator[None]:
         write_atomic(path, encoded)
     try:
         if in_work_tree(root) and _ignored(root, f"{plans.directory}/vibe-engine-plan-ignore-probe.md") == plans.git_tracked:
-            raise ConfigError(f"{plans.directory}/ 的 Git 忽略规则与 git_tracked 冲突，请检查现有忽略规则。")
+            raise ConfigError(tr("Ignore rules for {0}/ conflict with git_tracked. Check existing rules.").format(plans.directory))
         yield
     except (ConfigError, OSError, KeyboardInterrupt):
         if updated != original and not path.is_symlink() and path.is_file() and path.read_bytes() == encoded:
@@ -130,7 +131,7 @@ def validate_path(config: Config, path: Path, plans: DevelopmentPlans) -> None:
         parent / plans.directory in parents and parent.resolve() == root for parent in parents
     )
     if directory not in path.resolve().parents or not under_configured_path:
-        raise ConfigError(f"开发计划必须写到仓库的 {plans.directory}/：{path}")
+        raise ConfigError(tr("Save development plans under {0}/ in the repository: {1}").format(plans.directory, path))
 
 
 def validate_tracking(config: Config, path: Path, plans: DevelopmentPlans) -> None:
@@ -139,9 +140,9 @@ def validate_tracking(config: Config, path: Path, plans: DevelopmentPlans) -> No
         return
     relative = path.resolve().relative_to(root).as_posix()
     if not plans.git_tracked and _tracked(root, relative):
-        raise ConfigError(f"开发计划已经被 Git 跟踪：{relative}。请将其移出索引。")
+        raise ConfigError(tr("Development plan is already tracked: {0}. Remove it from the index.").format(relative))
     if _ignored(root, relative) == plans.git_tracked:
-        raise ConfigError(f"开发计划路径的 Git 忽略规则与 git_tracked 冲突：{relative}。请运行 `vibe-engine init` 检查。")
+        raise ConfigError(tr("Ignore rules for the plan conflict with git_tracked: {0}. Run `vibe-engine init` to check.").format(relative))
 
 
 def prepare(config: Config, path: Path, fields: dict) -> None:

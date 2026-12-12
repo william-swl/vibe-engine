@@ -5,6 +5,7 @@ import shlex
 import time
 from pathlib import Path
 
+from .messages import tr
 from . import evidence, touch
 from .config import CONFIG_NAME, Command, Config, ConfigError, load_config, parse_config
 from .detect import FAST_SECONDS, VALIDATE_TIMEOUT
@@ -23,26 +24,26 @@ def _tail(output: str, *, compact: bool = False) -> str:
 def run(config: Config, name: str, *, compact: bool = False) -> tuple[bool, list[str]]:
     command = next((item for item in config.commands if item.name == name), None)
     if command is None:
-        known = "、".join(item.name for item in config.commands) or "（还没有任何命令）"
-        raise ConfigError(f"engine.toml 里没有名为 {name} 的 [[command]]。现有：{known}")
+        known = "、".join(item.name for item in config.commands) or tr("(no commands yet)")
+        raise ConfigError(tr("Unknown command {0} in engine.toml. Available: {1}").format(name, known))
     before = evidence.digest(config, command) if command.verify else ""
     started = time.monotonic()
     code, output, timed_out = _run_shell(command.run, config.root, command.timeout)
     seconds = time.monotonic() - started
     passed = code == 0 and not timed_out
     problem = evidence.settle(config, command, before, passed, timed_out, output, seconds) if command.verify else None
-    lines = [f"运行 {command.name}：{command.run}", _tail(output, compact=compact)]
+    lines = [tr("Running {0}: {1}").format(command.name, command.run), _tail(output, compact=compact)]
     if timed_out:
-        return False, [*lines, f"超过 {command.timeout} 秒没有结束，已终止。"]
+        return False, [*lines, tr("Stopped after {0}s.").format(command.timeout)]
     if code != 0:
-        return False, [*lines, f"失败（退出码 {code}），没有写验证记录；针对同一内容的旧记录已作废。"]
+        return False, [*lines, tr("Failed (exit {0}). No evidence saved. Prior evidence for this content was invalidated.").format(code)]
     if problem:
         return False, [*lines, problem]
-    status = f"通过（{seconds:.1f} 秒）"
+    status = tr("Passed in {0:.1f}s").format(seconds)
     if command.verify:
-        status += f"，已写验证记录：针对 {len(evidence.covered_files(config, command))} 个文件的当前内容。"
+        status += tr(". Saved evidence for {0} files.").format(len(evidence.covered_files(config, command)))
     else:
-        status += "。这条命令没有 verify = true，所以不写验证记录。"
+        status += tr(". Evidence requires verify = true.")
     if compact:
         summary = "".join(output.rstrip().splitlines()[-1:]).strip()[:COMPACT_SUMMARY_LIMIT]
         return True, [f"{command.name} {status}", summary]
@@ -52,21 +53,21 @@ def run(config: Config, name: str, *, compact: bool = False) -> tuple[bool, list
 def add(root: Path, name: str, run_text: str, files: list[str], feature: str, *, compact: bool = False) -> list[str]:
     config = load_config(root)
     if any(item.name == name for item in config.commands):
-        raise ConfigError(f"已经有名为 {name} 的 [[command]]")
+        raise ConfigError(tr("Command {0} already exists").format(name))
     if not files:
-        raise ConfigError("--files 至少写一个：说明改了哪些文件要重新验证")
+        raise ConfigError(tr("Provide at least one --files pattern"))
     draft = Command(name=name, run=run_text, files=tuple(files), verify=True)
     before = evidence.digest(config, draft)
     if not before:
-        return [f"没有加入：{evidence.no_coverage(draft)}"]
+        return [tr("Not added: {0}").format(evidence.no_coverage(draft))]
     started = time.monotonic()
     code, output, timed_out = _run_shell(run_text, root, VALIDATE_TIMEOUT)
     seconds = time.monotonic() - started
     if timed_out or code != 0:
-        why = f"超过 {VALIDATE_TIMEOUT} 秒没有结束" if timed_out else f"现在就不通过（退出码 {code}）"
-        return [f"没有加入：{why}。", _tail(output, compact=compact)]
+        why = tr("Timed out after {0}s").format(VALIDATE_TIMEOUT) if timed_out else tr("Failed with exit code {0}").format(code)
+        return [tr("Not added: {0}.").format(why), _tail(output, compact=compact)]
     if evidence.digest(config, draft) != before:
-        return [f"没有加入：{evidence.CHANGED_DURING_RUN}", _tail(output, compact=compact)]
+        return [tr("Not added: {0}").format(tr(evidence.CHANGED_DURING_RUN)), _tail(output, compact=compact)]
     gates = ["hook", "commit", "ci"] if seconds <= FAST_SECONDS else ["commit", "ci"]
     block = [
         "[[command]]",
@@ -90,11 +91,11 @@ def add(root: Path, name: str, run_text: str, files: list[str], feature: str, *,
         if not ok:
             if target.read_text(encoding="utf-8") == updated:
                 write_atomic(target, original)
-            return ["没有加入：验证命令在更新后的配置上未通过。", *lines]
+            return [tr("Not added. Verification failed with the new configuration."), *lines]
     else:
         evidence.write(fresh, command, output, seconds, before)
-    where = "agent 收工、提交、CI" if "hook" in gates else "提交、CI（太慢，不放进 agent 收工；收工时只核对验证记录）"
-    return [f"已加入 {name}：用时 {seconds:.1f} 秒，会用于 {where}，并写了第一份验证记录。"]
+    where = tr("agent, commit, CI") if "hook" in gates else tr("commit and CI (agent checks evidence only)")
+    return [tr("Added {0} in {1:.1f}s for {2}. Saved initial evidence.").format(name, seconds, where)]
 
 
 def _query_paths(root: Path, paths: list[str] | None) -> set[str] | None:
@@ -114,13 +115,13 @@ def needed(config: Config, paths: list[str] | None = None, *, verbose: bool = Fa
         label = f"{command.name}（{command.feature}）" if command.feature else command.name
         if evidence.is_fresh(config, command):
             if verbose:
-                lines.append(f"{label}：已覆盖且有效")
+                lines.append(tr("{0}: valid evidence").format(label))
             continue
         if command.defer_to_commit:
-            lines.append(f"{label}：提交时自动验证")
+            lines.append(tr("{0}: verified automatically at commit").format(label))
         else:
-            lines.append(f"{label}：待验证 → vibe-engine verify {shlex.quote(command.name)}")
+            lines.append(tr("{0}: pending → vibe-engine verify {1}").format(label, shlex.quote(command.name)))
         pending = True
     if not pending:
-        lines.append("当前改动没有待验证的功能命令。")
+        lines.append(tr("No pending verification for current changes."))
     return lines

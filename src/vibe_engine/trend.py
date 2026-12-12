@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
+from .messages import tr
 from . import baseline
 from .config import BASELINE_NAME, ConfigError
 from .files import git
@@ -38,7 +39,7 @@ def history(root: Path, now: str, limit: int = LIMIT, points: int = POINTS, *, w
     current = _point(working.read_text(encoding="utf-8"), None, now) if working.is_file() else None
     listed = git(root, "log", "--format=%H%x09%cI", f"--max-count={limit}", "--", BASELINE_NAME)
     if listed.returncode != 0:
-        return {"available": False, "reason": "不是 git 仓库，没有基线历史", "points": []}
+        return {"available": False, "reason": tr("No baseline history outside Git."), "points": []}
     commits = [line.split("\t") for line in listed.stdout.splitlines() if "\t" in line]
     found = []
     for sha, date in _sample(list(reversed(commits)), points):
@@ -49,5 +50,5 @@ def history(root: Path, now: str, limit: int = LIMIT, points: int = POINTS, *, w
     if current:
         found.append(current)
     if not found:
-        return {"available": False, "reason": "基线还没有历史记录", "points": []}
+        return {"available": False, "reason": tr("No baseline history yet."), "points": []}
     return {"available": True, "reason": "", "points": found}

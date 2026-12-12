@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .messages import tr
 from .config import ConfigError
 from .migration_io import SECRET, run, sources
 
@@ -12,18 +13,18 @@ from .migration_io import SECRET, run, sources
 def manifest(root: Path) -> dict[str, Any]:
     data = json.loads((root / 'package.json').read_bytes())
     if not isinstance(data, dict):
-        raise ConfigError('package.json 应为对象。')
+        raise ConfigError(tr("package.json must be an object."))
     return data
 
 
 def scripts(data: object, name: str) -> dict[str, str]:
     if not isinstance(data, dict):
-        raise ConfigError(f'{name} 应为对象。')
+        raise ConfigError(tr("{0} must be an object.").format(name))
     commands = data.get('scripts')
     if commands is None:
         return {}
     if not isinstance(commands, dict) or any(not isinstance(command, str) for command in commands.values()):
-        raise ConfigError(f'{name} scripts 必须是命令字符串的映射。')
+        raise ConfigError(tr("{0} scripts must map names to command strings.").format(name))
     return commands
 
 
@@ -32,7 +33,7 @@ def workspaces(data: dict[str, Any]) -> list[str]:
     if isinstance(items, dict) and set(items) == {'packages'}:
         items = items['packages']
     if not isinstance(items, list) or any(not isinstance(p, str) or p.startswith(('/', '!')) or '..' in Path(p).parts for p in items):
-        raise ConfigError('package.json workspaces 模式需要人工确认。')
+        raise ConfigError(tr("Review package.json workspace patterns manually."))
     return items
 
 
@@ -40,18 +41,18 @@ def inspect(root: Path) -> list[str]:
     data = manifest(root)
     for path in sources(root):
         if path.parent != Path('.') and path.name in {'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'}:
-            raise ConfigError(f'{path} 是独立嵌套锁；请先确定需要迁移的根和对应 CI。')
+            raise ConfigError(tr("{0} is a nested lockfile. Confirm root and CI scope.").format(path))
     if not str(data.get('packageManager', 'npm')).split('@')[0] == 'npm':
-        raise ConfigError('package.json packageManager 与 npm 来源不一致。')
+        raise ConfigError(tr("packageManager conflicts with npm in package.json."))
     for name in ('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'yarn.lock', 'npm-shrinkwrap.json', 'bun.lock', 'bun.lockb'):
         if (root / name).exists():
-            raise ConfigError(f'{name} 与 npm 迁移目标冲突。')
+            raise ConfigError(tr("{0} conflicts with the npm migration target.").format(name))
     for name in ('.npmrc', 'package-lock.json', 'package.json'):
         path = root / name
         if path.exists():
             for number, line in enumerate(path.read_text().splitlines(), 1):
                 if SECRET.search(line) or re.search(r'(?i)(?:_auth(?:token)?|_password)\s*=\s*(?!\$\{)\S', line):
-                    raise ConfigError(f'{name}:{number} 包含凭据，请改用环境变量。')
+                    raise ConfigError(tr("Credentials at {0}:{1}. Use environment variables.").format(name, number))
     return ['package.json', 'pnpm-lock.yaml', *(['pnpm-workspace.yaml'] if workspaces(data) else []), '-package-lock.json']
 
 
@@ -62,7 +63,7 @@ def check_node(root: Path) -> None:
         if path.exists():
             wanted = path.read_text().strip().lstrip('v')
             if not (actual == wanted or actual.startswith(wanted + '.')):
-                raise ConfigError(f'{name} 指定的 Node 版本与当前 {actual} 不匹配。')
+                raise ConfigError(tr("Node version in {0} does not match current version {1}.").format(name, actual))
 
 
 def generate(root: Path, version: str) -> None:

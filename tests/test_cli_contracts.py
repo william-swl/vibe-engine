@@ -220,3 +220,106 @@ instead = "subprocess"
     rows = {row["rule"]: row for row in json.loads(capsys.readouterr().out)}
     assert (rows[broad]["baselined"], rows[broad]["blocked"], rows[broad]["last_blocked"]) == (2, 1, "2026-01-01")
     assert (rows[specific]["baselined"], rows[specific]["blocked"], rows[specific]["last_blocked"]) == (8, 2, "2026-03-01")
+
+
+def test_preview_is_read_only_in_all_modes(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.git("init", "-q")
+    repo.write("tests/test_probe.py", "open('executed', 'w').close()\n")
+    args = ["init", "--dry-run", "--ui-lang", "en"]
+    assert cli(repo, *args) == 0
+    out = capsys.readouterr().out
+    assert "First setup" in out and "pytest" in out and ".gitignore" in out and "Preview only" in out
+    assert not (repo.root / "engine.toml").exists()
+    repo.configure('[[command]]\nname="probe"\nrun="touch executed"\n')
+    repo.commit_all()
+    before = repo.git("status", "--porcelain")
+    index = repo.git("write-tree")
+    config = (repo.root / ".git/config").read_bytes()
+    assert cli(repo, *args) == 0
+    out = capsys.readouterr().out
+    assert "Activate local hooks" in out and "touch executed" not in out
+    assert cli(repo, *args, "--advanced") == 0
+    out = capsys.readouterr().out
+    assert "Reconfigure project" in out and "touch executed" in out
+    assert not (repo.root / "executed").exists()
+    assert not (repo.root / ".engine").exists()
+    assert repo.git("status", "--porcelain") == before
+    assert repo.git("write-tree") == index
+    assert (repo.root / ".git/config").read_bytes() == config
+
+
+def test_ui_preference_and_overrides(repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.delenv("VIBE_ENGINE_UI_LANG", raising=False)
+    repo.git("init", "-q")
+    repo.write("a.py", "x = 1\n")
+    assert cli(repo, "init", "--yes", "--no-commands") == 0
+    out = capsys.readouterr().out
+    assert "First setup" in out and not any("\u4e00" <= c <= "\u9fff" for c in out)
+    repo.git("config", "--local", "vibe-engine.language", "zh")
+    assert cli(repo, "fix") == 0
+    assert "没有可以安全自动修复" in capsys.readouterr().out
+    assert cli(repo, "fix", "--ui-lang", "en") == 0
+    assert "No safe fixes available." in capsys.readouterr().out
+    assert cli(repo, "init", "--dry-run") == 0
+    assert "仅预览" in capsys.readouterr().out
+    assert cli(repo, "fix", "--ui-lang", "en", "--rule", " ") == 2
+    assert "--rule cannot be blank" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as help_exit:
+        main(["--ui-lang", "en", "rule", "ban", "--help"])
+    assert help_exit.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "--lang" in help_text and "language" in help_text
+
+
+def test_baseline_notice_only_on_local_fallback(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.configure()
+    repo.commit_all()
+    repo.write("local.txt", "local")
+    for mode in ("missing", "local", "staged"):
+        if mode == "local":
+            assert cli(repo, "baseline") == 0
+        if mode == "staged":
+            repo.git("add", ".engine/baseline.json")
+        capsys.readouterr()
+        for fmt in ("text", "json"):
+            assert cli(repo, "check", "--gate", "commit", "--format", fmt, "--ui-lang", "en") == 0
+            output = capsys.readouterr().out
+            assert ("Using local .engine/baseline.json" in output) == (mode == "local")
+
+
+def test_translation_keys_and_placeholders() -> None:
+    import ast
+    from pathlib import Path
+    from string import Formatter
+
+    from vibe_engine import messages
+
+    keys = set()
+    strings = set()
+    for path in Path(messages.__file__).parent.rglob("*.py"):
+        if path.name == "messages.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_bytes())):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                strings.add(node.value)
+            if not isinstance(node, ast.Call) or not node.args or not isinstance(node.args[0], ast.Constant):
+                continue
+            if isinstance(node.func, ast.Name) and node.func.id == "tr":
+                keys.add(node.args[0].value)
+            if isinstance(node.func, ast.Attribute) and node.func.attr in ("gettext", "ngettext"):
+                keys.add(node.args[0].value)
+    assert keys <= messages.CHINESE.keys() <= strings
+    for english, chinese in messages.CHINESE.items():
+        assert chinese.strip()
+        assert sorted(part[1:] for part in Formatter().parse(english) if part[1] is not None) == sorted(
+            part[1:] for part in Formatter().parse(chinese) if part[1] is not None
+        )
+
+
+def test_ui_language_preserves_findings(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.configure()
+    repo.write("example.py", "# TODO: finish\n")
+    for language, expected in (("en", "unfinished"), ("zh", "未完成")):
+        assert cli(repo, "check", "--ui-lang", language) == 1
+        out = capsys.readouterr().out
+        assert "example.py:1 [engine:comment-ban]" in out and expected in out

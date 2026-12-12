@@ -11,6 +11,11 @@ from vibe_engine.cli import main
 INIT_FLAGS = ("--yes", "--no-commands", "--no-baseline", "--agents", "claude")
 
 
+@pytest.fixture(autouse=True)
+def english_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VIBE_ENGINE_UI_LANG", raising=False)
+
+
 def init(repo: Repo, *args: str) -> int:
     return main(["init", "--root", str(repo.root), *INIT_FLAGS, *args])
 
@@ -111,7 +116,7 @@ def test_ignore_confirmation_and_language_preference(
     assert main(["ignore", "--root", str(repo.root)]) == 0
     assert "已向 .gitignore 添加 1 条规则。" in capsys.readouterr().out
     assert repo.git("check-ignore", ".env") == ".env"
-    assert main(["ignore", "--lang", "en", "--root", str(repo.root)]) == 0
+    assert main(["ignore", "--ui-lang", "en", "--root", str(repo.root)]) == 0
     assert "No missing .gitignore rules found." in capsys.readouterr().out
 
 

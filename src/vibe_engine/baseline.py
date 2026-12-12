@@ -5,6 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from .messages import tr
 from . import __version__, languages
 from .config import BASELINE_NAME, ConfigError
 from .files import write_atomic
@@ -27,7 +28,7 @@ def parse(text: str) -> Counter:
                 for fingerprint, count in fingerprints.items():
                     entries[(rule, path, fingerprint)] = int(count)
     except (ValueError, AttributeError, TypeError, OverflowError) as error:
-        raise ConfigError(f"{BASELINE_NAME} 已损坏：{error}") from error
+        raise ConfigError(tr("Corrupt file {0}: {1}").format(BASELINE_NAME, error)) from error
     return +entries
 
 
@@ -65,7 +66,7 @@ def load(root: Path) -> Counter | None:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
-        raise ConfigError(f"无法读取 {BASELINE_NAME}：{error}") from error
+        raise ConfigError(tr("Cannot read {0}: {1}").format(BASELINE_NAME, error)) from error
     return parse(text)
 
 

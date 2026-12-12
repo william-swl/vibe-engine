@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from .messages import tr
 from .config import ConfigError
 from .files import git
 from .install_state import locked
@@ -116,13 +117,13 @@ def worktree_lock(admin: Path) -> Iterator[None]:
         with locked(directory):
             yield
     except OSError as error:
-        raise ConfigError(f"工作树操作失败：{error}") from error
+        raise ConfigError(tr("Worktree operation failed: {0}").format(error)) from error
 
 
 def _run(root: Path, *args: str) -> str:
     result = git(root, *args)
     if result.returncode:
-        raise ConfigError(result.stderr.strip() or f"Git 操作失败：{args[0]}")
+        raise ConfigError(result.stderr.strip() or tr("Git operation failed: {0}").format(args[0]))
     return result.stdout.rstrip("\n")
 
 
@@ -135,11 +136,11 @@ def _network(root: Path, *args: str, timeout: float = NETWORK_TIMEOUT, extra_env
         result = subprocess.run(args, cwd=root, env=env, pass_fds=pass_fds,
                                 capture_output=True, text=True, errors="replace", timeout=timeout, check=False)
     except subprocess.TimeoutExpired as error:
-        raise ConfigError(f"{args[0]} 网络操作超时，请核对远端状态后重试。") from error
+        raise ConfigError(tr("{0} timed out. Check the remote before retrying.").format(args[0])) from error
     except OSError as error:
-        raise ConfigError(f"无法启动 {args[0]}：{error}") from error
+        raise ConfigError(tr("Cannot start {0}: {1}").format(args[0], error)) from error
     if result.returncode:
-        raise ConfigError(result.stderr.strip() or f"{args[0]} 操作失败。")
+        raise ConfigError(result.stderr.strip() or tr("{0} failed.").format(args[0]))
     return result.stdout.strip()
 
 
@@ -148,21 +149,21 @@ def _sha(root: Path, ref: str) -> str | None:
     if result.returncode == 1:
         return None
     if result.returncode:
-        raise ConfigError(result.stderr.strip() or f"无法读取提交 {ref}。")
+        raise ConfigError(result.stderr.strip() or tr("Cannot read commit {0}.").format(ref))
     return result.stdout.strip()
 
 
 def _ancestor(root: Path, older: str, newer: str) -> bool:
     result = git(root, "merge-base", "--is-ancestor", older, newer)
     if result.returncode not in (0, 1):
-        raise ConfigError(result.stderr.strip() or "无法比较 Git 历史。")
+        raise ConfigError(result.stderr.strip() or tr("Cannot compare Git history."))
     return result.returncode == 0
 
 
 def _branch(root: Path) -> str:
     result = git(root, "symbolic-ref", "--quiet", "HEAD")
     if result.returncode:
-        raise ConfigError("当前没有检出分支。请先检出命名分支。")
+        raise ConfigError(tr("Check out a named branch first."))
     return result.stdout.strip()
 
 
@@ -171,7 +172,7 @@ def _idle(root: Path, *, allow_merge: bool = False) -> None:
         if allow_merge and operation == "MERGE_HEAD":
             continue
         if (root / _run(root, "rev-parse", "--git-path", operation)).exists():
-            raise ConfigError(f"{root} 有尚未结束的 Git 操作（{operation}）。")
+            raise ConfigError(tr("Unfinished Git operation in {0} ({1}).").format(root, operation))
 
 
 def _is_sha(value: str) -> bool:
@@ -187,8 +188,8 @@ def _github_repo(url: str) -> tuple[str, str]:
             match = re.fullmatch(r"(?:[^@/:]+@)?([^/:]+):([^:]+)", url)
             host, path = match.groups() if match else ("", "")
     except ValueError as error:
-        raise ConfigError("无法识别 PR 远程地址。") from error
+        raise ConfigError(tr("Unrecognized PR remote URL.")) from error
     path = path.removesuffix("/").removesuffix(".git")
     if not re.fullmatch(r"[A-Za-z0-9._-]+", host) or not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", path):
-        raise ConfigError("PR 模式需要可识别为 GitHub 仓库的 HTTPS 或 SSH 远程。")
+        raise ConfigError(tr("PR mode requires an HTTPS or SSH GitHub remote."))
     return host, f"{host}/{path}"

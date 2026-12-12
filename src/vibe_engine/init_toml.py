@@ -6,6 +6,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
+from .messages import tr
 from .config import ConfigError, tomllib
 
 HEADER = re.compile(r'(?m)^[ \t]*\[\[?[^\]\n]+\]\]?[^\n]*(?:\n|$)')
@@ -134,5 +135,8 @@ def remove_command(text: str, name: str) -> str:
 
 
 def read_config_text(path: Path) -> str:
-    with path.open(encoding="utf-8", newline="") as source:
-        return source.read()
+    try:
+        with path.open(encoding="utf-8", newline="") as source:
+            return source.read()
+    except (OSError, UnicodeError) as error:
+        raise ConfigError(tr("Cannot read engine.toml: {0}").format(error)) from error

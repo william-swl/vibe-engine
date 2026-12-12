@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from .messages import tr
 from .config import BASELINE_NAME
 from .model import Violation
 from .runner import Result
@@ -20,9 +21,9 @@ def _compact_violations(violations: list[Violation]) -> list[str]:
     lines = []
     for rule, entries in grouped.items():
         locations = "、".join(f"{violation.path}:{violation.line}" for violation in entries[:COMPACT_RULE_LOCATIONS])
-        lines.append(f"{locations} [{rule}] {len(entries)} 处：{entries[0].message}")
+        lines.append(tr("{0} [{1}] {2} findings: {3}").format(locations, rule, len(entries), entries[0].message))
     if lines:
-        lines.append("运行 `vibe-engine check --verbose` 查看详细输出。")
+        lines.append(tr("Run vibe-engine check --verbose for details."))
     return lines
 
 
@@ -35,12 +36,12 @@ def _violation_lines(result: Result, show_all: bool) -> list[str]:
             lines.append(f"    {violation.fingerprint}")
         allowed = result.allowed.get(violation.key, 0)
         if allowed and not show_all:
-            lines.append(f"    （同样的一行在基线内允许 {allowed} 处，现在超出）")
+            lines.append(tr("    (Baseline allows {0} identical lines. Limit exceeded.)").format(allowed))
     if len(shown) > LIMIT:
-        lines.append(f"… 其余 {len(shown) - LIMIT} 处未显示。")
+        lines.append(tr("… {0} more findings omitted.").format(len(shown) - LIMIT))
     if shown:
         by_rule = Counter(violation.rule for violation in shown).most_common(RULE_LIMIT)
-        lines.append("按规则：" + "，".join(f"{rule} ×{amount}" for rule, amount in by_rule))
+        lines.append(tr("By rule: ") + tr(", ").join(f"{rule} ×{amount}" for rule, amount in by_rule))
     return lines
 
 
@@ -48,18 +49,18 @@ def _command_lines(result: Result, *, compact: bool) -> list[str]:
     lines = []
     if compact and result.commands:
         passed = sum(command.ok for command in result.commands)
-        lines.append(f"命令：{passed}/{len(result.commands)} 通过（静态 {result.static_seconds:.2f}s，命令 {result.command_seconds:.2f}s）")
+        lines.append(tr("Commands: {0}/{1} passed (static {2:.2f}s, commands {3:.2f}s)").format(passed, len(result.commands), result.static_seconds, result.command_seconds))
     for command in result.commands:
         if command.selection:
             lines.append(command.selection)
         if command.reused_evidence:
-            lines.append(f"命令 {command.name}：{command.output}")
+            lines.append(tr("Command {0}: {1}").format(command.name, command.output))
             continue
         if compact and command.ok:
             continue
-        status = "通过" if command.ok else "超时" if command.timed_out else "失败"
-        source = f"，共享 {command.shared_from}（用例累计）" if command.shared_from else ""
-        lines.append(f"命令 {command.name} {status}（{command.seconds:.2f} 秒{source}）")
+        status = tr("Passed") if command.ok else tr("Timed out") if command.timed_out else tr("Failed")
+        source = tr(", sharing {0} (cumulative)").format(command.shared_from) if command.shared_from else ""
+        lines.append(tr("Command {0} {1} ({2:.2f}s{3})").format(command.name, status, command.seconds, source))
         if not command.ok:
             lines.append(f"    {command.run}")
             output = command.output.splitlines()
@@ -67,30 +68,30 @@ def _command_lines(result: Result, *, compact: bool) -> list[str]:
         elif command.output:
             lines.append(f"    {command.output.splitlines()[-1]}")
     if result.commands and not compact:
-        lines.append(f"耗时：静态检查 {result.static_seconds:.2f} 秒，命令阶段 {result.command_seconds:.2f} 秒。")
+        lines.append(tr("Static checks {0:.2f}s, commands {1:.2f}s.").format(result.static_seconds, result.command_seconds))
     return lines
 
 
 def render(result: Result, show_all: bool = False, *, compact: bool = False) -> str:
-    lines = [f"警告：{warning}" for warning in result.warnings]
+    lines = [tr("Warning: {0}").format(warning) for warning in result.warnings]
     lines.extend(_compact_violations(result.new) if compact and not show_all else _violation_lines(result, show_all))
     for error in result.errors:
-        lines.append(f"检查器出错：{error}")
+        lines.append(tr("Checker error: {0}").format(error))
     for notice in result.notices[:NOTICE_LIMIT]:
-        lines.append(f"提示：{notice}")
+        lines.append(tr("Note: {0}").format(notice))
     if len(result.notices) > NOTICE_LIMIT:
-        lines.append(f"提示：另有 {len(result.notices) - NOTICE_LIMIT} 条同类提示。")
+        lines.append(tr("{0} further notices.").format(len(result.notices) - NOTICE_LIMIT))
     lines.extend(_command_lines(result, compact=compact))
     if result.rewrote:
-        lines.append(f"基线已更新（收紧 {result.loose} 处），请一并提交 {BASELINE_NAME}。")
+        lines.append(tr("Removed {0} baseline entries. Commit {1} too.").format(result.loose, BASELINE_NAME))
     elif result.loose and result.gate in ("commit", "ci"):
-        lines.append(f"基线比现状宽松 {result.loose} 处：在本地运行 `vibe-engine check` 收紧，再暂存 {BASELINE_NAME} 后提交。")
+        lines.append(tr("The baseline has {0} extra entries. Run vibe-engine check and stage {1}.").format(result.loose, BASELINE_NAME))
     if result.new and not result.has_baseline:
-        lines.append("还没有基线。旧仓首次接入：运行 `vibe-engine baseline` 记录存量，之后只拦新增。")
-    status = "通过" if result.ok else "未通过"
-    summary = f"{status}：新增违规 {len(result.new)} 处，基线内存量 {sum(result.allowed.values())} 处"
+        lines.append(tr("No baseline yet. Run vibe-engine baseline to record existing findings."))
+    status = tr("Passed") if result.ok else tr("Failed checks")
+    summary = tr("{0}: {1} new findings, {2} in baseline").format(status, len(result.new), sum(result.allowed.values()))
     if not compact or not result.commands:
         passed = sum(command.ok for command in result.commands)
-        summary += f"，命令 {passed}/{len(result.commands)} 通过"
-    lines.append(summary + "。")
+        summary += tr(", {0}/{1} commands passed").format(passed, len(result.commands))
+    lines.append(summary + tr("."))
     return "\n".join(lines)

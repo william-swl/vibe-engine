@@ -7,6 +7,7 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 
+from .messages import tr
 from .config import CONFIG_NAME, GENERATED_SUFFIXES, JS_BUILD_DIRS, LANGUAGE_EXTENSIONS, SKIP_DIRS, Config, ConfigError, language_of
 
 
@@ -22,7 +23,7 @@ def git(
         return subprocess.run(command, cwd=root, env=env, input=stdin, capture_output=True,
                               encoding="utf-8", errors="surrogateescape", check=False)
     except OSError as error:
-        return subprocess.CompletedProcess(command, 127, "", f"Git 无法启动：{error}")
+        return subprocess.CompletedProcess(command, 127, "", tr("Git could not start: {0}").format(error))
 
 
 def git_root(folder: Path) -> Path | None:
@@ -40,7 +41,7 @@ def init_root(folder: Path) -> Path:
 
 def project_path(root: Path, value: str) -> str:
     if not value.strip():
-        raise ConfigError("--path 不能为空")
+        raise ConfigError(tr("--path cannot be blank."))
     cwd = Path.cwd()
     explicit = value in {".", ".."} or value.startswith(("./", "../"))
     target = (cwd if explicit else root) / value
@@ -49,9 +50,9 @@ def project_path(root: Path, value: str) -> str:
         if not explicit and not Path(value).is_absolute() and cwd != root and cwd.is_relative_to(root):
             local = cwd / value
             if local.exists() and target.exists() and local.resolve() != target.resolve():
-                raise ConfigError(f"路径有歧义：{value}\n  ./{value}\n  {target}")
+                raise ConfigError(tr("Ambiguous path: {0}\n  ./{1}\n  {2}").format(value, value, target))
     except (OSError, RuntimeError, ValueError) as error:
-        raise ConfigError(f"--path 必须指向仓库内的文件：{value}") from error
+        raise ConfigError(tr("Path outside project: {0}").format(value)) from error
     return relative.as_posix()
 
 

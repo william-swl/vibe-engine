@@ -2,19 +2,18 @@ from __future__ import annotations
 
 import ast
 
+from ..messages import tr
 from ..config import Config
 from ..model import Violation
 from .shared import COMMENT_BAN, DOCSTRING_BAN
 
 BARE_STRING_MESSAGE = (
-    "裸字符串等同于注释，同样禁止：删掉它。它想表达的约束写成测试，"
-    "或用 `vibe-engine rule ban` / `vibe-engine rule boundary` 写成规则。"
+    "Remove bare strings. Express constraints with tests, `vibe-engine rule ban` or `vibe-engine rule boundary`."
 )
 PRIVATE_DOCSTRING_MESSAGE = (
-    "docstring 只允许写在模块、公开类和公开函数上，用来说明接口怎么用。"
-    "私有或嵌套定义的意图用命名和类型表达；它若在辩解一个绕路的做法，先把那个做法改对。"
+    "Only modules, public classes and public functions allow docstrings. Use names and types elsewhere and fix any underlying workaround."
 )
-ANY_DOCSTRING_MESSAGE = "本仓禁止 docstring：接口的用法用命名和类型表达；它若在辩解一个绕路的做法，先把那个做法改对。"
+ANY_DOCSTRING_MESSAGE = "This project prohibits docstrings. Express usage with names and types and fix any underlying workaround."
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _DEFINITIONS = (*_FUNCTIONS, ast.ClassDef)
@@ -50,9 +49,9 @@ def _scan(node: ast.AST, hidden: bool, config: Config, found: list[tuple[int, st
     docstring = _docstring(node)
     if docstring is not None:
         if config.docstrings == "ban":
-            found.append((docstring.lineno, DOCSTRING_BAN, ANY_DOCSTRING_MESSAGE))
+            found.append((docstring.lineno, DOCSTRING_BAN, tr(ANY_DOCSTRING_MESSAGE)))
         elif config.docstrings == "public" and not _is_public(node, hidden):
-            found.append((docstring.lineno, DOCSTRING_BAN, PRIVATE_DOCSTRING_MESSAGE))
+            found.append((docstring.lineno, DOCSTRING_BAN, tr(PRIVATE_DOCSTRING_MESSAGE)))
     inner_hidden = hidden or isinstance(node, _FUNCTIONS)
     if isinstance(node, ast.ClassDef) and not _is_public(node, hidden):
         inner_hidden = True
@@ -61,7 +60,7 @@ def _scan(node: ast.AST, hidden: bool, config: Config, found: list[tuple[int, st
             continue
         if _is_text(child):
             if config.comment_ban:
-                found.append((child.lineno, COMMENT_BAN, BARE_STRING_MESSAGE))
+                found.append((child.lineno, COMMENT_BAN, tr(BARE_STRING_MESSAGE)))
             continue
         _scan(child, inner_hidden, config, found)
 

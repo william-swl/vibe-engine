@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
+from .messages import tr
 from . import baseline, development_plans, freeze, loosening
 from .checks import mypy, tsc
 from .checks.doclinks import ABSOLUTE, LINK
@@ -174,7 +175,7 @@ def _tool_upgrades(root: Path, base_text: str | None, before: Config | None, aft
             actual[name] = current
     upgraded = {tool for tool in changed_tools if now[tool] == actual.get(tool)}
     mismatches = [
-        f"基线记录的 {tool} 版本 {now[tool]} 与当前工具不符（当前：{actual.get(tool) or '无法确定'}）。"
+        tr("Baseline tool {0} version {1} differs from installed version {2}.").format(tool, now[tool], actual.get(tool) or tr("unknown version"))
         for tool in sorted(changed_tools - upgraded)
     ]
     previous_shared = dict(before.shared_digests) if before is not None else {}
@@ -194,7 +195,7 @@ def _baseline_growth(
     for (rule, fingerprint), amount in sorted(_totals(head, before, after=after).items()):
         previous = old.get((rule, fingerprint), 0)
         if base_text is not None and amount > previous and not _may_grow(rule, before, after, upgraded):
-            grown.append(f"[{rule}] {previous} → {amount} 处：{fingerprint}")
+            grown.append(tr("[{0}] {1} → {2} findings: {3}").format(rule, previous, amount, fingerprint))
     return grown
 
 
@@ -214,7 +215,7 @@ def run_guard(root: Path, ref: str) -> tuple[bool, list[str]]:
     if resolved.returncode == 127:
         return False, [resolved.stderr]
     if resolved.returncode != 0:
-        return False, [f"找不到基准 {ref}。CI 里需要完整历史（checkout 时 fetch-depth: 0）。"]
+        return False, [tr("Unknown base {0}. Use fetch-depth: 0 in CI.").format(ref)]
     after = load_config(root)
     commit = resolved.stdout.strip()
     before = _config_at(root, commit)
@@ -223,16 +224,16 @@ def run_guard(root: Path, ref: str) -> tuple[bool, list[str]]:
     tracked = git(root, "diff", "--name-only", "--no-renames", "--relative", "-z", commit, "--", ".")
     untracked = git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
     if tracked.returncode or untracked.returncode:
-        return False, [f"无法对比 {ref} 的改动：{tracked.stderr or untracked.stderr}"]
+        return False, [tr("Cannot compare changes against {0}: {1}").format(ref, tracked.stderr or untracked.stderr)]
     paths = {path for path in (*tracked.stdout.split("\0"), *untracked.stdout.split("\0")) if path}
     if any(freeze.active(config) for config in configs):
-        lines.extend(f"[{row.rule}] {row.path} 相对 {ref} 有改动。{row.message}" for row in freeze.violations(paths, *configs))
+        lines.extend(tr("[{0}] {1} changed since {2}. {3}").format(row.rule, row.path, ref, row.message) for row in freeze.violations(paths, *configs))
     plans = development_plans.violations(loosening.plan_config(before, after), paths)
     lines.extend(f"[{row.rule}] {row.path}：{row.message}" for row in plans)
     base_text = _show(root, commit, BASELINE_NAME)
     current = baseline.load(root)
     if base_text is not None and current is None:
-        return False, [*lines, f"{BASELINE_NAME} 相对 {ref} 已丢失，请恢复该文件。"]
+        return False, [*lines, tr("{0} missing relative to {1}. Restore it.").format(BASELINE_NAME, ref)]
     head = current or Counter()
     base = baseline.parse(base_text) if base_text is not None else Counter()
     upgraded, mismatches = _tool_upgrades(root, base_text, before, after)
@@ -240,16 +241,16 @@ def run_guard(root: Path, ref: str) -> tuple[bool, list[str]]:
     grown = _baseline_growth(base_text, base, head, before, after, upgraded)
     slack = _unrecorded_loosening(base_text, before, after)
     if grown:
-        lines += [f"基线相对 {ref} 增长了 {len(grown)} 项。基线只能收紧：修掉这些违规，不要把它们记进基线。", *grown]
+        lines += [tr("Baseline grew by {1} entries since {0}. Fix the findings instead of adding them to the baseline.").format(ref, len(grown)), *grown]
     if slack:
         lines += [
-            f"相对 {ref} 放宽了 {len(slack)} 项检查，engine.toml 里没有对应的 [[loosened]] 记录（what 写下面的原文，再写 why 和 date）：",
+            tr("{1} checks relaxed since {0} without a [[loosened]] record. Copy the following text to what and supply why and date:").format(ref, len(slack)),
             *[f"  {item}" for item in slack],
         ]
     changed = sorted(path for path in paths if tool_config(path, before, after))
-    notices = [f"提示：工具配置 {path} 相对 {ref} 有改动，请评审其对检查范围和严格度的影响。" for path in changed]
+    notices = [tr("Review changes to tools {0} since {1} for scope and strictness.").format(path, ref) for path in changed]
     if lines:
         return False, [*lines, *notices]
     if base_text is None:
-        return True, [f"{ref} 上还没有基线（首次接入），放行。", *notices]
-    return True, [f"基线相对 {ref} 没有增长，也没有未记录的放宽。", *notices]
+        return True, [tr("No baseline at {0}. Initial setup accepted.").format(ref), *notices]
+    return True, [tr("No baseline growth or unrecorded relaxation since {0}.").format(ref), *notices]

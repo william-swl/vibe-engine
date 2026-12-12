@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 
+from .messages import tr
 from . import baseline, events, freeze
 from .checks import doclinks
 from .checks.shared import COMMENT_BAN, DOCSTRING_BAN, NO_SUPPRESSION
@@ -20,32 +21,32 @@ class Row:
     blocked: int = 0
     last_blocked: str = ""
     example: str = "-"
-    origin: str = "本仓"
+    origin: str = field(default_factory=lambda: tr("This project"))
     gates: tuple[str, ...] = GATES
 
 
 def _builtin(config: Config) -> list[Row]:
     rows = []
     if config.comment_ban:
-        rows.append(Row(COMMENT_BAN, "引擎", "注释不可执行、容易过时。", "先把注释辩解的做法改对，约束写成测试或规则。"))
+        rows.append(Row(COMMENT_BAN, tr("Engine"), tr("Comments can go stale."), tr("Fix the underlying issue and express constraints as tests or rules.")))
     if config.docstrings != "allow":
-        rows.append(Row(DOCSTRING_BAN, "引擎", f"docstring 受限（{config.docstrings}）。", "接口用法用命名和类型表达。"))
+        rows.append(Row(DOCSTRING_BAN, tr("Engine"), tr("Docstring policy: {0}.").format(config.docstrings), tr("Express API usage through names and types.")))
     if config.no_suppression:
-        rows.append(Row(NO_SUPPRESSION, "引擎", "就地屏蔽让问题不再被任何检查看见。", "修复根因。"))
+        rows.append(Row(NO_SUPPRESSION, tr("Engine"), tr("Inline suppressions hide findings."), tr("Fix the cause.")))
     if config.import_cycles:
-        rows.append(Row(IMPORT_CYCLE, "引擎（导入图）", "模块之间存在循环依赖。", "把共享契约移到双方都能依赖的模块。", gates=("commit", "ci")))
+        rows.append(Row(IMPORT_CYCLE, tr("Engine (import graph)"), tr("Cyclic module dependency."), tr("Move shared contracts into a common dependency."), gates=("commit", "ci")))
     if config.ruff_enabled and "python" in config.languages:
-        chosen = "仓内配置" if config.ruff_select is None else ",".join((*config.ruff_select, *config.ruff_extend_select))
-        rows.append(Row("ruff:*", "ruff", f"启用的类别：{chosen}", "见 ruff 对应规则的文档。"))
+        chosen = tr("Project configuration") if config.ruff_select is None else ",".join((*config.ruff_select, *config.ruff_extend_select))
+        rows.append(Row("ruff:*", "ruff", tr("Enabled categories: {0}").format(chosen), tr("See the Ruff rule documentation.")))
     if config.shellcheck_enabled and "shell" in config.languages:
-        rows.append(Row("shellcheck:*", "shellcheck", f"最低严重度：{config.shellcheck_severity}", "见 shellcheck wiki。"))
+        rows.append(Row("shellcheck:*", "shellcheck", tr("Minimum severity: {0}").format(config.shellcheck_severity), tr("See the ShellCheck wiki.")))
     if config.mypy.enabled:
-        rows.append(Row("mypy:*", "Mypy", f"检查 Python 类型契约（{'、'.join(config.mypy.gates)}）。", "见 Mypy 错误代码文档。", gates=config.mypy.gates))
+        rows.append(Row("mypy:*", "Mypy", tr("Check Python type contracts ({0}).").format('、'.join(config.mypy.gates)), tr("See Mypy error codes."), gates=config.mypy.gates))
     if config.tsc.enabled:
-        rows.append(Row("tsc:*", "TypeScript", f"检查 TypeScript 类型契约（{'、'.join(config.tsc.gates)}）。", "按编译器诊断修复类型错误。", gates=config.tsc.gates))
+        rows.append(Row("tsc:*", "TypeScript", tr("Check TypeScript contracts ({0}).").format('、'.join(config.tsc.gates)), tr("Follow the compiler diagnostic."), gates=config.tsc.gates))
     if config.docs.enabled:
-        rows.append(Row(doclinks.LINK, "引擎", "文档链接的目标必须存在。", "更新链接或恢复目标。", gates=doclinks.GATES))
-        rows.append(Row(doclinks.ABSOLUTE, "引擎", "根路径链接的含义随渲染器而变。", "确认目标后使用相对路径。", gates=doclinks.GATES))
+        rows.append(Row(doclinks.LINK, tr("Engine"), tr("Link targets must exist."), tr("Update the link or restore its target."), gates=doclinks.GATES))
+        rows.append(Row(doclinks.ABSOLUTE, tr("Engine"), tr("Root links vary by renderer."), tr("Use a relative path after verifying the target."), gates=doclinks.GATES))
     return rows
 
 
@@ -54,17 +55,17 @@ def _declared(config: Config) -> list[Row]:
     for item in config.banned:
         name = f"banned:{item.api}"
         rows.append(
-            Row(name, "引擎（ast-grep 或语法树）", item.why, item.instead, example="有" if item.bad else "没有", origin=item.origin and f"共享：{item.origin}" or "本仓")
+            Row(name, tr("Engine (ast-grep or syntax tree)"), item.why, item.instead, example=tr("Yes") if item.bad else tr("No"), origin=item.origin and tr("Shared: {0}").format(item.origin) or tr("This project"))
         )
     for boundary in config.boundaries:
         name = f"boundary:{boundary.source}"
         rows.append(
-            Row(name, "引擎（依赖方向）", boundary.why, boundary.instead, example="有" if boundary.bad else "没有", origin=f"共享：{boundary.origin}" if boundary.origin else "本仓")
+            Row(name, tr("Engine (dependency direction)"), boundary.why, boundary.instead, example=tr("Yes") if boundary.bad else tr("No"), origin=tr("Shared: {0}").format(boundary.origin) if boundary.origin else tr("This project"))
         )
     for frozen in freeze.active(config):
-        rows.extend(Row(f"frozen:{path}", "引擎（收工、guard）", frozen.why, frozen.instead, gates=("hook", "ci")) for path in frozen.paths)
+        rows.extend(Row(f"frozen:{path}", tr("Engine (stop and guard)"), frozen.why, frozen.instead, gates=("hook", "ci")) for path in frozen.paths)
     for command in config.commands:
-        rows.append(Row(f"command:{command.name}", f"命令（{'、'.join(command.gates)}）", f"退出码非 0 即失败：{command.run}", "-", gates=command.gates))
+        rows.append(Row(f"command:{command.name}", tr("Command ({0})").format('、'.join(command.gates)), tr("Nonzero exit means failure: {0}").format(command.run), "-", gates=command.gates))
     return rows
 
 
@@ -104,18 +105,18 @@ def build(config: Config) -> list[Row]:
 
 def render_text(rows: list[Row]) -> str:
     if not rows:
-        return "没有启用任何规则。"
+        return tr("No enabled rules.")
     lines = []
     for row in rows:
-        lines.append(f"{row.rule}  [{row.enforced_by}]  存量 {row.baselined}  被拦 {row.blocked}" + (f"（最近 {row.last_blocked}）" if row.last_blocked else "") + f"  示例 {row.example}  来源 {row.origin}")
-        lines.append(f"    为什么：{row.why}")
+        lines.append(tr("{0}  [{1}]  baseline {2}  blocked {3}").format(row.rule, row.enforced_by, row.baselined, row.blocked) + (tr(" (latest {0})").format(row.last_blocked) if row.last_blocked else "") + tr("  example {0}  source {1}").format(row.example, row.origin))
+        lines.append(tr("    Why: {0}").format(row.why))
         if row.instead != "-":
-            lines.append(f"    改用：{row.instead}")
+            lines.append(tr("    Instead: {0}").format(row.instead))
     return "\n".join(lines)
 
 
 def render_md(rows: list[Row]) -> str:
-    head = "| 规则 | 由谁强制 | 为什么 | 改用 | 存量 | 被拦 | 最近被拦 | 示例 | 来源 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    head = tr("| Rule | Enforced by | Reason | Alternative | Baseline | Blocks | Last block | Example | Source |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     body = []
     for row in rows:
         cells = (f"`{row.rule}`", row.enforced_by, row.why, row.instead, row.baselined, row.blocked, row.last_blocked or "-", row.example, row.origin)

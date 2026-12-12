@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field, replace
 from itertools import groupby
 from pathlib import Path, PurePosixPath
 
+from .messages import tr
 from . import baseline, evidence, pytest_batch, pytest_selection, rules_verify
 from .architecture import ImportGraph
 from .checks import doclinks, mypy, tsc
@@ -80,7 +81,7 @@ def _with_guidance(violations: list[Violation], guidance: tuple[Guidance, ...]) 
     for violation in violations:
         matched = next((item for item in ordered if violation.rule.startswith(item.rule)), None)
         if matched:
-            violation = replace(violation, message=f"{violation.message} 本仓做法：{matched.instead}")
+            violation = replace(violation, message=tr("{0} Project guidance: {1}").format(violation.message, matched.instead))
         guided.append(violation)
     return guided
 
@@ -157,7 +158,7 @@ def glob_match(path: str, pattern: str) -> bool:
     return evidence.glob_match(path, pattern)
 
 
-NO_GIT_HINT = "提示：提交关卡在暂存区快照里运行命令，快照里没有 .git，所以需要 git 历史的命令（读版本号、git describe 等）会失败。把这条命令的 gates 改成只在 ci 关卡运行，或让它不依赖 git。"
+NO_GIT_HINT = "Staged commands run without Git history. Move history-dependent commands to CI or remove their reliance on Git."
 GIT_BINDING = ("GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_NAMESPACE")
 
 
@@ -204,7 +205,7 @@ def _run_shell(command: str, cwd: Path, timeout: int, extra_env: dict[str, str] 
             start_new_session=True,
         )
     except (OSError, ValueError) as error:
-        return 127, f"无法启动命令：{error}", False
+        return 127, tr("Cannot start command: {0}").format(error), False
     try:
         output, _ = process.communicate(timeout=timeout)
         return process.returncode, output or "", False
@@ -246,9 +247,9 @@ class _CommandRunner:
         passed = execution.code == 0 and not execution.timed_out
         tail = "\n".join(execution.output.strip().splitlines()[-OUTPUT_TAIL:])
         if execution.timed_out and not shared_from:
-            tail = f"超过 {command.timeout} 秒没有结束，已终止。\n{tail}".strip()
+            tail = tr("Timed out after {0}s.\n{1}").format(command.timeout, tail).strip()
         if self.env and not passed and "not a git repository" in execution.output.lower():
-            tail = f"{tail}\n{NO_GIT_HINT}".strip()
+            tail = f"{tail}\n{tr(NO_GIT_HINT)}".strip()
         if command.verify and execution.conclusive:
             problem = evidence.settle(self.config, command, before, passed, execution.timed_out,
                                       execution.output, execution.seconds, self.home.root if self.home else None,
@@ -262,7 +263,7 @@ class _CommandRunner:
     def run(self, command: Command, group: list[Command]) -> list[CommandResult]:
         if (not group and command.defer_to_commit and self.commit_tree and self.home
                 and evidence.reusable_commit(self.config, command, self.home.root, self.commit_tree)):
-            return [CommandResult(command.name, command.run, True, "已复用同一暂存快照的验证记录。", reused_evidence=True)]
+            return [CommandResult(command.name, command.run, True, tr("Reused verification for this staged snapshot."), reused_evidence=True)]
         before = self._digest(command)
         if not group:
             return [self._result(command, before, self._execute(command))]
@@ -291,7 +292,7 @@ class _CommandRunner:
             report = plan.with_suffix(".result")
             if report.is_file():
                 kept, total, files = json.loads(report.read_text(encoding="utf-8"))
-                result.selection = f"pytest 选中 {kept}/{total} 项（{len(files)} 个文件）"
+                result.selection = tr("pytest selected {0}/{1} items ({2} files)").format(kept, total, len(files))
                 result.output = result.selection + "：" + "、".join(files) + "\n" + result.output
             return result
 
@@ -312,20 +313,20 @@ def _shared_execution(
     member: Command, suite: str, run: _Execution, report: pytest_batch.SuiteReport | None,
 ) -> _Execution | None:
     files = pytest_batch.selectors(member.run)
-    prefix = f"共享 {suite} 的 pytest 结果"
+    prefix = tr("Shared pytest results from {0}").format(suite)
     if report is None:
-        return _Execution(1, f"{prefix}：全量测试未完成或缺少可读的用例报告。", run.timed_out, 0, False)
+        return _Execution(1, tr("{0}: suite incomplete or report unreadable.").format(prefix), run.timed_out, 0, False)
     groups = [report.files.get(name, []) for name in files]
     cases = [case for group in groups for case in group]
     seconds = sum(case.seconds for case in cases)
     if any(case.outcome == "failed" for case in cases):
-        return _Execution(1, f"{prefix}：功能组有用例失败。", False, seconds)
+        return _Execution(1, tr("{0}: some cases failed.").format(prefix), False, seconds)
     if not all(groups) or any(case.outcome != "passed" for case in cases):
-        return _Execution(1, f"{prefix}：功能组有文件未收集或用例未全部执行通过。", False, seconds, False)
+        return _Execution(1, tr("{0}: some files or cases were skipped.").format(prefix), False, seconds, False)
     overhead = max(0.0, run.seconds - report.seconds)
     if seconds + overhead > member.timeout:
         return None
-    return _Execution(0, f"{prefix}：{len(cases)} 项通过。", False, seconds)
+    return _Execution(0, tr("{0}: {1} passed.").format(prefix, len(cases)), False, seconds)
 
 
 def _selected(config: Config, command: Command, gate: str | None, touched: set[str] | None) -> bool:
@@ -435,7 +436,7 @@ def run_check(
         rewrote = True
     errors = list(collected.errors)
     if gate in ("commit", "ci") and check_rules:
-        errors += [f"规则自检失败 {failure.rule}：{failure.message}" for failure in rules_verify.verify(checked)]
+        errors += [tr("Rule check failed for {0}: {1}").format(failure.rule, failure.message) for failure in rules_verify.verify(checked)]
     new = comparison.new
     if only is not None:
         related = only | {parent.as_posix() for path in only for parent in PurePosixPath(path).parents}

@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from .messages import tr
 from .config import (
     CONFIG_NAME,
     DEFAULT_LANG,
@@ -94,7 +95,7 @@ def _with_extends(text: str, ref: str) -> str:
 
 def _append_shared(root: Path, block: list[str], ref: str) -> None:
     if ref.startswith(PRESET_PREFIX):
-        raise ConfigError("内置清单是只读的，--shared 要写一个文件路径")
+        raise ConfigError(tr("Built-in presets are read-only. Specify a path for --shared."))
     target = shared_path(ref, root)
     previous = target.read_text(encoding="utf-8") if target.is_file() else None
     candidate = (previous.rstrip("\n") + "\n\n" if previous else "") + "\n".join(block) + "\n"
@@ -104,7 +105,7 @@ def _append_shared(root: Path, block: list[str], ref: str) -> None:
     write_atomic(target, candidate)
     try:
         if ref not in parse_config(updated, root).extends:
-            raise ConfigError(f"extends 未加入 {ref}")
+            raise ConfigError(tr("Missing extends entry for {0}").format(ref))
         write_atomic(config_path, updated)
     except (ConfigError, OSError):
         if previous is None:
@@ -116,18 +117,17 @@ def _append_shared(root: Path, block: list[str], ref: str) -> None:
 
 def _next_steps(rule: str) -> str:
     return (
-        f"已添加规则 {rule}。运行 `vibe-engine check` 查看存量；"
-        f"修不完的用 `vibe-engine baseline --rule {rule}` 记入基线。"
+        tr("Added rule {0}. Run vibe-engine check and use vibe-engine baseline --rule {1} for remaining issues.").format(rule, rule)
     )
 
 
 def _validate_banned_options(form: str, name: str | None, names: list[str] | None) -> None:
     if form == "pattern" and not name:
-        raise ConfigError("--pattern 必须同时写 --name，作为规则名")
+        raise ConfigError(tr("--pattern requires --name"))
     if form != "pattern" and name:
-        raise ConfigError("--name 只能和 --pattern 一起用")
+        raise ConfigError(tr("--name requires --pattern"))
     if names and form != "import":
-        raise ConfigError("--names 只能和 --import 一起用")
+        raise ConfigError(tr("--names requires --import"))
 
 
 def add_banned(
@@ -152,7 +152,7 @@ def add_banned(
     targets = (("api", api), ("command", command), ("pattern", pattern), ("import", module), ("call", call))
     chosen = [(form, value) for form, value in targets if value]
     if len(chosen) != 1:
-        raise ConfigError("要禁用的目标必须恰好写一种：API 名、--command、--pattern、--import 或 --call")
+        raise ConfigError(tr("Choose exactly one target: API, --command, --pattern, --import or --call"))
     form, value = chosen[0]
     _validate_banned_options(form, name, names)
     rule_name = name or value
@@ -171,7 +171,7 @@ def add_banned(
         good=good,
     )
     if any(item.scope == candidate.scope for item in config.banned):
-        return f"规则已存在：banned:{rule_name}"
+        return tr("Rule already exists: banned:{0}").format(rule_name)
     block = ["[[banned]]", f"{form} = {_quote(value)}"]
     if form == "pattern":
         block.append(f"name = {_quote(rule_name)}")
@@ -207,7 +207,7 @@ def add_boundary(
     config = load_config(root)
     candidate = Boundary(source, tuple(forbidden), why, instead, lang=lang)
     if any(item.scope == candidate.scope for item in config.boundaries):
-        return f"规则已存在：boundary:{source}"
+        return tr("Rule already exists: boundary:{0}").format(source)
     block = [
         "[[boundary]]",
         f"source = {_quote(source)}",
@@ -225,6 +225,6 @@ def add_boundary(
 def add_guidance(root: Path, rule: str, instead: str) -> str:
     config = load_config(root)
     if any(item.rule == rule for item in config.guidance):
-        return f"{rule} 已有本仓做法，直接改 {CONFIG_NAME} 里对应的 [[guidance]]。"
+        return tr("Guidance for {0} exists. Edit [[guidance]] in {1}.").format(rule, CONFIG_NAME)
     _append(root, ["[[guidance]]", f"rule = {_quote(rule)}", f"instead = {_quote(instead)}"])
-    return f"已为 {rule} 补充本仓做法，之后这条规则的报错都会带上它。"
+    return tr("Added guidance to findings for {0}.").format(rule)

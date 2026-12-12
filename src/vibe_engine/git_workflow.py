@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .messages import tr
 from . import candidate_snapshot, worktree_deps, worktree_tasks
 from .agents import PREPARE_TIMEOUT
 from .config import CONFIG_NAME, Config, ConfigError, GitWorkflow, load_config, parse_config
@@ -44,10 +45,10 @@ PREPARE_BUDGET = PREPARE_TIMEOUT - 5
 def _layout(config: Config) -> tuple[Path, GitWorkflow]:
     root = Path(_run(config.root, "rev-parse", "--show-toplevel")).resolve()
     if root != config.root:
-        raise ConfigError("Git 工作流要求 engine.toml 位于 Git 工作树根目录。")
+        raise ConfigError(tr("Git workflow requires engine.toml at the worktree root."))
     policy = config.git_workflow
     if policy.mode == "off":
-        raise ConfigError("Git 工作流未启用。请在 engine.toml 中设置 [git_workflow] mode。")
+        raise ConfigError(tr("Git workflow is disabled. Set [git_workflow].mode in engine.toml."))
     _run(root, "check-ref-format", policy.base_ref)
     _run(root, "remote", "get-url", "--", policy.remote)
     return root, policy
@@ -58,14 +59,14 @@ def _fetch(root: Path, policy: GitWorkflow, *, timeout: float = NETWORK_TIMEOUT)
              f"+{policy.base_ref}:{policy.remote_ref}", timeout=timeout)
     commit = _sha(root, policy.remote_ref)
     if commit is None:
-        raise ConfigError(f"没有取得 {policy.remote}/{policy.base}。")
+        raise ConfigError(tr("Could not fetch {0}/{1}.").format(policy.remote, policy.base))
     return commit
 
 
 def _clean(root: Path) -> None:
     _idle(root)
     if _run(root, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"):
-        raise ConfigError(f"{root} 有未提交改动。请先处理这些改动。")
+        raise ConfigError(tr("Resolve uncommitted changes in {0} first.").format(root))
 
 
 def _base_worktree(root: Path, policy: GitWorkflow) -> Path | None:
@@ -84,8 +85,8 @@ def _sync_base(root: Path, policy: GitWorkflow, remote: str) -> str:
         ahead = _ancestor(root, remote, local)
         if ahead and policy.mode == "local":
             return local
-        state = "领先" if ahead else "已分叉"
-        raise ConfigError(f"本地 {policy.base} {state}：本地 {local}，远程 {remote}。请先处理本地提交。")
+        state = tr("ahead") if ahead else tr("diverged")
+        raise ConfigError(tr("Local {0} is {1} (local {2}, remote {3}). Resolve local commits first.").format(policy.base, state, local, remote))
     checked = _base_worktree(root, policy)
     if checked is None:
         if local is None:
@@ -95,7 +96,7 @@ def _sync_base(root: Path, policy: GitWorkflow, remote: str) -> str:
     else:
         _clean(checked)
         if _branch(checked) != policy.base_ref or _sha(checked, "HEAD") != local:
-            raise ConfigError("基准工作树已变化，请重新同步。")
+            raise ConfigError(tr("Base worktree changed. Sync again."))
         _run(checked, "-c", "submodule.recurse=false", "merge", "--no-squash", "--no-overwrite-ignore", "--ff-only", remote)
     return remote
 
@@ -114,9 +115,9 @@ def sync(config: Config) -> int:
         base = _sync_base(root, policy, remote)
         worktree_tasks.reconcile(root, policy)
     if base == remote:
-        print(f"已同步 {policy.base} 到 {policy.remote}/{policy.base}（{remote}）。")
+        print(tr("Synced {0} to {1}/{2} ({3}).").format(policy.base, policy.remote, policy.base, remote))
     else:
-        print(f"已刷新 {policy.remote}/{policy.base}（{remote}）；保留领先的本地 {policy.base}（{base}）。")
+        print(tr("Refreshed {0}/{1} ({2}). Kept local {3} ({4}) ahead.").format(policy.remote, policy.base, remote, policy.base, base))
     return 0
 
 
@@ -124,9 +125,9 @@ def _start_policy(root: Path, base: str, remote: str, previous: GitWorkflow) -> 
     text = _run(root, "show", f"{base}:{CONFIG_NAME}")
     policy = parse_config(text, root, reader_at(base)).git_workflow
     if policy.mode == "off" or (policy.remote, policy.base) != (previous.remote, previous.base):
-        raise ConfigError("基准中的 Git 工作流已停用或更换目标。请核对同步后的配置，再重新开工。")
+        raise ConfigError(tr("Workflow disabled or target changed on the base. Review settings and retry."))
     if policy.mode == "pr" and base != remote:
-        raise ConfigError("基准已切换到 PR 模式；请先处理领先远程的本地提交，再重新开工。")
+        raise ConfigError(tr("Base switched to PR mode. Resolve local commits ahead of the remote."))
     return policy
 
 
@@ -135,18 +136,18 @@ def start(config: Config, name: str, destination: Path | None = None, *, compact
     ref = f"refs/heads/{name}"
     _run(root, "check-ref-format", ref)
     if name.startswith("-") or ref == policy.base_ref:
-        raise ConfigError("请指定有效的功能分支名。")
+        raise ConfigError(tr("Provide a valid feature branch name."))
     with _operation(root):
         remote = _fetch(root, policy)
         base = _sync_base(root, policy, remote)
         policy = _start_policy(root, base, remote, policy)
         worktree_tasks.reconcile(root, policy)
         path = worktree_tasks.create(root, name, destination, base, policy)
-    print(f"{name} 工作树：{path}\n进入工作树：cd {shlex.quote(str(path))}", flush=True)
+    print(tr("{0} worktree: {1}\nEnter worktree: cd {2}").format(name, path, shlex.quote(str(path))), flush=True)
     started = time.monotonic()
     worktree_deps.prepare(path, require_ignored=True, compact=compact)
     if compact:
-        print(f"依赖已就绪（{time.monotonic() - started:.2f} 秒）。")
+        print(tr("Dependencies ready ({0:.2f}s).").format(time.monotonic() - started))
     return 0
 
 
@@ -161,10 +162,10 @@ def _prepare(root: Path, policy: GitWorkflow, session: str, deadline: float) -> 
     _idle(root)
     branch = _branch(root)
     if branch == policy.base_ref:
-        raise ConfigError(f"当前在 {policy.base}，请先运行 `vibe-engine git start <功能分支>`。")
+        raise ConfigError(tr("On {0}. Run vibe-engine git start BRANCH first.").format(policy.base))
     head = _sha(root, "HEAD")
     if head is None:
-        raise ConfigError("当前分支还没有提交。")
+        raise ConfigError(tr("No commits on the current branch."))
     location = Path(_run(root, "rev-parse", "--absolute-git-dir"))
     receipt = location / "vibe-engine-prepare.json"
     reflog = Path(_run(root, "rev-parse", "--path-format=absolute", "--git-path", f"logs/{branch}"))
@@ -179,10 +180,10 @@ def _prepare(root: Path, policy: GitWorkflow, session: str, deadline: float) -> 
         return
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        raise ConfigError("等待 Git 准备检查超时，请重试。")
+        raise ConfigError(tr("Git preparation timed out. Retry."))
     remote = _fetch(root, policy, timeout=min(NETWORK_TIMEOUT, remaining))
     if not _ancestor(root, remote, head):
-        raise ConfigError(f"当前分支未包含 {policy.remote}/{policy.base}（{remote}）。请先集成基准或从它新建分支。")
+        raise ConfigError(tr("Current branch lacks {0}/{1} ({2}). Integrate the base or start from it.").format(policy.remote, policy.base, remote))
     if session and birth:
         write_atomic(receipt, json.dumps({"key": key, "base": remote}), mode=0o600)
 
@@ -209,7 +210,7 @@ def _checkout(root: Path, commit: str) -> Iterator[tuple[Path, tuple[str, ...]]]
             reset = candidate_snapshot.local_git(checkout, "-c", "core.sparseCheckout=false", "-c", "index.sparse=false",
                                                  "reset", "--hard", "--no-recurse-submodules", commit)
             if reset.returncode:
-                raise ConfigError("无法完整检出交付候选：" + reset.stderr.strip())
+                raise ConfigError(tr("Cannot check out the entire candidate: ") + reset.stderr.strip())
             yield checkout, candidate_snapshot.materialize_submodules(root, checkout, commit)
         finally:
             _run(root, "worktree", "remove", "--force", str(checkout))
@@ -217,7 +218,7 @@ def _checkout(root: Path, commit: str) -> Iterator[tuple[Path, tuple[str, ...]]]
 
 def _require_candidate(root: Path, candidate: str, branch: str) -> None:
     if _sha(root, "HEAD") != candidate or _run(root, "rev-parse", "--symbolic-full-name", "HEAD") != branch:
-        raise ConfigError("验证期间候选提交或分支已变化，请重新交付。")
+        raise ConfigError(tr("Candidate commit or branch changed during verification. Retry."))
     _clean(root)
 
 
@@ -226,7 +227,7 @@ def _file_stamp(path: Path) -> tuple[int, str]:
     if stat.S_ISLNK(mode):
         return mode, str(path.readlink())
     if not stat.S_ISREG(mode):
-        raise ConfigError(f"候选子模块文件类型已变化：{path}")
+        raise ConfigError(tr("Submodule file type changed: {0}").format(path))
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
@@ -238,12 +239,12 @@ def _submodule_stamps(root: Path, files: tuple[str, ...]) -> dict[str, tuple[int
     try:
         return {file: _file_stamp(root / file) for file in files}
     except OSError as error:
-        raise ConfigError(f"无法验证候选子模块文件：{error}") from error
+        raise ConfigError(tr("Cannot validate submodule file: {0}").format(error)) from error
 
 
 def _require_submodule_stamps(root: Path, before: dict[str, tuple[int, str]]) -> None:
     if _submodule_stamps(root, tuple(before)) != before:
-        raise ConfigError("验证期间候选子模块文件已变化，请核对依赖或检查命令后重试。")
+        raise ConfigError(tr("Candidate submodule changed during checks. Review dependencies or commands."))
 
 
 def _validate(root: Path, base: str, candidate: str, *, compact: bool = False) -> None:
@@ -253,12 +254,12 @@ def _validate(root: Path, base: str, candidate: str, *, compact: bool = False) -
         started = time.monotonic()
         worktree_deps.prepare(checkout, require_ignored=True, compact=compact)
         elapsed = time.monotonic() - started
-        print(f"依赖已就绪（{elapsed:.2f} 秒）。" if compact else f"交付依赖准备：{elapsed:.2f} 秒。")
+        print(tr("Dependencies ready ({0:.2f}s).").format(elapsed) if compact else tr("Delivery dependency setup: {0:.2f}s.").format(elapsed))
         _require_candidate(checkout, candidate, "HEAD")
         _require_submodule_stamps(checkout, stamps)
         started = time.monotonic()
         ok, messages = run_guard(checkout, base)
-        print(f"交付基线守卫：{time.monotonic() - started:.2f} 秒。")
+        print(tr("Delivery baseline guard: {0:.2f}s.").format(time.monotonic() - started))
         if not ok:
             raise ConfigError("\n".join(messages))
         config = load_config(checkout)
@@ -270,22 +271,22 @@ def _validate(root: Path, base: str, candidate: str, *, compact: bool = False) -
         result = run_check(config, gate, command_paths=changed, record_evidence=False)
         print(render(result, compact=compact))
         if not result.ok:
-            label = "本地交付" if gate == "commit" else " CI "
-            raise ConfigError(f"待交付提交未通过{label}关卡。")
+            label = tr("local delivery") if gate == "commit" else " CI "
+            raise ConfigError(tr("Candidate failed the {0} gate.").format(label))
         _require_candidate(checkout, candidate, "HEAD")
         _require_submodule_stamps(checkout, stamps)
 
 
 def _install(root: Path, policy: GitWorkflow, before: str, candidate: str) -> None:
     if not _ancestor(root, before, candidate):
-        raise ConfigError(f"拒绝非快进更新本地 {policy.base}：候选 {candidate} 不包含原基准 {before}。")
+        raise ConfigError(tr("Refusing non-fast-forward update to {0}. Candidate {1} lacks base {2}.").format(policy.base, candidate, before))
     checked = _base_worktree(root, policy)
     if checked is None:
         _run(root, "update-ref", "-m", "vibe-engine: 本地交付", policy.base_ref, candidate, before)
     else:
         _clean(checked)
         if _branch(checked) != policy.base_ref or _sha(checked, "HEAD") != before:
-            raise ConfigError("基准工作树已变化，请重试交付。")
+            raise ConfigError(tr("Base worktree changed. Retry delivery."))
         _run(checked, "-c", "submodule.recurse=false", "merge", "--no-squash", "--no-overwrite-ignore", "--ff-only", candidate)
 
 
@@ -331,31 +332,30 @@ def _merge_delivery_base(root: Path, base: str) -> None:
             raise
         write_atomic(admin / "vibe-engine-finish-merge.json", json.dumps(_merge_signature(root, merge_head)), mode=0o600)
         files = "\n".join(f"  {shlex.quote(path)}" for path in conflicts)
-        raise ConfigError(f"在 {root} 整合基准时出现冲突：\n{files}\n"
-                          "解决后暂存冲突文件、运行 `git commit --no-edit`，再重试原 finish 命令。可用 `git merge --abort` 中止。") from error
+        raise ConfigError(tr("Conflict integrating the base in {0}:\n{1}\nStage resolved files, run git commit --no-edit and retry finish, or run git merge --abort.").format(root, files)) from error
 
 
 def _integrate(root: Path, base: str, branch: str, policy: GitWorkflow) -> str:
     if not _ancestor(root, base, "HEAD"):
         _merge_delivery_base(root, base)
     if load_config(root).git_workflow != policy:
-        raise ConfigError("整合后 Git 交付目标或模式已变化，请核对配置并重新交付。")
+        raise ConfigError(tr("Delivery target or mode changed after integration. Check configuration and retry."))
     candidate = _sha(root, "HEAD")
     if candidate is None or _branch(root) != branch:
-        raise ConfigError("候选分支已变化，请重试。")
+        raise ConfigError(tr("Candidate branch changed. Retry."))
     if not _ancestor(root, base, candidate):
-        raise ConfigError(f"整合没有将基准 {base} 纳入候选提交。请核对 Git 合并设置后重试。")
+        raise ConfigError(tr("Base {0} missing from candidate. Review merge settings and retry.").format(base))
     return candidate
 
 
 def _local_base(root: Path, policy: GitWorkflow, remote: str) -> tuple[str, str]:
     local = _sha(root, policy.base_ref)
     if local is None:
-        raise ConfigError(f"本地尚无 {policy.base}，请先运行 `vibe-engine git sync`。")
+        raise ConfigError(tr("Missing local {0}. Run vibe-engine git sync.").format(policy.base))
     if _ancestor(root, remote, local):
         return local, local
     if not _ancestor(root, local, remote):
-        raise ConfigError(f"{policy.base} 与远程已分叉，请先集成远程提交。")
+        raise ConfigError(tr("{0} diverged. Integrate remote commits first.").format(policy.base))
     return local, remote
 
 
@@ -366,11 +366,11 @@ def _finish_local(root: Path, policy: GitWorkflow, branch: str, remote: str, pus
     _validate(root, remote, candidate, compact=compact)
     with _operation(root):
         if _fetch(root, policy) != remote or _sha(root, policy.base_ref) != local:
-            raise ConfigError("验证期间基准已变化，请重新运行 git finish 以整合并重验。")
+            raise ConfigError(tr("Base changed during validation. Run git finish again."))
         _require_candidate(root, candidate, branch)
         if candidate != local:
             _install(root, policy, local, candidate)
-    print(f"本地 {policy.base} 已验证（{candidate}）。")
+    print(tr("Verified local {0} ({1}).").format(policy.base, candidate))
     if push_url and candidate != remote:
         _push_local(root, policy, PushUpdate(str(root), policy.remote, push_url, policy.base_ref, remote, candidate))
     return candidate
@@ -379,15 +379,15 @@ def _finish_local(root: Path, policy: GitWorkflow, branch: str, remote: str, pus
 def _push_target(root: Path, policy: GitWorkflow) -> tuple[str, str, str]:
     push = _run(root, "remote", "get-url", "--push", "--all", "--", policy.remote).splitlines()
     if len(push) != 1:
-        raise ConfigError("交付要求远程只有一个推送地址，请核对 Git remote 配置。")
+        raise ConfigError(tr("Configure exactly one push URL for delivery."))
     fetch = _run(root, "remote", "get-url", "--", policy.remote)
     if policy.mode == "pr":
         host, repository = _github_repo(push[0])
         if _github_repo(fetch)[1].casefold() != repository.casefold():
-            raise ConfigError("远程的获取和推送地址指向不同仓库。请配置同仓库的 GitHub 远程。")
+            raise ConfigError(tr("Fetch and push URLs must point to the same GitHub repository."))
         return host, repository, push[0]
     if push[0] != fetch:
-        raise ConfigError("local 交付要求获取和推送地址一致，以便向同一远程确认提交。")
+        raise ConfigError(tr("Local delivery requires identical fetch and push URLs."))
     return "", "", fetch
 
 
@@ -395,15 +395,15 @@ def _push_local(root: Path, policy: GitWorkflow, update: PushUpdate) -> None:
     candidate = update.candidate
     try:
         if _push_target(root, policy)[2] != update.url:
-            raise ConfigError("验证期间远程地址已变化，请重新交付。")
+            raise ConfigError(tr("Remote URL changed during verification. Retry delivery."))
         _push(root, update)
         with _operation(root):
             actual = _fetch(root, policy)
     except ConfigError as error:
-        raise ConfigError(f"本地交付已完成（{candidate}），推送未确认：{error}。核对远端后，可重试 `vibe-engine git finish --push`。") from error
+        raise ConfigError(tr("Local delivery succeeded ({0}). Push unconfirmed: {1}. Check the remote and retry vibe-engine git finish --push.").format(candidate, error)) from error
     if actual != candidate:
-        raise ConfigError(f"推送后远程已变化：预期 {candidate}，实际 {actual}。本地交付已完成（{candidate}）。")
-    print(f"远程 {policy.remote}/{policy.base} 已确认（{candidate}）。")
+        raise ConfigError(tr("Remote changed after push. Expected {0}, found {1}. Local delivery complete ({2}).").format(candidate, actual, candidate))
+    print(tr("Confirmed {0}/{1} ({2}).").format(policy.remote, policy.base, candidate))
 
 
 def _open_pr(root: Path, repository: str, name: str, base: str) -> str:
@@ -412,25 +412,25 @@ def _open_pr(root: Path, repository: str, name: str, base: str) -> str:
     try:
         rows = json.loads(raw)
     except ValueError as error:
-        raise ConfigError("无法读取开放 PR 列表，已停止发布。") from error
+        raise ConfigError(tr("Cannot read open PRs. Publication stopped.")) from error
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-        raise ConfigError("开放 PR 列表格式异常，已停止发布。")
+        raise ConfigError(tr("Invalid open PR list. Publication stopped."))
     existing = ""
     for row in rows:
         if row.get("headRefName") != name or row.get("isCrossRepository") is not False:
             continue
         url = row.get("url")
         if not isinstance(url, str) or not url:
-            raise ConfigError("开放 PR 缺少地址，已停止发布。")
+            raise ConfigError(tr("Open PR lacks a URL. Publication stopped."))
         if row.get("baseRefName") != base:
-            raise ConfigError(f"{name} 已有指向 {row.get('baseRefName')} 的开放 PR（{url}）。请核对目标后重试。")
+            raise ConfigError(tr("{0} has an open PR targeting {1} ({2}). Check the target.").format(name, row.get('baseRefName'), url))
         existing = url
     return existing
 
 
 def _publish_pr(root: Path, policy: GitWorkflow, branch: str, feature: str, remote: str) -> str:
     if not shutil.which("gh"):
-        raise ConfigError("创建 PR 需要安装并登录 GitHub CLI（gh）。")
+        raise ConfigError(tr("Install and authenticate GitHub CLI (gh) to open PRs."))
     host, repository, _ = _push_target(root, policy)
     _network(root, "gh", "auth", "status", "--hostname", host)
     name = branch.removeprefix("refs/heads/")
@@ -447,20 +447,20 @@ def _publish_pr(root: Path, policy: GitWorkflow, branch: str, feature: str, remo
 
 def _finish_pr(root: Path, policy: GitWorkflow, branch: str, remote: str, push: bool, *, compact: bool) -> tuple[str, str]:
     if _ancestor(root, "HEAD", remote):
-        raise ConfigError("当前功能分支没有待交付的提交。")
+        raise ConfigError(tr("No commits to deliver on this feature branch."))
     feature = _integrate(root, remote, branch, policy)
     if _run(root, "rev-parse", f"{feature}^{{tree}}") == _run(root, "rev-parse", f"{remote}^{{tree}}"):
-        raise ConfigError("当前功能分支没有待交付的内容。")
+        raise ConfigError(tr("No changes to deliver on this feature branch."))
     _validate(root, remote, feature, compact=compact)
     with _operation(root):
         if _fetch(root, policy) != remote:
-            raise ConfigError("验证期间远程基准已变化，请重新交付。")
+            raise ConfigError(tr("Remote base changed during verification. Retry delivery."))
     _require_candidate(root, feature, branch)
     if push:
         url = _publish_pr(root, policy, branch, feature, remote)
         print(url)
         return feature, url
-    print("功能分支已验证。加 --push 可推送并创建或复用 PR。")
+    print(tr("Verified feature branch. Use --push to push and open or reuse a PR."))
     return feature, ""
 
 
@@ -468,17 +468,17 @@ def finish(config: Config, push: bool, name: str | None = None, *, retarget: boo
     origin, policy = _layout(config)
     root = worktree_tasks.lookup(origin, name) if name else origin
     if root is None:
-        raise ConfigError(f"找不到受管任务 {name}。")
+        raise ConfigError(tr("Managed task not found: {0}.").format(name))
     _, task_policy = _layout(load_config(root))
     if policy != task_policy:
-        raise ConfigError("任务与调用目录的 Git 工作流配置不同，请在任务目录核对交付目标。")
+        raise ConfigError(tr("Workflow settings differ. Review the target in the task directory."))
     admin = Path(_run(root, "rev-parse", "--absolute-git-dir"))
     with worktree_lock(admin):
         _clean(root)
         branch = _branch(root)
         short = branch.removeprefix("refs/heads/")
         if branch == policy.base_ref or (name and short != name):
-            raise ConfigError("请在特性工作树执行，或在主目录指定已登记的特性分支。")
+            raise ConfigError(tr("Run in a feature worktree or specify a registered branch from the main directory."))
         with _operation(root):
             push_url = _push_target(root, policy)[2] if push else ""
             managed = worktree_tasks.check_target(root, short, policy, retarget=retarget)
@@ -520,7 +520,7 @@ def pre_push(config: Config, remote_name: str, refs: str) -> int:
     for line in lines:
         fields = line.split()
         if len(fields) != 4:
-            raise ConfigError("无法读取 Git pre-push 的引用更新。")
+            raise ConfigError(tr("Cannot read Git pre-push updates."))
         _, source, target, previous = fields
         if target != policy.base_ref:
             continue
@@ -533,12 +533,12 @@ def pre_push(config: Config, remote_name: str, refs: str) -> int:
 
 def _require_push_update(root: Path, policy: GitWorkflow, remote_name: str, previous: str, source: str) -> None:
     if remote_name != policy.remote:
-        raise ConfigError(f"基准分支只允许推送到配置的远程 {policy.remote}。")
+        raise ConfigError(tr("Only the configured remote {0} can receive base pushes.").format(policy.remote))
     if policy.mode == "pr":
-        raise ConfigError(f"PR 模式禁止直接更新远程 {policy.base}。")
+        raise ConfigError(tr("PR mode forbids direct updates to remote {0}.").format(policy.base))
     if not _is_sha(source) or not _is_sha(previous) or not source.strip("0") or not previous.strip("0"):
-        raise ConfigError("Git 工作流要求远程基准已存在，并禁止删除它。")
+        raise ConfigError(tr("The remote base must exist and cannot be deleted."))
     if _sha(root, previous) is None:
-        raise ConfigError(f"本地缺少远程旧提交 {previous}，请先运行 `vibe-engine git sync`。")
+        raise ConfigError(tr("Missing previous remote commit {0}. Run vibe-engine git sync.").format(previous))
     if not _ancestor(root, previous, source):
-        raise ConfigError("拒绝非快进推送基准分支。")
+        raise ConfigError(tr("Refusing a non-fast-forward push to the base branch."))

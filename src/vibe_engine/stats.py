@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import TypedDict
 
+from .messages import tr
 from .config import Config
 
 DAILY_OUTCOMES = ("pass", "block", "released", "advisory", "idle")
@@ -63,18 +64,18 @@ def summarize(events: list[dict], *, include_empty: bool = False) -> dict | None
 
 def render(summary: dict | None) -> str:
     if summary is None:
-        return "还没有收工钩子的运行记录。agent 收工时钩子运行后，这里会显示拦截了什么、修好了多少。"
+        return tr("No stop hook history yet. Configure hooks to track findings and fixes.")
     lines = [
-        f"收工钩子统计（{summary['first'][:10]} 到 {summary['last'][:10]}，共 {summary['runs']} 次运行、{summary['sessions']} 个会话）",
-        f"  拦截 {summary['blocks']} 次；通过 {summary['passes']} 次；连续拦 3 次后放行 {summary['released']} 次；只提示没拦 {summary['advisory']} 次",
+        tr("Stop hooks ({0} to {1}, {2} runs across {3} sessions)").format(summary['first'][:10], summary['last'][:10], summary['runs'], summary['sessions']),
+        tr("  Blocked {0}, passed {1}, released after three blocks {2}, advisory {3}").format(summary['blocks'], summary['passes'], summary['released'], summary['advisory']),
     ]
     if summary["blocked_sessions"]:
         share = summary["recovered_sessions"] * 100 // summary["blocked_sessions"]
-        lines.append(f"  被拦过的 {summary['blocked_sessions']} 个会话里，{summary['recovered_sessions']} 个在同一会话内改好了（{share}%）")
+        lines.append(tr("  Fixed within session: {1}/{0} ({2}%)").format(summary['blocked_sessions'], summary['recovered_sessions'], share))
     if summary["rules"]:
-        lines.append("  拦得最多的规则：")
+        lines.append(tr("  Most frequent blocks:"))
         for rule, entry in list(summary["rules"].items())[:12]:
-            lines.append(f"    {rule}：拦 {entry['blocked']} 次，共 {entry['violations']} 处，之后修好 {entry['fixed']} 处")
+            lines.append(tr("    {0}: {1} blocks, {2} findings, {3} later fixed").format(rule, entry['blocked'], entry['violations'], entry['fixed']))
     return "\n".join(lines)
 
 
@@ -142,30 +143,30 @@ def attention(config: Config, events: list[dict], *, by_agent: bool = False) -> 
 def _render_attention_metrics(found: dict) -> list[str]:
     lines = []
     if found["released"]:
-        lines.append("  连拦 3 次仍被放行（规则的“改用”可能没讲清楚，或规则本身有问题）：")
-        lines += [f"    {rule}（{count} 处）" for rule, count in found["released"].items()]
+        lines.append(tr("  Released after three blocks. Review guidance or rule accuracy:"))
+        lines += [tr("    {0} ({1} findings)").format(rule, count) for rule, count in found["released"].items()]
     if found["repeated"]:
-        lines.append(f"  在 {SESSION_SPREAD} 个以上会话里反复被拦（这是 agent 反复犯的错，考虑从设计上消除，或把“改用”写得更具体）：")
-        lines += [f"    {rule}（{count} 个会话）" for rule, count in found["repeated"].items()]
+        lines.append(tr("  Repeated in at least {0} sessions. Consider design or guidance changes:").format(SESSION_SPREAD))
+        lines += [tr("    {0} ({1} sessions)").format(rule, count) for rule, count in found["repeated"].items()]
     if found["longest"]:
-        lines.append("  同一会话连续出现：")
-        lines += [f"    {rule}（{count} 次检查）" for rule, count in found["longest"].items()]
+        lines.append(tr("  Repeated in a session:"))
+        lines += [tr("    {0} ({1} checks)").format(rule, count) for rule, count in found["longest"].items()]
     return lines
 
 
 def render_attention(found: dict) -> str:
-    lines = ["值得看一眼的规则：", *_render_attention_metrics(found)]
+    lines = [tr("Rules to review:"), *_render_attention_metrics(found)]
     for agent, metrics in found.get("by_agent", {}).items():
         lines.append(f"  {agent}：")
-        lines.extend(f"  {line}" for line in (_render_attention_metrics(metrics) or ["  暂时没有。"]))
+        lines.extend(f"  {line}" for line in (_render_attention_metrics(metrics) or [tr("  None yet.")]))
     if found["quiet"]:
-        lines.append(f"  记录跨度 {found['span_days']} 天，一次没拦过、也没有存量（可以考虑删掉）：")
+        lines.append(tr("  No blocks or baseline entries over {0} days:").format(found['span_days']))
         lines += [f"    {rule}" for rule in found["quiet"]]
     if found["unproven"]:
-        lines.append("  还没有 bad 示例，没人证明它能命中：")
+        lines.append(tr("  Missing bad examples:"))
         lines += [f"    {rule}" for rule in found["unproven"]]
     if len(lines) == 1:
-        lines.append("  暂时没有。")
+        lines.append(tr("  None yet."))
     return "\n".join(lines)
 
 
@@ -203,34 +204,34 @@ def trial_items(found: dict) -> list[dict]:
     releases = found["worst_week_releases"]
     recovered = found["recovered_share"]
     return [
-        {"name": "误拦比例", "target": "低于 10%", "value": share, "unit": "%", "status": status(None if share is None else share < 10)},
-        {"name": "连拦 3 次后放行", "target": "每周不超过 2 次", "value": releases, "unit": "次", "status": status(releases <= 2)},
-        {"name": "同一会话内改好", "target": "高于 70%", "value": recovered, "unit": "%", "status": status(None if recovered is None else recovered > 70)},
+        {"name": tr("False positive rate"), "target": tr("Below 10%"), "value": share, "unit": "%", "status": status(None if share is None else share < 10)},
+        {"name": tr("Releases after three blocks"), "target": tr("At most two per week"), "value": releases, "unit": tr(" times"), "status": status(releases <= 2)},
+        {"name": tr("Fixed in session"), "target": tr("Above 70%"), "value": recovered, "unit": "%", "status": status(None if recovered is None else recovered > 70)},
         {
-            "name": "新规则的拦截趋势与来源",
-            "target": "第二周拦截少于第一周，至少 3 条规则来自真实纠正且至少 2 条之后被拦过",
+            "name": tr("New rule trends and sources"),
+            "target": tr("Fewer blocks in week two, at least three rules from corrections and two subsequently triggered"),
             "value": None, "unit": "", "status": "none",
-            "note": "需要人工判断，参考 vibe-engine stats --attention 和 vibe-engine rules。",
+            "note": tr("Review with vibe-engine stats --attention and vibe-engine rules."),
         },
     ]
 
 
 def render_trial(found: dict) -> str:
-    verdict = {"no-data": "无数据", "good": "达标", "critical": "不达标"}
+    verdict = {"no-data": tr("No data"), "good": tr("Target met"), "critical": tr("Target missed")}
     share, releases, recovered, _ = trial_items(found)
 
     def percent(item: dict) -> str:
         return "-" if item["value"] is None else f"{item['value']}%"
 
     lines = [
-        "两周试用对照：",
-        f"  误拦比例低于 10%：{percent(share)}，{verdict[share['status']]}",
-        f"  连拦 3 次放行每周不超过 2 次：最多的一周 {releases['value']} 次，{verdict[releases['status']]}",
-        f"  被拦的会话在同一会话内改好的比例高于 70%：{percent(recovered)}，{verdict[recovered['status']]}",
-        "  新规则第二周拦截次数低于第一周、至少 3 条来自真实纠正的规则且至少 2 条之后被拦过：这两条需要人判断，看 `vibe-engine stats --attention` 和 `vibe-engine rules`。",
+        tr("Two-week trial:"),
+        tr("  False positive rate below 10%: {0}, {1}").format(percent(share), verdict[share['status']]),
+        tr("  At most two releases per week: peak {0}, {1}").format(releases['value'], verdict[releases['status']]),
+        tr("  Fixed in session above 70%: {0}, {1}").format(percent(recovered), verdict[recovered['status']]),
+        tr("  Review week-two trends and whether three corrections produced rules and two triggered. Use vibe-engine stats --attention and vibe-engine rules."),
     ]
     if found["blocks"] and found["false_positive_share"] is None:
-        lines.append("  提示：没有任何反馈记录，所以无法判断误拦比例。发现误拦时运行 `vibe-engine feedback <规则> --false-positive --note '…'`；确认没有误拦也可以运行 `vibe-engine feedback <规则> --note 'ok'` 留一条。")
+        lines.append(tr("  No feedback yet. Use vibe-engine feedback RULE --false-positive --note ... or record a confirmed success with --note ok."))
     return "\n".join(lines)
 
 
@@ -319,21 +320,21 @@ def friction(events: list[dict]) -> Friction:
 
 def render_friction(found: Friction, *, detailed: bool = True) -> str:
     output = (
-        f"已记录的钩子输出累计 {found['output_chars']} 字符，估算约 {found['estimated_tokens']} 个 Token。"
-        if found["measured_runs"] else "暂无钩子输出字符数记录，无法估算 Token。"
+        tr("Recorded hook output: {0} characters, about {1} tokens.").format(found['output_chars'], found['estimated_tokens'])
+        if found["measured_runs"] else tr("No character counts available for token estimation.")
     )
     lines = [
-        f"  编辑钩子运行 {found['edit_runs']} 次，拦截 {found['edit_blocks']} 次（{found['edit_block_share']:.1f}%），去重放行 {found['edit_dedups']} 次。",
-        f"  每个有标识的会话平均拦截次数：编辑 {found['edit_blocks_per_session']:.2f}，收工 {found['stop_blocks_per_session']:.2f}。",
+        tr("  Edit hooks: {0} runs, {1} blocks ({2:.1f}%), {3} duplicates suppressed.").format(found['edit_runs'], found['edit_blocks'], found['edit_block_share'], found['edit_dedups']),
+        tr("  Mean blocks per session: edits {0:.2f}, stop {1:.2f}.").format(found['edit_blocks_per_session'], found['stop_blocks_per_session']),
         f"  {output}",
     ]
     if detailed:
         total_runs = found["edit_runs"] + found["stop_runs"]
-        lines.insert(0, "钩子摩擦与输出")
-        lines.append(f"  字符数覆盖 {found['measured_runs']}/{total_runs} 次钩子运行，按 2.5 字符/Token 估算。")
+        lines.insert(0, tr("Hook interruptions and output"))
+        lines.append(tr("  Counts cover {0}/{1} runs. Estimate uses 2.5 characters per token.").format(found['measured_runs'], total_runs))
         if found["top_edit_rules"]:
-            lines.append("  编辑期拦截最多的规则（最多 5 条）")
-            lines.extend(f"    {rule}：拦截 {count} 次" for rule, count in found["top_edit_rules"].items())
+            lines.append(tr("  Top five rules blocking edits"))
+            lines.extend(tr("    {0}: {1} blocks").format(rule, count) for rule, count in found["top_edit_rules"].items())
     return "\n".join(lines)
 
 
@@ -364,17 +365,17 @@ def activity(events: list[dict]) -> dict:
 
 
 def render_activity(found: dict) -> str:
-    lines = ["本机检出记录（不含 CI）"]
+    lines = [tr("Local history (CI excluded)")]
     if found["first"] and found["last"]:
-        lines.append(f"  保留记录：{found['first'][:10]} 至 {found['last'][:10]}")
+        lines.append(tr("  Retained from {0} to {1}").format(found['first'][:10], found['last'][:10]))
     for group in found["groups"]:
-        lines.append(f"  {group['gate']} / {group['agent']}：{group['runs']} 次运行")
+        lines.append(tr("  {0} / {1}: {2} runs").format(group['gate'], group['agent'], group['runs']))
         for name, rule in sorted(group["rules"].items()):
-            lines.append(f"    {name}：触犯 {rule['hits']} 次，共 {rule['violations']} 处，拦截 {rule['blocks']} 次")
+            lines.append(tr("    {0}: {1} triggers, {2} findings, {3} blocks").format(name, rule['hits'], rule['violations'], rule['blocks']))
     if found["usage"]:
-        lines.append("  Skill 触发与相关命令调用：")
-        sources = {"agent": "工具调用尝试", "user": "斜杠命令展开", "command": "成功执行的命令"}
+        lines.append(tr("  Skill events and related commands:"))
+        sources = {"agent": tr("Tool attempts"), "user": tr("Slash commands expanded"), "command": tr("Successful commands")}
         for item in found["usage"]:
-            lines.append(f"    {item['agent']} / {sources.get(item['source'], item['source'])} / {item['name']}：{item['count']} 次")
+            lines.append(tr("    {0} / {1} / {2}: {3} events").format(item['agent'], sources.get(item['source'], item['source']), item['name'], item['count']))
     lines.append(render_friction(found["friction"]))
     return "\n".join(lines)

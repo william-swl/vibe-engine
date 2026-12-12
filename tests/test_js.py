@@ -5,6 +5,7 @@ import json
 import pytest
 from conftest import NO_RUFF, Repo
 
+from vibe_engine.messages import tr
 from vibe_engine import jsresolve, rules_edit
 from vibe_engine.checks import jscomments
 from vibe_engine.checks.shared import DEAD_CODE_MESSAGE, EXPLANATION_MESSAGE, MARKER_MESSAGE
@@ -96,7 +97,7 @@ def test_hashbang_is_not_a_comment_and_jsx_comments_are(repo: Repo) -> None:
 def test_messages_say_what_to_do(repo: Repo) -> None:
     repo.configure(JS)
     repo.write("a.ts", "const a = 1;\n// TODO: retry\n// const old = compute(1);\n// explains the obvious\n")
-    assert [violation.message for violation in violations_in(repo)] == [MARKER_MESSAGE, DEAD_CODE_MESSAGE, EXPLANATION_MESSAGE]
+    assert [violation.message for violation in violations_in(repo)] == [tr(MARKER_MESSAGE), tr(DEAD_CODE_MESSAGE), tr(EXPLANATION_MESSAGE)]
 
 
 @pytest.mark.parametrize(

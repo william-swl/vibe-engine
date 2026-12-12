@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
 
+from .messages import tr
 from . import pytest_batch
 
 if sys.version_info >= (3, 11):
@@ -92,7 +93,7 @@ def language_of(rel: str) -> str | None:
 
 
 def advice(why: str, instead: str) -> str:
-    return f"{why.strip()} 改用：{instead.strip()}"
+    return tr("{0} Instead: {1}").format(why.strip(), instead.strip())
 
 
 @dataclass(frozen=True)
@@ -341,58 +342,58 @@ class Config:
 def _known(table: dict, allowed: set, where: str) -> None:
     extra = sorted(set(table) - allowed)
     if extra:
-        raise ConfigError(f"{where} 有未知字段：{', '.join(extra)}")
+        raise ConfigError(tr("Unknown fields in {0}: {1}").format(where, ', '.join(extra)))
 
 
 def _table(data: dict, key: str) -> dict:
     value = data.get(key, {})
     if not isinstance(value, dict):
-        raise ConfigError(f"[{key}] 必须是一张表")
+        raise ConfigError(tr("[{0}] must be a table").format(key))
     return value
 
 
 def _tables(data: dict, key: str) -> list:
     value = data.get(key, [])
     if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-        raise ConfigError(f"[[{key}]] 必须是表数组")
+        raise ConfigError(tr("[[{0}]] must be an array of tables").format(key))
     return value
 
 
 def _strings(table: dict, key: str, default: tuple, where: str) -> tuple[str, ...]:
     value = table.get(key, default)
     if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
-        raise ConfigError(f"{where} 的 {key} 必须是字符串列表")
+        raise ConfigError(tr("{0}.{1} must be a list of strings").format(where, key))
     return tuple(value)
 
 
 def _string(table: dict, key: str, where: str) -> str:
     value = table.get(key)
     if not isinstance(value, str) or not value.strip():
-        raise ConfigError(f"{where} 缺少 {key}")
+        raise ConfigError(tr("{0} requires {1}").format(where, key))
     return value
 
 
 def _flag(table: dict, key: str, default: bool, where: str) -> bool:
     value = table.get(key, default)
     if not isinstance(value, bool):
-        raise ConfigError(f"{where} 的 {key} 必须是 true 或 false")
+        raise ConfigError(tr("{0}.{1} must be true or false").format(where, key))
     return value
 
 
 def _advice_fields(item: dict, where: str) -> tuple[str, str]:
     if "message" in item:
-        raise ConfigError(f"{where} 的 message 已拆成两个必填项：why（为什么禁）和 instead（改用什么）")
+        raise ConfigError(tr("Replace message in {0} with why and instead").format(where))
     why = _string(item, "why", where)
     instead = _string(item, "instead", where)
     if why.strip() == instead.strip():
-        raise ConfigError(f"{where} 的 instead 要写正确做法，不能和 why 相同")
+        raise ConfigError(tr("{0} needs an alternative distinct from why").format(where))
     return why, instead
 
 
 def _example(item: dict, key: str, where: str) -> str:
     value = item.get(key, "")
     if not isinstance(value, str):
-        raise ConfigError(f"{where} 的 {key} 必须是字符串（一段代码）")
+        raise ConfigError(tr("{0}.{1} must be a code string").format(where, key))
     return value
 
 
@@ -401,14 +402,14 @@ def _example_extension(item: dict, lang: str, where: str) -> str:
         return ""
     value = item["example_extension"]
     if lang != "js" or value not in (".js", ".ts", ".tsx"):
-        raise ConfigError(f'{where} 的 example_extension 只用于 lang = "js"，只能取 .js、.ts 或 .tsx')
+        raise ConfigError(tr("{0}.example_extension requires JS and .js, .ts or .tsx").format(where))
     return value
 
 
 def _lang(item: dict, where: str) -> str:
     lang = item.get("lang", DEFAULT_LANG)
     if lang not in KNOWN_LANGUAGES:
-        raise ConfigError(f"{where} 的 lang 只能取 {', '.join(KNOWN_LANGUAGES)}，收到：{lang}")
+        raise ConfigError(tr("{0}.lang must be one of {1}, got {2}").format(where, ', '.join(KNOWN_LANGUAGES), lang))
     return lang
 
 
@@ -417,46 +418,46 @@ def _banned_target(item: dict, form: str, value: str) -> tuple[str, str]:
     pattern = ""
     if form == "api":
         if not API_PATTERN.fullmatch(value):
-            raise ConfigError(f"[[banned]] 的 api 不是合法的点分名称：{value}")
+            raise ConfigError(tr("Invalid [[banned]] dotted API name: {0}").format(value))
     elif form == "command":
         if not COMMAND_PATTERN.fullmatch(value):
-            raise ConfigError(f"[[banned]] 的 command 只能写命令名或路径，收到：{value}")
+            raise ConfigError(tr("[[banned]] command must be a name or path, got {0}").format(value))
     elif form == "import":
         if not MODULE_PATTERN.fullmatch(value):
-            raise ConfigError(f"[[banned]] 的 import 只能写模块名或路径，收到：{value}")
+            raise ConfigError(tr("[[banned]] import must be a module or path, got {0}").format(value))
     elif form == "call":
         if not JS_CALL_PATTERN.fullmatch(value):
-            raise ConfigError(f"[[banned]] 的 call 不是合法的点分名称：{value}")
+            raise ConfigError(tr("Invalid [[banned]] dotted call name: {0}").format(value))
     else:
         pattern = value
         name = _string(item, "name", f"[[banned]] {value}")
         if not NAME_PATTERN.fullmatch(name):
-            raise ConfigError(f"[[banned]] 的 name 只能由字母、数字、下划线、点和短横线组成，收到：{name}")
+            raise ConfigError(tr("[[banned]] name supports letters, digits, underscores, dots and hyphens, got {0}").format(name))
     return name, pattern
 
 
 def _banned(item: dict) -> BannedApi:
     forms = [form for form in FORM_LANGUAGES if form in item]
     if len(forms) != 1:
-        found = "、".join(forms) if forms else "一个都没有"
-        raise ConfigError(f"[[banned]] 必须恰好写 {'、'.join(FORM_LANGUAGES)} 之一，收到：{found}")
+        found = "、".join(forms) if forms else tr("none supplied")
+        raise ConfigError(tr("[[banned]] requires exactly one of {0}, got {1}").format('、'.join(FORM_LANGUAGES), found))
     form = forms[0]
     value = _string(item, form, "[[banned]]")
     lang = _lang(item, f"[[banned]] {value}")
     if lang not in FORM_LANGUAGES[form]:
-        allowed = " 或 ".join(FORM_LANGUAGES[form])
-        raise ConfigError(f"[[banned]] {value} 的 {form} 只能用于 lang = {allowed}（当前是 {lang}）")
+        allowed = tr(" or ").join(FORM_LANGUAGES[form])
+        raise ConfigError(tr("[[banned]] {0}.{1} requires lang = {2}, got {3}").format(value, form, allowed, lang))
     name, pattern = _banned_target(item, form, value)
     why, instead = _advice_fields(item, f"[[banned]] {name}")
     syntax = item.get("syntax", "")
     if syntax and (syntax != "typescript" or lang != "js" or form != "pattern"):
-        raise ConfigError('syntax = "typescript" 只适用于 JS/TS 的 pattern 规则')
+        raise ConfigError(tr("TypeScript syntax requires a JS/TS pattern rule"))
     extra = {"pattern": {"name", "syntax"}, "import": {"names"}}.get(form, set())
     _known(item, {form, "why", "instead", "paths", "except_paths", "lang", "bad", "good", "example_extension"} | extra, "[[banned]]")
     names = _strings(item, "names", (), f"[[banned]] {name}")
     for imported in names:
         if not IDENTIFIER_PATTERN.fullmatch(imported):
-            raise ConfigError(f"[[banned]] {name} 的 names 里有不合法的标识符：{imported}")
+            raise ConfigError(tr("[[banned]] {0} contains invalid identifiers in names: {1}").format(name, imported))
     return BannedApi(
         api=name,
         why=why,
@@ -480,10 +481,10 @@ def _boundary(item: dict) -> Boundary:
     _known(item, {"source", "forbidden", "why", "instead", "lang", "bad", "good", "example_extension"}, "[[boundary]]")
     forbidden = _strings(item, "forbidden", (), f"[[boundary]] {source}")
     if not forbidden:
-        raise ConfigError(f"[[boundary]] {source} 缺少 forbidden")
+        raise ConfigError(tr("[[boundary]] {0} requires forbidden").format(source))
     lang = _lang(item, f"[[boundary]] {source}")
     if lang not in BOUNDARY_LANGUAGES:
-        raise ConfigError(f"[[boundary]] {source} 不支持 lang = {lang}，只支持 {', '.join(BOUNDARY_LANGUAGES)}")
+        raise ConfigError(tr("[[boundary]] {0} does not support {1}. Choose {2}").format(source, lang, ', '.join(BOUNDARY_LANGUAGES)))
     where = f"[[boundary]] {source}"
     return Boundary(
         source=source,
@@ -501,7 +502,7 @@ def _guidance(item: dict) -> Guidance:
     _known(item, {"rule", "instead"}, "[[guidance]]")
     rule = _string(item, "rule", "[[guidance]]")
     if ":" not in rule:
-        raise ConfigError(f"[[guidance]] 的 rule 要写成规则名或其前缀，例如 ruff:BLE001，收到：{rule}")
+        raise ConfigError(tr("[[guidance]] requires a rule or prefix such as ruff:BLE001, got {0}").format(rule))
     return Guidance(rule=rule, instead=_string(item, "instead", f"[[guidance]] {rule}"))
 
 
@@ -512,20 +513,20 @@ def _command(item: dict) -> Command:
     gates = _strings(item, "gates", DEFAULT_COMMAND_GATES, f"[[command]] {name}")
     unknown = sorted(set(gates) - set(GATES))
     if unknown:
-        raise ConfigError(f"[[command]] {name} 的 gates 只能取 {', '.join(GATES)}，收到：{', '.join(unknown)}")
+        raise ConfigError(tr("[[command]] {0} gates must be among {1}, got {2}").format(name, ', '.join(GATES), ', '.join(unknown)))
     timeout = item.get("timeout", DEFAULT_COMMAND_TIMEOUT)
     if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
-        raise ConfigError(f"[[command]] {name} 的 timeout 必须是正整数（秒）")
+        raise ConfigError(tr("[[command]] {0} timeout must be positive whole seconds").format(name))
     files = _strings(item, "files", (), f"[[command]] {name}")
     verify = _flag(item, "verify", False, f"[[command]] {name}")
     if verify and not files:
-        raise ConfigError(f"[[command]] {name} 写了 verify = true，就必须写 files：说明改了哪些文件要重新验证")
+        raise ConfigError(tr("[[command]] {0} requires files when verify is true").format(name))
     deferred = _flag(item, "defer_to_commit", False, f"[[command]] {name}")
     if deferred and (not verify or set(gates) != {"commit", "ci"}):
-        raise ConfigError(f'[[command]] {name} 的 defer_to_commit 需要 verify = true 与 gates = ["commit", "ci"]')
+        raise ConfigError(tr("[[command]] {0}: defer_to_commit requires verify and commit and ci gates").format(name))
     feature = item.get("feature", "")
     if not isinstance(feature, str):
-        raise ConfigError(f"[[command]] {name} 的 feature 必须是字符串")
+        raise ConfigError(tr("[[command]] {0} feature must be a string").format(name))
     return Command(
         name=name,
         run=_string(item, "run", f"[[command]] {name}"),
@@ -545,16 +546,16 @@ def _frozen(item: dict) -> Frozen:
     _known(item, {"paths", "why", "instead", "until"}, where)
     paths = _strings(item, "paths", (), where)
     if not paths or any(not path or any(part in {"", ".", ".."} for part in path.split("/")) or "\\" in path for path in paths):
-        raise ConfigError(f"{where} 的 paths 必须是非空的仓内相对路径列表")
+        raise ConfigError(tr("{0} paths must be a nonempty list of relative project paths").format(where))
     why, instead = _advice_fields(item, where)
     until = item.get("until")
     if isinstance(until, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", until):
         try:
             until = date.fromisoformat(until)
         except ValueError as error:
-            raise ConfigError(f"{where} 的 until 不是合法日期：{until}") from error
+            raise ConfigError(tr("Invalid {0} until date: {1}").format(where, until)) from error
     if until is not None and type(until) is not date:
-        raise ConfigError(f"{where} 的 until 必须是 YYYY-MM-DD 日期")
+        raise ConfigError(tr("{0} until must be a YYYY-MM-DD date").format(where))
     return Frozen(tuple(dict.fromkeys(paths)), why, instead, until)
 
 
@@ -564,11 +565,11 @@ def _loosened(item: dict) -> Loosened:
     value = item.get("date")
     recorded = value.isoformat() if type(value) is date else _string(item, "date", where)
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", recorded):
-        raise ConfigError(f"{where} 的 date 必须是 YYYY-MM-DD 日期")
+        raise ConfigError(tr("{0} date must use YYYY-MM-DD").format(where))
     try:
         date.fromisoformat(recorded)
     except ValueError as error:
-        raise ConfigError(f"{where} 的 date 不是合法日期：{recorded}") from error
+        raise ConfigError(tr("Invalid {0} date: {1}").format(where, recorded)) from error
     return Loosened(what=_string(item, "what", where), why=_string(item, "why", where), date=recorded)
 
 
@@ -589,7 +590,7 @@ def shared_path(ref: str, root: Path) -> Path:
     if ref.startswith(PRESET_PREFIX):
         name = ref[len(PRESET_PREFIX):]
         if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
-            raise ConfigError(f"无效的内置预设名称：{ref}")
+            raise ConfigError(tr("Invalid preset: {0}").format(ref))
         return PRESET_DIR / f"{name}.toml"
     path = Path(ref).expanduser()
     return path if path.is_absolute() else root / path
@@ -616,7 +617,7 @@ def _shared(ref: str, root: Path, languages: tuple[str, ...], reader: SharedRead
     text = (reader or _read_shared)(ref, root)
     if text is None:
         raise ConfigError(
-            f"extends 里的 {ref} 找不到（{shared_path(ref, root)}）。内置清单写 preset:名字，其余写相对仓库根目录或绝对路径。"
+            tr("Missing extends entry {0} ({1}). Use preset:NAME or a relative or absolute path.").format(ref, shared_path(ref, root))
         )
     return parse_shared(text, ref, languages)
 
@@ -625,8 +626,8 @@ def parse_shared(text: str, ref: str, languages: tuple[str, ...]) -> Shared:
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
-        raise ConfigError(f"共享规则 {ref} 解析失败：{error}") from error
-    _known(data, {"banned", "boundary", "guidance"}, f"共享规则 {ref}")
+        raise ConfigError(tr("Cannot parse shared rules {0}: {1}").format(ref, error)) from error
+    _known(data, {"banned", "boundary", "guidance"}, tr("Shared rules {0}").format(ref))
     banned = tuple(replace(_banned(item), origin=ref) for item in _tables(data, "banned"))
     boundaries = tuple(replace(_boundary(item), origin=ref) for item in _tables(data, "boundary"))
     return Shared(
@@ -643,25 +644,25 @@ def _mypy(table: dict, paths: tuple[str, ...], languages: tuple[str, ...]) -> My
     _known(table, {"enabled", "command", "targets", "gates", "timeout"}, where)
     enabled = _flag(table, "enabled", False, where)
     if enabled and "python" not in languages:
-        raise ConfigError("[mypy] 需要在 languages 中启用 python")
+        raise ConfigError(tr("[mypy] requires python in languages"))
     command: tuple[str, ...] = ()
     if "command" in table:
         try:
             command = tuple(shlex.split(_string(table, "command", where)))
         except ValueError as error:
-            raise ConfigError(f"[mypy] command 解析失败：{error}") from error
+            raise ConfigError(tr("Cannot parse [mypy] command: {0}").format(error)) from error
         if not command or not command[0]:
-            raise ConfigError("[mypy] command 缺少可执行文件")
+            raise ConfigError(tr("[mypy] command requires an executable"))
     targets = _strings(table, "targets", paths, where)
     valid_targets = targets and all(value.strip() and not Path(value).is_absolute() and ".." not in Path(value).parts for value in targets)
     if (enabled or "targets" in table) and not valid_targets:
-        raise ConfigError("[mypy] targets 必须包含仓内的相对文件或目录路径")
+        raise ConfigError(tr("[mypy] targets must be relative project paths"))
     gates = _strings(table, "gates", DEFAULT_COMMAND_GATES, where)
     if not gates or set(gates) - set(GATES):
-        raise ConfigError(f"[mypy] gates 至少写一个关卡，可选：{', '.join(GATES)}")
+        raise ConfigError(tr("[mypy] needs at least one gate from {0}").format(', '.join(GATES)))
     timeout = table.get("timeout", 300)
     if type(timeout) is not int or timeout < 1:
-        raise ConfigError("[mypy] timeout 必须是正整数秒数")
+        raise ConfigError(tr("[mypy] timeout must be positive whole seconds"))
     return Mypy(enabled, command, tuple(Path(value).as_posix() for value in targets), gates, timeout, targets_from_paths="targets" not in table)
 
 
@@ -671,19 +672,19 @@ def _tsc(table: dict, languages: tuple[str, ...]) -> TscConfig:
     _known(table, {"enabled", "command", "project", "gates", "timeout"}, where)
     enabled = _flag(table, "enabled", False, where)
     if enabled and "js" not in languages:
-        raise ConfigError("[tsc] 需要在 languages 中启用 js")
+        raise ConfigError(tr("[tsc] requires js in languages"))
     command = _strings(table, "command", (), where)
     if "command" in table and (not command or not command[0].strip() or any("\0" in part for part in command)):
-        raise ConfigError("[tsc] command 缺少可执行文件或含无效参数")
+        raise ConfigError(tr("[tsc] command has invalid arguments or no executable"))
     project = Path(_string(table, "project", where) if "project" in table else defaults.project)
     if project.is_absolute() or ".." in project.parts or not project.name or "\0" in str(project):
-        raise ConfigError("[tsc] project 必须是仓内相对路径")
+        raise ConfigError(tr("[tsc] project must be a relative project path"))
     gates = _strings(table, "gates", defaults.gates, where)
     if not gates or set(gates) - set(GATES):
-        raise ConfigError(f"[tsc] gates 至少写一个关卡，可选：{', '.join(GATES)}")
+        raise ConfigError(tr("[tsc] needs at least one gate from {0}").format(', '.join(GATES)))
     timeout = table.get("timeout", defaults.timeout)
     if type(timeout) is not int or timeout < 1:
-        raise ConfigError("[tsc] timeout 必须是正整数秒数")
+        raise ConfigError(tr("[tsc] timeout must be positive whole seconds"))
     return TscConfig(enabled, command, project.as_posix(), gates, timeout)
 
 
@@ -695,10 +696,10 @@ def _docs(table: dict) -> Docs:
     paths = _strings(table, "paths", defaults.paths, where)
     exclude = _strings(table, "exclude", defaults.exclude, where)
     if not paths or any(not path.strip() or Path(path).is_absolute() or ".." in Path(path).parts for path in (*paths, *exclude)):
-        raise ConfigError("[docs] paths 和 exclude 只接受仓内相对路径，且 paths 不能为空")
+        raise ConfigError(tr("[docs] paths and exclude must be relative project paths. Supply at least one path."))
     absolute = table.get("absolute", defaults.absolute)
     if absolute not in ("resolve", "ban"):
-        raise ConfigError('[docs] absolute 必须是 "resolve" 或 "ban"')
+        raise ConfigError(tr("[docs] absolute must be resolve or ban"))
     return Docs(enabled, tuple(Path(path).as_posix() for path in paths), tuple(Path(path).as_posix() for path in exclude), absolute)
 
 
@@ -711,15 +712,15 @@ def _dependency_roots(data: dict) -> tuple[DependencyRoot, ...] | None:
         _known(item, {"path", "manager", "args"}, where)
         path = Path(_string(item, "path", where))
         if path.is_absolute() or ".." in path.parts or ".git" in path.parts:
-            raise ConfigError(f"{where} path 必须位于仓内：{path}")
+            raise ConfigError(tr("{0} path must be inside the repository: {1}").format(where, path))
         manager = _string(item, "manager", where)
         if manager not in {"pip", "uv", "pnpm", "npm", "script"}:
-            raise ConfigError(f"{where} 不支持管理器：{manager}")
+            raise ConfigError(tr("{0} unsupported manager: {1}").format(where, manager))
         args = _strings(item, "args", (), where)
         if manager == "script" and not args:
-            raise ConfigError(f"{where} script 需要 args 命令参数列表")
+            raise ConfigError(tr("{0} script needs arguments in args").format(where))
         if any(old.path == path.as_posix() and old.manager == manager for old in roots):
-            raise ConfigError(f"{where} 重复：{path} {manager}")
+            raise ConfigError(tr("Duplicate {0}: {1} {2}").format(where, path, manager))
         roots.append(DependencyRoot(path.as_posix(), manager, args))
     return tuple(roots)
 
@@ -729,16 +730,16 @@ def _git_workflow(table: dict) -> GitWorkflow:
     _known(table, {"mode", "remote", "base", "changed_checks"}, where)
     changed_checks = table.get("changed_checks", False)
     if not isinstance(changed_checks, bool):
-        raise ConfigError(f"{where} changed_checks 必须是布尔值。")
+        raise ConfigError(tr("{0} changed_checks must be boolean.").format(where))
     mode = table.get("mode", "off")
     if mode not in ("off", "local", "pr"):
-        raise ConfigError(f"{where} mode 只能取 off、local 或 pr。")
+        raise ConfigError(tr("{0} mode must be off, local or pr.").format(where))
     remote = _string(table, "remote", where) if "remote" in table else "origin"
     base = _string(table, "base", where) if "base" in table else "main"
     for key, value in (("remote", remote), ("base", base)):
         if (not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", value) or ".." in value or value.endswith(".")
                 or any(not part or part.startswith(".") or part.endswith(".lock") for part in value.split("/"))):
-            raise ConfigError(f"{where} {key} 不是支持的 Git 名称：{value}")
+            raise ConfigError(tr("Unsupported Git name for {0} {1}: {2}").format(where, key, value))
     return GitWorkflow(mode, remote, base, changed_checks)
 
 
@@ -749,7 +750,7 @@ def _development_plans(table: dict) -> DevelopmentPlans | None:
     parts = directory.split("/")
     if any(part in (".", "..") or part.lower() == ".git" or part != part.strip()
            or not re.fullmatch(r"[\w .-]+", part) for part in parts):
-        raise ConfigError(f"{where} directory 必须是仓库内的相对目录：{directory}")
+        raise ConfigError(tr("{0} directory must be a relative project path: {1}").format(where, directory))
     tracked = _flag(table, "git_tracked", False, where)
     return DevelopmentPlans(directory, tracked) if _flag(table, "enabled", True, where) else None
 
@@ -758,9 +759,9 @@ def _languages(data: dict) -> tuple[str, ...]:
     languages = _strings(data, "languages", KNOWN_LANGUAGES, CONFIG_NAME)
     unknown = sorted(set(languages) - set(KNOWN_LANGUAGES))
     if unknown:
-        raise ConfigError(f"languages 只能取 {', '.join(KNOWN_LANGUAGES)}，收到：{', '.join(unknown)}")
+        raise ConfigError(tr("Choose languages from {0}, got {1}").format(', '.join(KNOWN_LANGUAGES), ', '.join(unknown)))
     if not languages or len(set(languages)) != len(languages):
-        raise ConfigError("languages 至少写一种语言，且不能重复")
+        raise ConfigError(tr("Choose at least one language without duplicates"))
     return languages
 
 
@@ -774,7 +775,7 @@ def _local_rules(
     for item in rules_with_language:
         if item.lang not in languages:
             name = item.api if isinstance(item, BannedApi) else item.source
-            raise ConfigError(f"规则 {name} 的 lang 是 {item.lang}，但 languages 里没有启用它")
+            raise ConfigError(tr("Rule {0} uses disabled language {1}").format(name, item.lang))
     return banned, boundaries, guidance
 
 
@@ -806,14 +807,14 @@ def _commands(data: dict) -> tuple[Command, ...]:
     names: dict[str, Command] = {}
     for command in commands:
         if command.name in names:
-            raise ConfigError(f"[[command]] 名称重复：{command.name}")
+            raise ConfigError(tr("Duplicate [[command]] name: {0}").format(command.name))
         names[command.name] = command
     for command in commands:
         if not command.pytest_batch:
             continue
         suite = names.get(command.pytest_batch)
         if not suite or suite.pytest_batch or suite.run != pytest_batch.INVOCATION or not pytest_batch.selectors(command.run):
-            raise ConfigError(f"[[command]] {command.name} 的 pytest_batch 必须指向无参数的测试命令，子命令只能指定测试文件")
+            raise ConfigError(tr("[[command]] {0} pytest_batch must reference a suite without arguments. Members may only select test files.").format(command.name))
     return commands
 
 
@@ -822,7 +823,7 @@ def _on_edit(hook: dict) -> str:
     if isinstance(mode, bool):
         return "hard" if mode else "off"
     if mode not in ON_EDIT_MODES:
-        raise ConfigError(f"[hook] 的 on_edit 只能取 {', '.join(ON_EDIT_MODES)}，收到：{mode}")
+        raise ConfigError(tr("[hook] on_edit must be one of {0}, got {1}").format(', '.join(ON_EDIT_MODES), mode))
     return mode
 
 
@@ -830,7 +831,7 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
-        raise ConfigError(f"{CONFIG_NAME} 解析失败：{error}") from error
+        raise ConfigError(tr("Cannot parse {0}: {1}").format(CONFIG_NAME, error)) from error
     _known(
         data,
         {
@@ -866,21 +867,21 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
     _known(rules, {"comment_ban", "no_suppression", "allow_comment_patterns", "docstrings", "comment_exclude", "import_cycles"}, "[rules]")
     cycles = rules.get("import_cycles", "off")
     if cycles not in ("off", "on"):
-        raise ConfigError('[rules] 的 import_cycles 必须是 "off" 或 "on"')
+        raise ConfigError(tr("[rules] import_cycles must be off or on"))
     _known(ruff, {"enabled", "select", "extend_select"}, "[ruff]")
     _known(shellcheck, {"enabled", "severity", "enable"}, "[shellcheck]")
     init = _table(data, "init")
     _known(init, {"skip_commands", "commit_msg", "agents", "generate_ci"}, "[init]")
     init_agents = _strings(init, "agents", (), "[init]") if "agents" in init else None
     if init_agents is not None and (set(init_agents) - {"claude", "codex"} or len(set(init_agents)) != len(init_agents)):
-        raise ConfigError('[init] agents 只能包含 claude 和 codex，且不能重复。')
+        raise ConfigError(tr("[init] agents must be unique and limited to claude or codex."))
     _known(hook, {"autofix", "receipt", "on_edit"}, "[hook]")
     receipt = hook.get("receipt", "changes")
     if receipt not in RECEIPT_MODES:
-        raise ConfigError(f"[hook] 的 receipt 只能取 {', '.join(RECEIPT_MODES)}，收到：{receipt}")
+        raise ConfigError(tr("[hook] receipt must be one of {0}, got {1}").format(', '.join(RECEIPT_MODES), receipt))
     severity = shellcheck.get("severity", DEFAULT_SHELLCHECK_SEVERITY)
     if severity not in SHELLCHECK_SEVERITIES:
-        raise ConfigError(f"[shellcheck] 的 severity 只能取 {', '.join(SHELLCHECK_SEVERITIES)}，收到：{severity}")
+        raise ConfigError(tr("[shellcheck] severity must be one of {0}, got {1}").format(', '.join(SHELLCHECK_SEVERITIES), severity))
     chosen = ruff.get("select", DEFAULT_RUFF_SELECT)
     select = None if chosen == "repo" else _strings({"select": chosen}, "select", (), "[ruff]")
     patterns = _strings(rules, "allow_comment_patterns", (), "[rules]")
@@ -888,10 +889,10 @@ def parse_config(text: str, root: Path, reader: SharedReader | None = None) -> C
         try:
             re.compile(pattern)
         except re.error as error:
-            raise ConfigError(f"[rules] 的 allow_comment_patterns 不是合法正则：{pattern}（{error}）") from error
+            raise ConfigError(tr("Bad [rules] allow_comment_patterns expression: {0} ({1})").format(pattern, error)) from error
     docstrings = rules.get("docstrings", "allow")
     if docstrings not in DOCSTRING_MODES:
-        raise ConfigError(f"[rules] 的 docstrings 只能取 {', '.join(DOCSTRING_MODES)}，收到：{docstrings}")
+        raise ConfigError(tr("[rules] docstrings must be one of {0}, got {1}").format(', '.join(DOCSTRING_MODES), docstrings))
     languages = _languages(data)
     local_rules = _local_rules(data, languages)
     extends = _strings(data, "extends", (), CONFIG_NAME)
@@ -945,7 +946,7 @@ def load_config(root: Path, *, reader: SharedReader | None = None) -> Config:
     root = root.resolve()
     path = root / CONFIG_NAME
     if not path.is_file():
-        raise ConfigError(f"{root} 下没有 {CONFIG_NAME}。先运行 `vibe-engine init`。")
+        raise ConfigError(tr("Missing {1} in {0}. Run vibe-engine init.").format(root, CONFIG_NAME))
     return parse_config(path.read_text(encoding="utf-8"), root, reader)
 
 

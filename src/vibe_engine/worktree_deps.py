@@ -11,6 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .messages import tr
 from . import detect
 from .config import BASELINE_NAME, ConfigError, DependencyRoot, load_config
 from .files import git, write_atomic
@@ -27,7 +28,7 @@ def _pnpm(base: Path) -> list[str]:
         try:
             pinned = json.loads(manifest.read_text(encoding="utf-8")).get("packageManager", "")
         except (ValueError, AttributeError) as error:
-            raise ConfigError(f"无法读取 {manifest}：{error}") from error
+            raise ConfigError(tr("Cannot read {0}: {1}").format(manifest, error)) from error
         if isinstance(pinned, str) and pinned.startswith("pnpm@") and shutil.which("corepack"):
             return ["corepack", "pnpm"]
     return ["pnpm"]
@@ -76,7 +77,7 @@ def _entry(folder: Path, path: Path) -> tuple[bytes, bool, bool]:
         cache = path.parent.name == "__pycache__" and path.suffix == ".pyc"
         record += _file_digest(path)
     elif not stat.S_ISDIR(info.st_mode):
-        raise OSError(f"不是常规文件：{path}")
+        raise OSError(tr("Not a regular file: {0}").format(path))
     return record, cache, stat.S_ISDIR(info.st_mode)
 
 
@@ -144,17 +145,17 @@ def _npm_members(base: Path, env: dict[str, str]) -> list[Path]:
             return []
         npm = shutil.which("npm", path=env.get("PATH", os.defpath))
         if npm is None:
-            raise ValueError("未找到 npm")
+            raise ValueError(tr("npm not found"))
         npm_cli = Path(npm).resolve()
         if npm_cli.name != "npm-cli.js":
-            raise ValueError(f"{npm_cli} 不是 npm-cli.js；请使用 Node.js 自带的 npm")
+            raise ValueError(tr("{0} is not npm-cli.js. Use npm bundled with Node.js.").format(npm_cli))
         result = subprocess.run(["node", "-e", _NPM_WORKSPACES, str(npm_cli), str(base)], cwd=base,
                                 env=env, capture_output=True, text=True, check=False)
         if result.returncode:
-            raise ValueError(result.stderr.strip() or f"退出码 {result.returncode}")
+            raise ValueError(result.stderr.strip() or tr("Exit {0}").format(result.returncode))
         return [Path(path) for path in json.loads(result.stdout)]
     except (OSError, TypeError, ValueError) as error:
-        raise ConfigError(f"无法安全确认 {base} 的 npm workspace 成员：{error}") from error
+        raise ConfigError(tr("Cannot determine npm workspace members for {0}: {1}").format(base, error)) from error
 
 
 def _pnpm_members(base: Path, env: dict[str, str]) -> list[Path]:
@@ -165,19 +166,19 @@ def _pnpm_members(base: Path, env: dict[str, str]) -> list[Path]:
         result = subprocess.run(cmd, cwd=base, env=env, capture_output=True, text=True, check=False)
         if result.returncode:
             detail = result.stderr.strip() or result.stdout.strip()
-            raise ValueError(f"退出码 {result.returncode}：{detail}")
+            raise ValueError(tr("Exit {0}: {1}").format(result.returncode, detail))
         projects = json.loads(result.stdout)
         if not isinstance(projects, list):
-            raise TypeError("pnpm list 未返回成员列表")
+            raise TypeError(tr("pnpm list returned no members"))
         members = []
         for project in projects:
             path = project["path"]
             if not isinstance(path, str) or "\0" in path or not Path(path).is_absolute():
-                raise ValueError("pnpm list 返回了无效的成员路径")
+                raise ValueError(tr("Invalid member path in pnpm list"))
             members.append(Path(path))
         return members
     except (OSError, TypeError, ValueError, KeyError) as error:
-        raise ConfigError(f"无法安全确认 {base} 的 pnpm workspace 成员：{error}") from error
+        raise ConfigError(tr("Cannot determine pnpm workspace members for {0}: {1}").format(base, error)) from error
 
 
 def _targets(base: Path, item: DependencyRoot, env: dict[str, str]) -> list[Path]:
@@ -195,9 +196,9 @@ def _run(base: Path, cmd: list[str], env: dict[str, str], *, compact: bool = Fal
         result = subprocess.run(cmd, cwd=base, env=env, check=False, text=True, errors="replace",
                                 stdout=subprocess.PIPE if compact else None, stderr=subprocess.STDOUT if compact else None)
     except OSError as error:
-        raise ConfigError(f"依赖准备 {base}：{shlex.join(cmd)}；退出码 127：{error}。检查命令是否已安装。") from error
+        raise ConfigError(tr("Dependency setup {0}: {1} exited 127: {2}. Check installation.").format(base, shlex.join(cmd), error)) from error
     if result.returncode:
-        message = f"依赖准备 {base}：{shlex.join(cmd)}；退出码 {result.returncode}。检查锁文件、工具版本和包缓存后重试。"
+        message = tr("Dependency setup {0}: {1} exited {2}. Check lockfile, versions and cache.").format(base, shlex.join(cmd), result.returncode)
         tail = "\n".join((result.stdout or "").splitlines()[-COMPACT_INSTALL_TAIL:])
         raise ConfigError(f"{message}\n{tail}" if tail else message)
 
@@ -206,7 +207,7 @@ def _listed_files(root: Path, *options: str, paths: list[str] | None = None) -> 
     cmd = ["git", "--literal-pathspecs", "ls-files", "-z", *options, "--", *(paths or [])]
     result = subprocess.run(cmd, cwd=root, env=command_env(), capture_output=True, check=False)
     if result.returncode:
-        raise ConfigError(f"无法确认 {root} 的依赖文件状态：{os.fsdecode(result.stderr).strip()}")
+        raise ConfigError(tr("Cannot determine dependency file state for {0}: {1}").format(root, os.fsdecode(result.stderr).strip()))
     return {os.fsdecode(path) for path in result.stdout.split(b"\0") if path}
 
 
@@ -215,18 +216,18 @@ def _claims(root: Path, base: Path, item: DependencyRoot, known: dict[str, str],
     claim: list[tuple[Path, str]] = []
     for target in targets:
         if not target.is_relative_to(base) or target.is_symlink() or target.resolve() != target or target.exists() and not target.is_dir():
-            raise ConfigError(f"依赖环境不是工作树中的独立目录：{target}")
+            raise ConfigError(tr("Dependency directory is not separate in this worktree: {0}").format(target))
         claim.append((target, target.relative_to(root).as_posix()))
     tracked = _listed_files(root, "--cached", paths=[key for _, key in claim]) if git_backed and claim else set()
     if tracked:
-        raise ConfigError(f"安装会覆盖 Git 已跟踪的依赖文件：{sorted(tracked)[:4]}。请先移开这些文件并更新 Git 索引后重试。")
+        raise ConfigError(tr("Installation would overwrite tracked files: {0}. Move them and update the index.").format(sorted(tracked)[:4]))
     for target, key in claim:
         current = _snapshot(target) if key in known else None
         if not target.exists() or current is not None and current == known[key]:
             continue
         if item.manager in {"uv", "pip"} and current is not None and current.split(":")[1:] == known[key].split(":")[1:]:
             return None
-        raise ConfigError(f"依赖目录已存在且无匹配快照：{target}。请移开并重试，以免安装器覆盖用户文件。")
+        raise ConfigError(tr("Existing dependency directory without matching snapshot: {0}. Move it before retrying.").format(target))
     return claim
 
 
@@ -255,10 +256,9 @@ def _unignored(paths: set[str], *, directories: bool = False) -> None:
     if not paths:
         return
     shown = "、".join(sorted(paths)[:4])
-    more = f"（另有 {len(paths) - 4} 项）" if len(paths) > 4 else ""
-    noun = "依赖安装目录" if directories else "依赖安装产物"
-    raise ConfigError(f"未忽略的{noun}：{shown}{more}。请在功能工作树的 .gitignore 加入相应忽略规则并提交。"
-                      "若 `git start` 已创建工作树，请进入其中运行 `vibe-engine deps prepare`；交付验证失败则重跑 `vibe-engine git finish`。")
+    more = tr(" ({0} more)").format(len(paths) - 4) if len(paths) > 4 else ""
+    noun = tr("dependency directories") if directories else tr("installed files")
+    raise ConfigError(tr("Unignored {0}: {1}{2}. Commit matching .gitignore rules. Run vibe-engine deps prepare in the feature worktree or retry vibe-engine git finish.").format(noun, shown, more))
 
 
 def _check_ignored_dirs(root: Path, targets: list[Path]) -> None:
@@ -268,7 +268,7 @@ def _check_ignored_dirs(root: Path, targets: list[Path]) -> None:
     result = subprocess.run(["git", "check-ignore", "--no-index", "--stdin", "-z"], cwd=root, env=command_env(),
                             input=b"\0".join(sorted(keys)) + b"\0", capture_output=True, check=False)
     if result.returncode not in {0, 1}:
-        raise ConfigError(f"无法确认 {root} 的依赖忽略规则：{os.fsdecode(result.stderr).strip()}")
+        raise ConfigError(tr("Cannot verify dependency ignore rules for {0}: {1}").format(root, os.fsdecode(result.stderr).strip()))
     _unignored({os.fsdecode(key) for key in keys - set(result.stdout.split(b"\0"))}, directories=True)
 
 
@@ -334,7 +334,7 @@ def _check_python(base: Path, item: DependencyRoot, env: dict[str, str], *, comp
         report = Path(temp) / "plan.json"
         _run(base, [*cmd[:4], "--dry-run", "--report", str(report), *cmd[4:]], env, compact=compact)
         if not _pip_plan_matches(base, report, env):
-            raise ConfigError(f"{base} 需要更新依赖；虚拟环境含后续生成的字节码，请移开 .venv 并重试。")
+            raise ConfigError(tr("{0} needs a dependency update. Move .venv with its generated bytecode before retrying.").format(base))
 
 
 def _install(base: Path, item: DependencyRoot, env: dict[str, str], claim: list[tuple[Path, str]],
@@ -357,11 +357,11 @@ def _prepare_standalone(root: Path, *, compact: bool) -> None:
     if git(root, "rev-parse", "--is-inside-work-tree").returncode == 0 or any(
         os.path.lexists(path / ".git") for path in (root, *root.parents)
     ):
-        raise ConfigError(f"无法定位依赖安装快照：{root}。请在 Git 工作树根目录运行依赖准备。")
+        raise ConfigError(tr("Cannot locate dependency snapshot: {0}. Run from the worktree root.").format(root))
     folder = root / Path(BASELINE_NAME).parent
     receipt = folder / "vibe-engine-deps.json"
     if folder.is_symlink() or receipt.is_symlink() or receipt.exists() and not receipt.is_file():
-        raise ConfigError(f"依赖安装快照不是独立文件：{receipt}")
+        raise ConfigError(tr("Dependency snapshot is not a separate file: {0}").format(receipt))
     folder.mkdir(exist_ok=True)
     with locked(folder):
         _prepare(root, receipt, require_ignored=False, git_backed=False, compact=compact)
@@ -374,7 +374,7 @@ def prepare(root: Path, *, require_ignored: bool = False, compact: bool = False)
         with worktree_lock(receipt.parent):
             _prepare(root, receipt, require_ignored=require_ignored, compact=compact)
     elif require_ignored:
-        raise ConfigError(f"受管依赖准备需要 Git 工作树：{root}")
+        raise ConfigError(tr("Managed dependency setup requires a Git worktree: {0}").format(root))
     elif detect.dependency_roots(load_config(root)):
         _prepare_standalone(root, compact=compact)
 
@@ -387,7 +387,7 @@ def _prepare(root: Path, receipt: Path, *, require_ignored: bool, compact: bool,
     for item in items:
         base = root / item.path
         if base.resolve() != base or not base.is_dir():
-            raise ConfigError(f"依赖准备目录不存在或为符号链接：{base}")
+            raise ConfigError(tr("Missing or symlinked dependency root: {0}").format(base))
         env = project_env(base, python=item.manager in {"pip", "uv"})
         targets = _targets(base, item, env)
         claim = _claims(root, base, item, known, targets, git_backed=git_backed)

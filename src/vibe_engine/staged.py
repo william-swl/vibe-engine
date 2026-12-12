@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from .messages import tr
 from .candidate_snapshot import active_index, changed_paths, index_tree, local_git as git, materialize_submodules, tree_entries
 from .config import (
     BASELINE_NAME,
@@ -23,7 +24,6 @@ from .config import (
 )
 
 SLOW_EXPORT_SECONDS = 2.0
-NOTICE = "提交关卡检查的是暂存区的内容（包括 [[command]]）：未暂存的改动和未跟踪的文件不参与。"
 
 
 @dataclass
@@ -40,7 +40,12 @@ class Exported:
         return self.seconds >= SLOW_EXPORT_SECONDS
 
     def notice(self) -> str:
-        return NOTICE + (f"导出暂存区用了 {self.seconds:.1f} 秒；仓很大时提交会变慢，到那时再考虑只导出改动的文件。" if self.slow else "")
+        notice = tr("Checking staged files and commands.")
+        if self.local_baseline:
+            notice += " " + tr("Using local .engine/baseline.json. CI may differ. Stage the baseline to include it.")
+        if self.slow:
+            notice += " " + tr("Stage export took {0:.1f}s.").format(self.seconds)
+        return notice
 
 
 def find_root(start: Path) -> Path | None:
@@ -55,7 +60,7 @@ def find_root(start: Path) -> Path | None:
     names = [(path / CONFIG_NAME).relative_to(git_root).as_posix() for path in roots]
     indexed = git(git_root, "ls-files", "--cached", "-z", "--", *(f":(literal){name}" for name in names))
     if indexed.returncode:
-        raise ConfigError("无法读取提交配置的暂存区路径：" + indexed.stderr.strip())
+        raise ConfigError(tr("Cannot read staged configuration paths:") + indexed.stderr.strip())
     present = set(indexed.stdout.split("\0"))
     return next((path for path, name in zip(roots, names) if name in present or (path / CONFIG_NAME).is_file()), None) or find_worktree_root(start)
 
@@ -63,7 +68,7 @@ def find_root(start: Path) -> Path | None:
 def _has_hidden_entries(root: Path) -> bool:
     result = git(root, "ls-files", "-v", "--stage", "-z", "--", ":(top)")
     if result.returncode:
-        raise ConfigError("无法读取暂存区文件清单：" + result.stderr.strip())
+        raise ConfigError(tr("Cannot list staged files:") + result.stderr.strip())
     return any(record[:1] in ("S", "s", "h") or record[2:8] == "160000" for record in result.stdout.split("\0"))
 
 
@@ -75,7 +80,7 @@ def needs_snapshot(root: Path) -> bool:
     inside = git(_existing_directory(root), "rev-parse", "--is-inside-work-tree")
     if inside.returncode != 0:
         if any((folder / ".git").exists() for folder in (root, *root.parents)):
-            raise ConfigError("提交关卡无法读取 Git 工作区：" + inside.stderr.strip())
+            raise ConfigError(tr("Commit gate cannot inspect the Git worktree:") + inside.stderr.strip())
         return False
     if inside.stdout.strip() != "true":
         return False
@@ -85,10 +90,10 @@ def needs_snapshot(root: Path) -> bool:
     if diff.returncode == 1:
         return True
     if diff.returncode != 0:
-        raise ConfigError("提交关卡无法对比暂存区：" + diff.stderr.strip())
+        raise ConfigError(tr("Commit gate cannot compare the index:") + diff.stderr.strip())
     untracked = git(root, "ls-files", "--others", "--exclude-standard", "--", ":(top)")
     if untracked.returncode != 0:
-        raise ConfigError("提交关卡无法列出未跟踪文件：" + untracked.stderr.strip())
+        raise ConfigError(tr("Commit gate cannot list untracked files:") + untracked.stderr.strip())
     return bool(untracked.stdout.strip()) or _has_hidden_entries(root)
 
 
@@ -152,11 +157,10 @@ def workspace_warnings(root: Path) -> list[str]:
     )
     if not touched:
         return []
-    names = "、".join(f"{package}（经 {links[package]}）" for package in touched[:5])
-    more = f" 等共 {len(touched)} 个" if len(touched) > 5 else ""
+    names = "、".join(tr("{0} (via {1})").format(package, links[package]) for package in touched[:5])
+    more = tr(" ({0} packages total)").format(len(touched)) if len(touched) > 5 else ""
     warning = (
-        f"这次是部分暂存，而 {names}{more} 在 node_modules 里是指向工作区的链接：快照里的命令导入这些包，得到的是工作区的版本，"
-        "不是要提交的版本。测试通过不能证明要提交的内容是对的。先把这些包的改动全部暂存，或提交前在干净的检出里再跑一遍。"
+        tr("Partial staging: node_modules links {0}{1} to the worktree. Snapshot commands import the worktree versions of these packages. Stage all their changes or rerun tests in a clean checkout before committing.").format(names, more)
     )
     return [warning]
 
@@ -187,7 +191,7 @@ def _snapshot_config(
         return replace(load_config(inner, reader=read_shared), staged_paths=paths)
     if config is not None or (root / CONFIG_NAME).is_file():
         return replace(load_config(root, reader=read_shared), root=inner.resolve(), staged_paths=paths)
-    raise ConfigError("暂存区里没有 engine.toml，工作区里的也无法解析")
+    raise ConfigError(tr("No staged engine.toml and the worktree configuration cannot be parsed."))
 
 
 def _path_batches(paths: Iterator[str]) -> Iterator[list[str]]:
@@ -212,7 +216,7 @@ def command_paths(root: Path, tree: str | None) -> set[str] | None:
     if head.returncode == 1:
         return None
     if head.returncode:
-        raise ConfigError("无法读取提交基准：" + head.stderr.strip())
+        raise ConfigError(tr("Cannot read the commit base:") + head.stderr.strip())
     return changed_paths(root, head.stdout.strip(), tree)
 
 
@@ -224,9 +228,9 @@ def _export(root: Path, folder: Path, scratch: Path) -> tuple[tuple[str, ...], s
     for batch in _path_batches(entry.path for entry in entries if not entry.gitlink):
         exported = git(root, "checkout-index", "--force", "--ignore-skip-worktree-bits", f"--prefix={folder}{os.sep}", "--", *batch)
         if exported.returncode:
-            raise ConfigError("无法导出暂存区：" + exported.stderr.strip())
+            raise ConfigError(tr("Cannot export the index:") + exported.stderr.strip())
     if original != (index.read_bytes() if index.exists() else None):
-        raise ConfigError("导出时暂存区已变化，请重新运行提交检查。")
+        raise ConfigError(tr("Index changed during export. Rerun the commit check."))
     submodules = materialize_submodules(root, folder, tree, entries=entries)
     return tuple(sorted([*(entry.path for entry in entries if not entry.gitlink), *submodules])), tree
 
@@ -240,7 +244,7 @@ def snapshot(root: Path, config: Config | None) -> Iterator[Exported]:
     top = git(_existing_directory(root), "rev-parse", "--show-toplevel")
     top_path = top.stdout.rstrip("\n")
     if top.returncode or not top_path:
-        found.error = "无法定位 Git 工作区：" + top.stderr.strip()
+        found.error = tr("Cannot locate Git worktree:") + top.stderr.strip()
         yield found
         return
     git_root = Path(top_path).resolve()

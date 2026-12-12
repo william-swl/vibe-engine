@@ -1,5 +1,7 @@
 # 命令
 
+界面默认使用英文。`vibe-engine --ui-lang zh init` 和 `vibe-engine init --ui-lang zh` 都只切换本次界面。用 `git config --local vibe-engine.language zh` 保存仓库偏好。优先级从高到低依次为命令行、仓库设置、环境变量 `VIBE_ENGINE_UI_LANG`、英文默认值。规则中的 `--lang` 仍传入编程语言。
+
 每条命令都可以用 `--help` 查看完整参数。支持 `--root` 的子命令可显式指定项目根目录，例如 `vibe-engine check --root ./project`。检查命令默认向上查找最近的 `engine.toml`。`init` 在当前 Git 工作树内查找已有配置，首次接入默认使用 Git 根目录；无 Git 且无配置时使用当前目录。指定 `--root` 可以独立接入子项目。
 
 ```mermaid
@@ -17,6 +19,8 @@ flowchart TD
 
 ### init
 
+先运行 `vibe-engine init --dry-run` 查看目标项目、模式、可能写入的文件和待试跑命令。首次接入、激活已有克隆、重新配置会分别显示。预览不执行仓库命令，试跑能否通过以实际接入为准。
+
 在一个仓里配置语言规则和钩子，接入通过试跑的项目命令，记录基线，最后输出环境诊断及完整检查结果。同时生成 GitHub Actions 工作流，默认固定本机版本。
 
 | 选项 | 作用 |
@@ -33,7 +37,7 @@ flowchart TD
 | `--force` | 覆盖已有的 CI 工作流 |
 | `--with-mypy` | 显式接入 Mypy，记录现有类型违规。已有 `uv.lock` 且项目环境找不到 Mypy 时，使用 `uv add --dev mypy` |
 | `--package 名称` | 指定安装 Mypy 的 uv 工作区成员 |
-| `--with-mypy --dry-run` | 预览配置和依赖安装命令 |
+| `--dry-run` | 预览默认或已保存的选择，不安装、不试跑。可与 `--with-mypy` 一起预览 Mypy 变更 |
 
 「通用约束」包含提交标题、注释、Docstring、循环导入和 Markdown 链接检查。Python、Shell 和 JS/TS 页按项目内容显示，测试命令和测试完整性规则可分别勾选。「项目工作流」设置 Git 交付和开发计划。「Agent 检查」设置编辑后检查、收工前自动修复和回执。「安装范围」选择项目级 Agent 接入和 GitHub Actions 模板。
 
@@ -173,7 +177,7 @@ vibe-engine check [--gate hook|commit|ci] [--all] [--format json] [--verbose]
 | `--format json` | 把完整结果输出成 JSON：每条违规的状态、语言、代码上下文，每条规则的原因和官方说明，可自动修复的标记；`--context N` 控制附几行代码，`--trend` 附基线历史 |
 
 ??? info "`--gate commit` 的快照模式"
-    `commit` 在工作区和暂存区不一样、或有未跟踪的文件时，把暂存区导出到临时目录，静态检查和 `[[command]]` 都在那份内容上运行。工作区和暂存区完全一样时就地检查。部分暂存时，JSON 报告的当前基线取自快照，历史基线来自真实仓库。
+    `commit` 在工作区和暂存区不一样、或有未跟踪的文件时，把暂存区导出到临时目录，静态检查和 `[[command]]` 都在那份内容上运行。工作区和暂存区完全一样时就地检查。部分暂存时，JSON 报告的当前基线取自快照，历史基线来自真实仓库。快照缺基线且使用本地基线时，文本和 JSON 的 notices 都会提示 CI 可能不同。
 
     - `.venv`、`node_modules` 这类被忽略的目录用符号链接接进去，命令找得到工具。
     - 命令运行时去掉 git 传给钩子的仓库绑定变量（`GIT_INDEX_FILE` 等，否则 `git commit -a` 时命令里的 `git add` 会写进提交用的临时索引）。
@@ -191,6 +195,8 @@ vibe-engine graph --depth 2 --focus app.orders
 将仓内 Python 和 JS/TS 的导入图输出为 Mermaid 源码。`--depth` 控制目录聚合层数，默认按包聚合。`--focus` 接受模块名或仓内路径，保留指定范围及直接上下游。边的标签区分循环、边界违规和仅类型导入。超过 80 个节点时需要缩小范围。
 
 ### fix
+
+`fix --dry-run` 按实际范围显示执行目录和分批命令，包括 Ruff 解释器、安全参数和 ShellCheck 补丁应用方式。
 
 `fix --path` 和 `verify --needed --path` 接受仓内绝对路径。以 `./` 或 `../` 开头的路径从调用目录计算，其余相对路径从项目根计算。若两个目录下有同名文件，请用 `./a.py` 或绝对路径消除歧义。路径不得越出项目。空白路径和空白规则前缀都会终止整次操作。规则的 `--path` 仍表示项目内的规则范围，`git start --path` 指定新工作树位置。
 
@@ -266,36 +272,40 @@ vibe-engine fix [--rule 规则] [--path 路径] [--dry-run]
 
 | 命令 | 选项 |
 |---|---|
-| `vibe-engine baseline` | `--reset` `--root` `--rule` |
-| `vibe-engine check` | `--all` `--context` `--format` `--gate` `--root` `--trend` `--verbose` |
-| `vibe-engine commands` | `--apply` `--probe-timeout` `--root` |
-| `vibe-engine deps migrate` | `--apply` `--expect` `--root` `--to` `--verify` |
-| `vibe-engine deps prepare` | `--root` `--verbose` |
-| `vibe-engine doctor` | `--root` |
-| `vibe-engine feedback` | `--false-positive` `--note` `--root` |
-| `vibe-engine fix` | `--dry-run` `--path` `--root` `--rule` |
-| `vibe-engine git cleanup` | `--root` |
-| `vibe-engine git finish` | `--push` `--retarget` `--root` `--verbose` |
-| `vibe-engine git pre-push` | — |
-| `vibe-engine git start` | `--path` `--root` `--verbose` |
-| `vibe-engine git sync` | `--root` |
-| `vibe-engine graph` | `--depth` `--focus` `--root` |
-| `vibe-engine guard` | `--base` `--root` |
-| `vibe-engine hook edit` | — |
-| `vibe-engine hook prepare` | — |
-| `vibe-engine hook prompt` | — |
-| `vibe-engine hook session` | — |
-| `vibe-engine hook skill` | — |
-| `vibe-engine hook stop` | — |
-| `vibe-engine ignore` | `--apply` `--lang` `--root` |
-| `vibe-engine init` | `--advanced` `--agents` `--baseline` `--dry-run` `--force` `--install-spec` `--no-baseline` `--no-commands` `--no-gitignore` `--package` `--probe-timeout` `--profile` `--root` `--with-mypy` `--yes` |
-| `vibe-engine install-hooks` | `--agents` `--dry-run` |
-| `vibe-engine report` | `--output` `--root` |
-| `vibe-engine rule ban` | `--bad` `--call` `--command` `--except` `--good` `--import` `--instead` `--lang` `--name` `--names` `--path` `--pattern` `--root` `--shared` `--why` |
-| `vibe-engine rule boundary` | `--bad` `--forbid` `--good` `--instead` `--lang` `--root` `--shared` `--why` |
-| `vibe-engine rule guide` | `--instead` `--root` |
-| `vibe-engine rules` | `--format` `--root` |
-| `vibe-engine stats` | `--activity` `--attention` `--by-agent` `--json` `--root` `--trial` |
-| `vibe-engine uninstall` | `--purge` `--root` `--yes` |
-| `vibe-engine verify` | `--add` `--feature` `--files` `--needed` `--path` `--root` `--run` `--verbose` |
-| `vibe-engine` | `--version` |
+| `vibe-engine baseline` | `--reset` `--root` `--rule` `--ui-lang` |
+| `vibe-engine check` | `--all` `--context` `--format` `--gate` `--root` `--trend` `--ui-lang` `--verbose` |
+| `vibe-engine commands` | `--apply` `--probe-timeout` `--root` `--ui-lang` |
+| `vibe-engine deps migrate` | `--apply` `--expect` `--root` `--to` `--ui-lang` `--verify` |
+| `vibe-engine deps prepare` | `--root` `--ui-lang` `--verbose` |
+| `vibe-engine deps` | `--ui-lang` |
+| `vibe-engine doctor` | `--root` `--ui-lang` |
+| `vibe-engine feedback` | `--false-positive` `--note` `--root` `--ui-lang` |
+| `vibe-engine fix` | `--dry-run` `--path` `--root` `--rule` `--ui-lang` |
+| `vibe-engine git cleanup` | `--root` `--ui-lang` |
+| `vibe-engine git finish` | `--push` `--retarget` `--root` `--ui-lang` `--verbose` |
+| `vibe-engine git pre-push` | `--ui-lang` |
+| `vibe-engine git start` | `--path` `--root` `--ui-lang` `--verbose` |
+| `vibe-engine git sync` | `--root` `--ui-lang` |
+| `vibe-engine git` | `--ui-lang` |
+| `vibe-engine graph` | `--depth` `--focus` `--root` `--ui-lang` |
+| `vibe-engine guard` | `--base` `--root` `--ui-lang` |
+| `vibe-engine hook edit` | `--ui-lang` |
+| `vibe-engine hook prepare` | `--ui-lang` |
+| `vibe-engine hook prompt` | `--ui-lang` |
+| `vibe-engine hook session` | `--ui-lang` |
+| `vibe-engine hook skill` | `--ui-lang` |
+| `vibe-engine hook stop` | `--ui-lang` |
+| `vibe-engine hook` | `--ui-lang` |
+| `vibe-engine ignore` | `--apply` `--root` `--ui-lang` |
+| `vibe-engine init` | `--advanced` `--agents` `--baseline` `--dry-run` `--force` `--install-spec` `--no-baseline` `--no-commands` `--no-gitignore` `--package` `--probe-timeout` `--profile` `--root` `--ui-lang` `--with-mypy` `--yes` |
+| `vibe-engine install-hooks` | `--agents` `--dry-run` `--ui-lang` |
+| `vibe-engine report` | `--output` `--root` `--ui-lang` |
+| `vibe-engine rule ban` | `--bad` `--call` `--command` `--except` `--good` `--import` `--instead` `--lang` `--name` `--names` `--path` `--pattern` `--root` `--shared` `--ui-lang` `--why` |
+| `vibe-engine rule boundary` | `--bad` `--forbid` `--good` `--instead` `--lang` `--root` `--shared` `--ui-lang` `--why` |
+| `vibe-engine rule guide` | `--instead` `--root` `--ui-lang` |
+| `vibe-engine rule` | `--ui-lang` |
+| `vibe-engine rules` | `--format` `--root` `--ui-lang` |
+| `vibe-engine stats` | `--activity` `--attention` `--by-agent` `--json` `--root` `--trial` `--ui-lang` |
+| `vibe-engine uninstall` | `--purge` `--root` `--ui-lang` `--yes` |
+| `vibe-engine verify` | `--add` `--feature` `--files` `--needed` `--path` `--root` `--run` `--ui-lang` `--verbose` |
+| `vibe-engine` | `--ui-lang` `--version` |

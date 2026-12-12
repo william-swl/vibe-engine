@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from collections import Counter
@@ -51,8 +52,9 @@ from .config import (
     load_config,
     parse_config,
 )
-from .files import init_root, project_path
+from .files import git, init_root, project_path
 from .guard import run_guard
+from .messages import LANGUAGE, tr
 from .report import render
 from .runner import Result, collect, collect_full, run_check
 
@@ -64,7 +66,7 @@ def _root(args: argparse.Namespace) -> Path:
     locate = staged.find_root if commit else find_root
     found = locate(Path.cwd())
     if found is None:
-        raise ConfigError("找不到 engine.toml。先在仓库根目录运行 `vibe-engine init`。")
+        raise ConfigError(tr("No engine.toml found. Run vibe-engine init at the project root."))
     return found
 
 
@@ -109,7 +111,7 @@ def _check(args: argparse.Namespace) -> int:
 
 def _validate_rules(rules: list[str]) -> None:
     if any(not rule.strip() for rule in rules):
-        raise ConfigError("--rule 不能为空")
+        raise ConfigError(tr("--rule cannot be blank."))
 
 
 def _baseline(args: argparse.Namespace) -> int:
@@ -124,7 +126,7 @@ def _write_baseline(args: argparse.Namespace, root: Path) -> int:
     violations, errors, _ = collect(config)
     if errors:
         for error in errors:
-            print(f"检查器出错：{error}", file=sys.stderr)
+            print(tr("Checker error: {0}").format(error), file=sys.stderr)
         return 1
     current = baseline.count(violations)
     existing = None if args.reset else baseline.load(config.root)
@@ -139,9 +141,7 @@ def _write_baseline(args: argparse.Namespace, root: Path) -> int:
         entries = current
     else:
         print(
-            "基线已存在，而基线只能收紧（`vibe-engine check` 会自动收紧）。\n"
-            "新加的规则有存量：`vibe-engine baseline --rule <规则前缀>`。\n"
-            "确实要整体重建：`vibe-engine baseline --reset`，CI 的 `vibe-engine guard` 会拦截无理由的增长。",
+            tr("Baseline exists. Use vibe-engine baseline --rule PREFIX for added rules or --reset to rebuild. CI checks unexplained growth."),
             file=sys.stderr,
         )
         return 1
@@ -155,13 +155,13 @@ def _write_baseline(args: argparse.Namespace, root: Path) -> int:
     with recorded.track(BASELINE_NAME) if recorded and track else nullcontext():
         baseline.save(root, entries, config.languages, config.shared_digests, config.shared_rule_names,
                       mypy_version=mypy_version, tsc_version=tsc_version)
-    print(f"基线已写入 {BASELINE_NAME}：共 {sum(entries.values())} 处存量违规。")
+    print(tr("Saved {1} baseline entries in {0}.").format(BASELINE_NAME, sum(entries.values())))
     return 0
 
 
 def _graph(args: argparse.Namespace) -> int:
     if args.depth < 1:
-        raise ConfigError("--depth 至少为 1")
+        raise ConfigError(tr("--depth must be at least 1"))
     collected = collect_full(load_config(_root(args)), graph_only=True)
     for note in [*collected.notices, *collected.errors]:
         print(note, file=sys.stderr)
@@ -183,10 +183,10 @@ def _unproven_note(root: Path, name: str, has_example: bool) -> str:
     config = load_config(root)
     violations, _, _ = collect(config)
     found = [violation for violation in violations if violation.rule == name or violation.rule.startswith(name + ".")]
-    lines = [f"这条规则现在命中 {len(found)} 处" + ("：" if found else "。")]
+    lines = [tr("This rule matches {0} locations").format(len(found)) + ("：" if found else "。")]
     lines += [f"    {violation.path}:{violation.line}" for violation in found[:3]]
     if not found:
-        lines.append("它还没有被证明能命中：加 --bad '<应当被拦的代码>' 再运行一次，或用 `vibe-engine rules verify` 检查。")
+        lines.append(tr("Add a --bad example or run vibe-engine rules verify."))
     return "\n".join(lines)
 
 
@@ -247,7 +247,7 @@ def _rules_verify(args: argparse.Namespace) -> int:
     checked += sum(bool(item.bad or item.good) for item in config.boundaries)
     for failure in failures:
         print(f"{failure.rule}：{failure.message}")
-    print(f"规则自检：{checked} 条带示例的规则，{len(failures)} 处失败；{len(rules_verify.unproven(config))} 条规则还没有 bad 示例。")
+    print(tr("Rule examples: {0} rules, {1} failures, {2} without a bad example.").format(checked, len(failures), len(rules_verify.unproven(config))))
     return 1 if failures else 0
 
 
@@ -262,8 +262,8 @@ def _report(args: argparse.Namespace) -> int:
     config = load_config(_root(args))
     target, data = webreport.write(config, args.output)
     summary = data["summary"]
-    print(f"已生成 {target}（违规 {summary['total']} 处，其中新增 {summary['new']} 处）")
-    print(f"用浏览器打开：{target.as_uri()}")
+    print(tr("Generated {0} ({1} findings, {2} new)").format(target, summary['total'], summary['new']))
+    print(tr("Open in browser: {0}").format(target.as_uri()))
     return 0
 
 
@@ -287,9 +287,9 @@ def _fix(args: argparse.Namespace) -> int:
     after_fixes = baseline.count(fixing.selected_fixes(after.violations, args.rule, paths))
     remaining = sum((before_fixes & after_fixes).values())
     fixed = len(before.violations) - len(after.violations)
-    print(f"自动修复后：违规 {len(before.violations)} → {len(after.violations)} 处（少了 {max(fixed, 0)} 处），新增违规 {len(after.new)} 处。")
+    print(tr("Findings after fixes: {0} → {1} ({2} removed), {3} new.").format(len(before.violations), len(after.violations), max(fixed, 0), len(after.new)))
     if remaining:
-        print(f"还有 {remaining} 处可自动修复的没有改掉，运行 `vibe-engine check` 看原因。")
+        print(tr("{0} fixes remain. Run vibe-engine check for details.").format(remaining))
     return 0 if after.ok else 1
 
 
@@ -300,14 +300,14 @@ def _commands(args: argparse.Namespace) -> int:
 
 def _ignore(args: argparse.Namespace) -> int:
     folder = Path(args.root).resolve() if args.root else Path.cwd()
-    return gitignore.run(folder, apply=args.apply, preference=args.lang)
+    return gitignore.run(folder, apply=args.apply)
 
 
 def _verify_needed(args: argparse.Namespace) -> int:
     if args.name is not None or args.add:
-        raise ConfigError("--needed 不能与命令名或 --add 同时使用")
+        raise ConfigError(tr("--needed cannot be combined with a command name or --add"))
     if args.run is not None or args.files or args.feature is not None:
-        raise ConfigError("--run、--files、--feature 仅用于 --add")
+        raise ConfigError(tr("--run, --files and --feature require --add"))
     print("\n".join(verifying.needed(load_config(_root(args)), args.path, verbose=args.verbose)))
     return 0
 
@@ -316,18 +316,18 @@ def _verify(args: argparse.Namespace) -> int:
     if args.needed:
         return _verify_needed(args)
     if args.path is not None:
-        raise ConfigError("--path 只能与 --needed 同时使用")
+        raise ConfigError(tr("--path requires --needed"))
     if args.name is None:
-        raise ConfigError("verify 需要命令名，或使用 --needed 查询待验证命令")
+        raise ConfigError(tr("Specify a verification name or use --needed"))
     if not args.add and (args.run is not None or args.files or args.feature is not None):
-        raise ConfigError("--run、--files、--feature 仅用于 --add")
+        raise ConfigError(tr("--run, --files and --feature require --add"))
     root = _root(args)
     compact = agents.compact_output(args.verbose)
     if args.add:
         if not args.run:
-            raise ConfigError("--add 要同时写 --run")
+            raise ConfigError(tr("--add requires --run"))
         lines = verifying.add(root, args.name, args.run, args.files, args.feature or "", compact=compact)
-        ok = lines[0].startswith("已加入")
+        ok = lines[0].startswith(tr("Added"))
     else:
         ok, lines = verifying.run(load_config(root), args.name, compact=compact)
     if ok:
@@ -353,17 +353,14 @@ def _init(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve() if args.root else init_root(Path.cwd())
     names = _agent_names(args)
     scaffold.validate_install_spec(args.install_spec)
-    if (args.dry_run or args.package) and not args.with_mypy:
-        raise ConfigError("--dry-run 和 --package 需要配合 --with-mypy。")
-    if args.dry_run:
-        print("\n".join(scaffold.init(root, args.install_spec, args.force, names, args.profile, with_mypy=True, package=args.package, dry_run=True)))
-        return 0
-    interactive = not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
+    if args.package and not args.with_mypy:
+        raise ConfigError(tr("--package requires --with-mypy."))
+    interactive = not args.dry_run and not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
     try:
         activated = _activate_clone(args, root, names, interactive)
         return _run_init(args, root, names, interactive) if activated is None else activated
     except (EOFError, KeyboardInterrupt):
-        print("\n已取消接入。", file=sys.stderr)
+        print(tr("\nCancelled."), file=sys.stderr)
         return 130
 
 
@@ -372,24 +369,53 @@ def _confirm_installation(before: Config, after: Config, names: tuple[str, ...] 
     if before.git_workflow != after.git_workflow:
         policy = after.git_workflow
         if policy.mode == "off":
-            notes.append("Git 工作流：关闭。撤销仍由引擎管理的 pre-push 钩子。")
+            notes.append(tr("Git workflow off. Remove the managed pre-push hook."))
         else:
-            notes.append(f"Git 工作流：{init_wizard.GIT_MODES[policy.mode]} · {policy.remote}/{policy.base}。接入 pre-push 钩子。")
+            notes.append(tr("Git workflow: {0} · {1}/{2}. Install pre-push.").format(tr(init_wizard.GIT_MODES[policy.mode]), policy.remote, policy.base))
     if before.init_commit_msg != after.init_commit_msg:
-        action = "接入" if after.init_commit_msg else "撤销仍由引擎管理的"
-        notes.append(f"提交标题校验：{action} commit-msg 钩子。")
+        action = tr("Install") if after.init_commit_msg else tr("Remove the managed")
+        notes.append(tr("Commit titles: {0} commit-msg hook.").format(action))
     if before.development_plans != after.development_plans:
-        notes.append("开发计划：" + development_plans.preview_ignore(after) + "。")
+        notes.append(tr("Development plans: ") + development_plans.preview_ignore(after) + "。")
     if before.init_agents != after.init_agents:
-        selected = ", ".join(scaffold.selected_agents(after, names)) or "无"
-        notes.append(f"接入项目钩子和 Skill 的 Agent：{selected}。")
+        selected = ", ".join(scaffold.selected_agents(after, names)) or tr("None")
+        notes.append(tr("Agents receiving hooks and skills: {0}.").format(selected))
     if before.init_generate_ci != after.init_generate_ci or force:
-        ci_action = "生成或覆盖模板" if force else "缺少时生成模板"
-        notes.append("CI：" + (ci_action if after.init_generate_ci else "沿用已有 CI") + "。")
+        ci_action = tr("Create or replace template") if force else tr("Create template if missing")
+        notes.append("CI：" + (ci_action if after.init_generate_ci else tr("Keep existing CI")) + "。")
     if not notes:
         return True
-    print("\n安装变更", *(f"\n  {line}" for line in notes), sep="")
-    return input("应用以上安装变更？[y/N] ").strip().lower() in ("y", "yes")
+    print(tr("\nInstallation changes"), *(f"\n  {line}" for line in notes), sep="")
+    return input(tr("Apply these changes? [y/N] ")).strip().lower() in ("y", "yes")
+
+
+def _setup_summary(args: argparse.Namespace, config: Config, names: tuple[str, ...] | None,
+                   *, activate: bool = False, pending: list[str] | None = None) -> None:
+    fresh = not (config.root / CONFIG_NAME).is_file()
+    mode = tr("Activate local hooks") if activate else tr("First setup") if fresh else tr("Reconfigure project")
+    print(tr("Project  {0}").format(config.root), tr("Mode     {0}").format(mode), tr("Files"), sep="\n")
+    targets = scaffold.setup_targets(config, names, activate=activate, force=args.force,
+                                     baseline_requested=args.baseline, ignores=fresh and not args.no_gitignore)
+    for target in targets:
+        print("  " + target)
+    commands = [item.run for item in config.commands]
+    if activate or args.no_commands or not (commands or pending):
+        print(tr("No project commands will run."))
+    else:
+        for title, runs in ((tr("Configured commands"), commands), (tr("Commands pending trial"), pending)):
+            if runs:
+                print(title, *("  " + run for run in runs), sep="\n")
+    if args.dry_run:
+        if args.with_mypy:
+            print("\n".join(onboarding.configure_mypy(config, explicit=True, package=args.package, preview=True,
+                                                       record_baseline=args.baseline)))
+        print(tr("Preview only. No changes made."), flush=True)
+
+
+def _allow_commands(interactive: bool, enabled: bool, has_commands: bool) -> bool:
+    if interactive and enabled and has_commands:
+        return input(tr("Run these commands in this trusted project? [y/N] ")).strip().lower() in ("y", "yes")
+    return enabled
 
 
 def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | None, interactive: bool) -> int:
@@ -400,25 +426,25 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
     candidates = {item.name: item for item in detect.candidates(root)}
     updated, auto_mypy, notes = init_wizard.select(
         text, config, candidates, fresh=fresh, interactive=interactive, explicit_mypy=args.with_mypy, agent_override=names,
-        advanced=args.advanced,
+        advanced=args.advanced, preview=args.dry_run,
     )
     if not fresh and updated != text:
         updated = init_wizard.record_loosening(updated, config)
     planned = parse_config(updated, root)
     if interactive and not _confirm_installation(config, planned, names, args.force):
-        print("已取消接入。")
+        print(tr("Cancelled."))
         return 130
     run_commands = not args.no_commands
     pending = [item.run for item in candidates.values() if item.name != "mypy" and detect.suggested(planned, item)
                and detect.configured_command(planned, item) is None]
-    runs = list(dict.fromkeys([*(item.run for item in planned.commands), *pending]))
-    if interactive and run_commands and runs:
-        print("\n接入会执行以下仓库命令：", *(f"\n  {run}" for run in runs), sep="")
-        run_commands = input("在信任的仓库中执行这些命令？[y/N] ").strip().lower() in ("y", "yes")
+    _setup_summary(args, planned, names, pending=pending)
+    if args.dry_run:
+        return 0
+    run_commands = _allow_commands(interactive, run_commands, bool(planned.commands or pending))
     with scaffold.installation(root) as state:
         original = install_state.snapshot(install_state.target(root, CONFIG_NAME))
         if (original is not None if fresh else original is None or original.text != text):
-            raise ConfigError("engine.toml 在交互期间已被其他进程修改，请重新运行 init。")
+            raise ConfigError(tr("engine.toml changed during setup. Run init again."))
         if not fresh and updated != text:
             update_ignore = development_plans.updating_ignore(planned) if config.development_plans != planned.development_plans else nullcontext()
             with state.track(CONFIG_NAME, BASELINE_NAME), update_ignore:
@@ -430,26 +456,26 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
         )
         print("\n".join([*lines, *notes]), flush=True)
         if run_commands:
-            print("\n接入仓库命令", flush=True)
+            print(tr("\nProject commands"), flush=True)
             with state.track(CONFIG_NAME):
                 print("\n".join(detect.run(load_config(root), apply=True, probe_timeout=args.probe_timeout)))
         else:
-            print("\n跳过探测和执行仓库命令。")
+            print(tr("\nSkipping project commands."))
         if args.baseline:
             with state.track(BASELINE_NAME):
                 print(scaffold.record_existing_baseline(root))
         config = load_config(root)
         diagnostics = doctor.diagnose(config)
         lines, _ = doctor.report(config, data=diagnostics)
-        print("\n环境诊断\n" + "\n".join(lines), flush=True)
+        print(tr("\nEnvironment diagnostics\n") + "\n".join(lines), flush=True)
         if onboarding.signature_checks_enabled(config):
-            print('如需豁免测试目录的签名注解检查，可在 Ruff 的 per-file-ignores 中为 "tests/**" 配置 ["ANN001", "ANN201"]。')
+            print(tr("To exclude tests from signature checks, set Ruff per-file-ignores for tests/** to [\"ANN001\", \"ANN201\"]."))
         with state.track(BASELINE_NAME):
             result = run_check(config, with_commands=run_commands)
-    print("\n首次检查\n" + render(result))
+    print(tr("\nInitial check\n") + render(result))
     gates_ready = all(gate["status"] in {"active", "configured", "skipped"} for gate in diagnostics["gates"].values())
     if result.ok and diagnostics["status"] == "ok" and not diagnostics["tasks"] and gates_ready:
-        print("接入完整。")
+        print(tr("Setup complete."))
     return 0 if result.ok else 1
 
 
@@ -460,12 +486,15 @@ def _activate_clone(args: argparse.Namespace, root: Path, names: tuple[str, ...]
         return None
     if (root / install_state.STATE).is_file() and doctor.commit_gate(root)["active"]:
         return None
-    if interactive and input("检测到本仓已接入 vibe-engine，仅激活本地 Git / Agent 钩子并诊断环境？[Y/n] ").strip().lower() not in ("", "y", "yes"):
+    if interactive and input(tr("Existing project. Activate local Git and agent hooks and check the environment? [Y/n] ")).strip().lower() not in ("", "y", "yes"):
         return None
     config = load_config(root)
+    _setup_summary(args, config, names, activate=True)
+    if args.dry_run:
+        return 0
     lines = scaffold.activate_local(config, names)
     diagnostics, ok = doctor.report(config)
-    print("\n".join([*lines, "", "环境诊断", *diagnostics]))
+    print("\n".join([*lines, "", tr("Environment diagnostics"), *diagnostics]))
     return 0 if ok else 1
 
 
@@ -514,7 +543,7 @@ def _deps_prepare(args: argparse.Namespace) -> int:
     started = time.monotonic()
     worktree_deps.prepare(root, compact=compact)
     if compact:
-        print(f"依赖已就绪（{time.monotonic() - started:.2f} 秒）。")
+        print(tr("Dependencies ready ({0:.2f}s).").format(time.monotonic() - started))
     return 0
 
 
@@ -573,16 +602,16 @@ def _feedback(args: argparse.Namespace) -> int:
     config = load_config(root)
     declared = rules_verify.diagnostic_ids(config)
     if not (any(args.rule in ids for ids in declared.values()) or args.rule.startswith(("engine:", "ruff:", "shellcheck:", "command:", "mypy:", "docs:", "frozen:"))):
-        raise ConfigError(f"不认识的规则：{args.rule}。运行 `vibe-engine rules` 看现有规则。")
+        raise ConfigError(tr("Unknown rule {0}. Run vibe-engine rules to list available rules.").format(args.rule))
     events.record(root, {"kind": stats.FEEDBACK, "rule": args.rule, "false_positive": args.false_positive, "note": args.note})
-    print(f"已记录对 {args.rule} 的反馈" + ("（误拦）。" if args.false_positive else "。"))
+    print(tr("Recorded feedback for {0}").format(args.rule) + (tr(" (false positive).") if args.false_positive else "。"))
     return 0
 
 
 def _positive_seconds(value: str) -> int:
     seconds = int(value)
     if seconds <= 0:
-        raise argparse.ArgumentTypeError("时限必须是正整数（秒）")
+        raise argparse.ArgumentTypeError(tr("Timeout must be a positive integer in seconds"))
     return seconds
 
 
@@ -594,215 +623,234 @@ class _MainHelp(argparse.RawDescriptionHelpFormatter):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="vibe-engine", description="让每个仓都过同一套确定性检查",
+        prog="vibe-engine", description=tr("Run consistent checks in every repository"),
         formatter_class=_MainHelp,
         epilog=(
-            "日常使用\n  init, check, fix, verify, doctor\n\n"
-            "规则与基线\n  rule, rules, baseline, guard, feedback\n\n"
-            "报告与洞察\n  report, stats, graph, commands\n\n"
-            "工作流与维护\n  git, deps, install-hooks, uninstall, ignore\n\n"
-            "内部调用\n  hook\n\n"
-            "运行 vibe-engine <命令> --help 查看用法。"
+            tr("Daily use\n  init, check, fix, verify, doctor\n\nRules and baselines\n  rule, rules, baseline, guard, feedback\n\nReports\n  report, stats, graph, commands\n\nWorkflow and maintenance\n  git, deps, install-hooks, uninstall, ignore\n\nInternal\n  hook\n\nRun vibe-engine <command> --help for usage.")
         ),
     )
     parser.add_argument("--version", action="version", version=__version__)
     shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument("--root", help="仓库根目录（默认从当前目录向上找 engine.toml）")
+    shared.add_argument("--root", help=tr("Project root (look up engine.toml from the current directory)"))
     probe = argparse.ArgumentParser(add_help=False)
     probe.add_argument("--probe-timeout", type=_positive_seconds, default=detect.VALIDATE_TIMEOUT, metavar="SECONDS",
-                       help=f"每条候选命令的试跑时限（默认 {detect.VALIDATE_TIMEOUT} 秒）")
+                       help=tr("Trial timeout in seconds per command (default {0})").format(detect.VALIDATE_TIMEOUT))
     verbose = argparse.ArgumentParser(add_help=False)
-    verbose.add_argument("--verbose", action="store_true", help="展开详细输出（agent 环境默认精简）")
+    verbose.add_argument("--verbose", action="store_true", help=tr("Show full output, including in agent sessions"))
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     deps = migration.register(commands, shared)
-    deps.add_parser("prepare", parents=[shared, verbose], help="准备本工作树的依赖环境").set_defaults(handler=_deps_prepare)
+    deps.add_parser("prepare", parents=[shared, verbose], help=tr("Prepare dependencies for this worktree")).set_defaults(handler=_deps_prepare)
 
-    check = commands.add_parser("check", parents=[shared, verbose], help="运行检查，只拦基线之外的新增违规")
-    check.add_argument("--gate", choices=GATES, help="按关卡运行：hook 只跑快检查，ci 不改写基线")
-    check.add_argument("--all", action="store_true", help="同时列出基线内的存量违规")
-    check.add_argument("--format", choices=("text", "json"), default="text", help="输出格式：json 含全部违规、规则说明和代码上下文")
-    check.add_argument("--context", type=int, default=export.DEFAULT_CONTEXT, help="json 里每条违规前后附几行代码，0 表示不附")
-    check.add_argument("--trend", action="store_true", help="json 里附上 git 历史中基线的存量趋势")
+    check = commands.add_parser("check", parents=[shared, verbose], help=tr("Check for violations beyond the baseline"))
+    check.add_argument("--gate", choices=GATES, help=tr("Run a gate. The hook gate runs quick checks. CI keeps the baseline read-only."))
+    check.add_argument("--all", action="store_true", help=tr("Include baseline violations"))
+    check.add_argument("--format", choices=("text", "json"), default="text", help=tr("Use JSON for all violations, rule descriptions and source context"))
+    check.add_argument("--context", type=int, default=export.DEFAULT_CONTEXT, help=tr("Source lines around each JSON finding (0 disables context)"))
+    check.add_argument("--trend", action="store_true", help=tr("Include baseline history in JSON"))
     check.set_defaults(handler=_check)
 
-    record = commands.add_parser("baseline", parents=[shared], help="把存量违规记入基线")
+    record = commands.add_parser("baseline", parents=[shared], help=tr("Record existing violations"))
     scope = record.add_mutually_exclusive_group()
-    scope.add_argument("--rule", action="append", default=[], help="只为这个规则前缀记录存量，可重复")
-    scope.add_argument("--reset", action="store_true", help="整体重建基线")
+    scope.add_argument("--rule", action="append", default=[], help=tr("Record this rule prefix only (repeatable)"))
+    scope.add_argument("--reset", action="store_true", help=tr("Rebuild the entire baseline"))
     record.set_defaults(handler=_baseline)
 
-    graph = commands.add_parser("graph", parents=[shared], help="将仓内导入图输出为 Mermaid")
-    graph.add_argument("--depth", type=int, default=1, help="按路径的前几个分段聚合（默认 1）")
-    graph.add_argument("--focus", help="只保留指定模块或路径及其直接上下游")
+    graph = commands.add_parser("graph", parents=[shared], help=tr("Print the import graph as Mermaid"))
+    graph.add_argument("--depth", type=int, default=1, help=tr("Group by this many path segments (default 1)"))
+    graph.add_argument("--focus", help=tr("Focus on a module or path and its direct dependencies and dependents"))
     graph.set_defaults(handler=_graph)
 
-    guard = commands.add_parser("guard", parents=[shared], help="对比基准分支，拦截基线增长")
-    guard.add_argument("--base", required=True, help="基准 git ref，例如 origin/main")
+    guard = commands.add_parser("guard", parents=[shared], help=tr("Check baseline growth against a Git ref"))
+    guard.add_argument("--base", required=True, help=tr("Base ref, e.g. origin/main"))
     guard.set_defaults(handler=_guard)
 
-    workflow = commands.add_parser("git", help="同步基准、创建功能分支和交付")
+    workflow = commands.add_parser("git", help=tr("Manage branches, worktrees and delivery"))
     operations = workflow.add_subparsers(dest="operation", required=True)
-    sync = operations.add_parser("sync", parents=[shared], help="获取远程基准并安全快进本地基准")
+    sync = operations.add_parser("sync", parents=[shared], help=tr("Fetch the base and fast-forward safely"))
     sync.set_defaults(handler=_git_sync)
-    start = operations.add_parser("start", parents=[shared, verbose], help="同步基准并创建功能工作树")
-    start.add_argument("branch", help="功能分支名")
-    start.add_argument("--path", type=Path, help="新工作树目录")
+    start = operations.add_parser("start", parents=[shared, verbose], help=tr("Sync the base and create a feature worktree"))
+    start.add_argument("branch", help=tr("Feature branch name"))
+    start.add_argument("--path", type=Path, help=tr("New worktree directory"))
     start.set_defaults(handler=_git_start)
-    finish = operations.add_parser("finish", parents=[shared, verbose], help="验证并交付当前分支")
-    finish.add_argument("branch", nargs="?", help="从主目录交付指定的受管任务")
-    finish.add_argument("--push", action="store_true", help="推送已验证的提交；PR 模式同时创建或复用 PR")
-    finish.add_argument("--retarget", action="store_true", help="将尚无交付记录的任务改用当前 Git 工作流配置")
+    finish = operations.add_parser("finish", parents=[shared, verbose], help=tr("Validate and deliver the current branch"))
+    finish.add_argument("branch", nargs="?", help=tr("Deliver a managed task from the main worktree"))
+    finish.add_argument("--push", action="store_true", help=tr("Push validated commits and open or reuse a PR in PR mode"))
+    finish.add_argument("--retarget", action="store_true", help=tr("Apply the current workflow to a task with no delivery record"))
     finish.set_defaults(handler=_git_finish)
-    cleanup = operations.add_parser("cleanup", parents=[shared], help="核对交付结果并清理受管工作树")
-    cleanup.add_argument("branch", help="已交付的特性分支或已手动移除的任务")
+    cleanup = operations.add_parser("cleanup", parents=[shared], help=tr("Verify delivery and clean up a managed worktree"))
+    cleanup.add_argument("branch", help=tr("Delivered branch or manually removed task"))
     cleanup.set_defaults(handler=_git_cleanup)
-    pre_push = operations.add_parser("pre-push", help="供 Git pre-push 钩子使用")
+    pre_push = operations.add_parser("pre-push", help=tr("Internal Git pre-push hook"))
     pre_push.add_argument("remote")
     pre_push.add_argument("url")
     pre_push.set_defaults(handler=_git_pre_push)
 
-    rule = commands.add_parser("rule", help="把一次纠正写成规则")
+    rule = commands.add_parser("rule", help=tr("Turn a correction into a rule"))
     kinds = rule.add_subparsers(dest="kind", required=True)
-    ban = kinds.add_parser("ban", parents=[shared], help="禁用某个 API、命令、导入、调用或写法")
-    ban.add_argument("api", nargs="?", help="Python 的点分名称，例如 time.sleep、pickle、print")
-    ban.add_argument("--command", dest="command_name", help="Shell 的命令名，例如 eval（要配 --lang shell）")
-    ban.add_argument("--pattern", help="ast-grep 模式，例如 'curl $$$A | sh'（要配 --name）")
-    ban.add_argument("--name", help="--pattern 规则的名字，报错里显示为 banned:名字")
-    ban.add_argument("--import", dest="module", help="JS/TS 的模块名，例如 react、lodash（要配 --lang js）")
-    ban.add_argument("--names", action="append", help="只禁这个模块里的这些导出，可重复，例如 --names useEffect")
-    ban.add_argument("--call", help="JS/TS 的函数调用，例如 setTimeout、console.log（要配 --lang js）")
-    ban.add_argument("--why", required=True, help="为什么禁：这种写法造成什么问题")
-    ban.add_argument("--instead", required=True, help="改用什么：正确做法和去哪里找")
-    ban.add_argument("--lang", choices=KNOWN_LANGUAGES, default=DEFAULT_LANG, help="规则作用的语言")
-    ban.add_argument("--bad", default="", help="应当被这条规则拦住的一段代码，用来证明规则能命中")
-    ban.add_argument("--good", default="", help="不应被拦的一段代码，用来证明规则没有误伤")
-    ban.add_argument("--shared", help="把规则写进这个共享文件（路径），并让本仓 extends 它，而不是写进本仓的 engine.toml")
-    ban.add_argument("--path", action="append", default=[], help="只在这些路径下生效，可重复")
-    ban.add_argument("--except", dest="except_paths", action="append", default=[], help="这些路径除外，可重复")
+    ban = kinds.add_parser("ban", parents=[shared], help=tr("Ban an API, command, import, call or pattern"))
+    ban.add_argument("api", nargs="?", help=tr("Dotted Python name such as time.sleep or print"))
+    ban.add_argument("--command", dest="command_name", help=tr("Shell command such as eval (use --lang shell)"))
+    ban.add_argument("--pattern", help=tr("ast-grep pattern (use with --name)"))
+    ban.add_argument("--name", help=tr("Rule name for --pattern, reported as banned:NAME"))
+    ban.add_argument("--import", dest="module", help=tr("JS/TS module such as react (use --lang js)"))
+    ban.add_argument("--names", action="append", help=tr("Limit the ban to named exports (repeatable)"))
+    ban.add_argument("--call", help=tr("JS/TS function such as setTimeout (use --lang js)"))
+    ban.add_argument("--why", required=True, help=tr("Problem caused by the banned usage"))
+    ban.add_argument("--instead", required=True, help=tr("Recommended replacement and where to find it"))
+    ban.add_argument("--lang", choices=KNOWN_LANGUAGES, default=DEFAULT_LANG, help=tr("Rule language"))
+    ban.add_argument("--bad", default="", help=tr("Code that should trigger the rule"))
+    ban.add_argument("--good", default="", help=tr("Code that should pass the rule"))
+    ban.add_argument("--shared", help=tr("Write a shared rule file and extend it from this project"))
+    ban.add_argument("--path", action="append", default=[], help=tr("Limit to project paths (repeatable)"))
+    ban.add_argument("--except", dest="except_paths", action="append", default=[], help=tr("Exclude paths (repeatable)"))
     ban.set_defaults(handler=_ban)
-    boundary = kinds.add_parser("boundary", parents=[shared], help="禁止一个模块依赖另一些模块")
-    boundary.add_argument("source", help="受约束的模块，例如 app.ui")
-    boundary.add_argument("--forbid", action="append", required=True, help="不得导入的模块，可重复")
-    boundary.add_argument("--why", required=True, help="为什么禁：这个依赖方向造成什么问题")
-    boundary.add_argument("--instead", required=True, help="改用什么：应该通过哪一层访问")
-    boundary.add_argument("--shared", help="把规则写进这个共享文件（路径），并让本仓 extends 它")
-    boundary.add_argument("--bad", default="", help="应当被这条规则拦住的一段代码")
-    boundary.add_argument("--good", default="", help="不应被拦的一段代码")
-    boundary.add_argument("--lang", choices=KNOWN_LANGUAGES, default=DEFAULT_LANG, help="规则作用的语言")
+    boundary = kinds.add_parser("boundary", parents=[shared], help=tr("Block dependency directions between modules"))
+    boundary.add_argument("source", help=tr("Source module, e.g. app.ui"))
+    boundary.add_argument("--forbid", action="append", required=True, help=tr("Forbidden import (repeatable)"))
+    boundary.add_argument("--why", required=True, help=tr("Reason for restricting this dependency"))
+    boundary.add_argument("--instead", required=True, help=tr("Layer to use instead"))
+    boundary.add_argument("--shared", help=tr("Extend a shared rule file from this project"))
+    boundary.add_argument("--bad", default="", help=tr("Example that must fail"))
+    boundary.add_argument("--good", default="", help=tr("Example that must pass"))
+    boundary.add_argument("--lang", choices=KNOWN_LANGUAGES, default=DEFAULT_LANG, help=tr("Rule language"))
     boundary.set_defaults(handler=_boundary)
-    guide = kinds.add_parser("guide", parents=[shared], help="给已有规则（如 ruff 的某条）补充本仓的正确做法")
-    guide.add_argument("rule", help="规则名或前缀，例如 ruff:BLE001、engine:comment-ban")
-    guide.add_argument("--instead", required=True, help="本仓遇到这条报错时的正确做法")
+    guide = kinds.add_parser("guide", parents=[shared], help=tr("Provide project guidance for an existing rule"))
+    guide.add_argument("rule", help=tr("Rule or prefix such as ruff:BLE001"))
+    guide.add_argument("--instead", required=True, help=tr("Project guidance for this diagnostic"))
     guide.set_defaults(handler=_guide)
 
-    table = commands.add_parser("rules", parents=[shared], help="列出本仓的规则：由谁强制、存量、被拦次数、有没有证明能命中")
-    table.add_argument("action", nargs="?", choices=("verify",), help="verify：用每条规则的 bad、good 示例检查它还能不能命中")
+    table = commands.add_parser("rules", parents=[shared], help=tr("List enforcement, counts and examples for project rules"))
+    table.add_argument("action", nargs="?", choices=("verify",), help=tr("Verify each rule against its bad and good examples"))
     table.add_argument("--format", choices=("text", "md", "json"), default="text")
     table.set_defaults(handler=_rules)
 
-    init = commands.add_parser("init", parents=[shared, probe], help="在一个仓里接入配置和三个关卡，可重复运行")
-    init.add_argument("--install-spec", help="覆盖 CI 的 pip 安装来源（默认从 PyPI 安装当前版本）")
-    init.add_argument("--force", action="store_true", help="覆盖已有的 CI 工作流")
-    init.add_argument("--advanced", action="store_true", help="打开完整接入选项，包括项目工作流、Agent 检查和安装范围")
-    init.add_argument("--profile", choices=scaffold.PROFILES, default="balanced", help="规则的严格程度：minimal 只查会出错的；balanced（默认）再加禁止屏蔽；strict 再加禁止注释、docstring 只留公开接口、风格类规则")
+    init = commands.add_parser("init", parents=[shared, probe], help=tr("Set up or update project checks"))
+    init.add_argument("--install-spec", help=tr("Override the CI pip install source (default current PyPI version)"))
+    init.add_argument("--force", action="store_true", help=tr("Replace an existing CI workflow"))
+    init.add_argument("--advanced", action="store_true", help=tr("Include workflow, agent and installation settings"))
+    init.add_argument("--profile", choices=scaffold.PROFILES, default="balanced", help=tr("Rule profile (balanced by default)"))
     base = init.add_mutually_exclusive_group()
-    base.add_argument("--baseline", action="store_true", default=True, help="接入后记录存量基线（默认，兼容旧用法）")
-    base.add_argument("--no-baseline", dest="baseline", action="store_false", help="跳过接入时记录存量基线")
-    init.add_argument("--no-commands", action="store_true", help="跳过探测和执行仓库命令")
-    init.add_argument("--no-gitignore", action="store_true", help="Skip importing common .gitignore rules on first setup")
-    init.add_argument("--yes", action="store_true", help="跳过交互，首次使用推荐值，重跑沿用已保存的选择")
-    init.add_argument("--agents", help="覆盖本次接入的 Agent，逗号分隔：claude、codex（省略时使用已保存的选择或自动探测）")
-    init.add_argument("--with-mypy", action="store_true", help="接入 Mypy 并记录已有类型违规，必要时用 uv 添加开发依赖")
-    init.add_argument("--package", help="把 Mypy 添加到指定的 uv 工作区成员")
-    init.add_argument("--dry-run", action="store_true", help="预览 --with-mypy 的变更")
+    base.add_argument("--baseline", action="store_true", default=True, help=tr("Record existing violations after setup (default)"))
+    base.add_argument("--no-baseline", dest="baseline", action="store_false", help=tr("Skip recording the baseline"))
+    init.add_argument("--no-commands", action="store_true", help=tr("Skip project command trials and execution"))
+    init.add_argument("--no-gitignore", action="store_true", help=tr("Skip importing common .gitignore rules on first setup"))
+    init.add_argument("--yes", action="store_true", help=tr("Use recommended or saved settings without prompting"))
+    init.add_argument("--agents", help=tr("Override the agent list, e.g. claude,codex"))
+    init.add_argument("--with-mypy", action="store_true", help=tr("Enable Mypy and record existing findings, using uv if needed"))
+    init.add_argument("--package", help=tr("Target uv workspace member for Mypy"))
+    init.add_argument("--dry-run", action="store_true", help=tr("Preview setup without writing files or running project commands"))
     init.set_defaults(handler=_init)
 
-    ignore = commands.add_parser("ignore", help="Suggest .gitignore rules for untracked files")
-    ignore.add_argument("--root", help="Path inside the Git worktree (defaults to the current directory)")
-    ignore.add_argument("--apply", action="store_true", help="Write the proposed rules without prompting")
-    ignore.add_argument("--lang", choices=("en", "zh"), help="Override the repository's language preference")
+    ignore = commands.add_parser("ignore", help=tr("Suggest .gitignore rules for untracked files"))
+    ignore.add_argument("--root", help=tr("Path inside the Git worktree (defaults to the current directory)"))
+    ignore.add_argument("--apply", action="store_true", help=tr("Write the proposed rules without prompting"))
     ignore.set_defaults(handler=_ignore)
 
-    remove = commands.add_parser("uninstall", parents=[shared], help="预览移除当前项目的接入配置")
-    remove.add_argument("--yes", action="store_true", help="执行卸载")
-    remove.add_argument("--purge", action="store_true", help="同时清理规则配置、基线和功能地图")
+    remove = commands.add_parser("uninstall", parents=[shared], help=tr("Preview removal of project integration"))
+    remove.add_argument("--yes", action="store_true", help=tr("Apply removal"))
+    remove.add_argument("--purge", action="store_true", help=tr("Also remove rules, baseline and feature map"))
     remove.set_defaults(handler=_uninstall)
 
-    install = commands.add_parser("install-hooks", help="把 agent 钩子装到用户级配置，对所有仓生效（绝对路径，桌面应用也找得到）")
-    install.add_argument("--agents", help="逗号分隔：claude、codex（默认两个都装）")
-    install.add_argument("--dry-run", action="store_true", help="只显示会改什么，不写文件")
+    install = commands.add_parser("install-hooks", help=tr("Install user-level hooks for all projects"))
+    install.add_argument("--agents", help=tr("Comma-separated agents (default claude,codex)"))
+    install.add_argument("--dry-run", action="store_true", help=tr("Preview changes without writing files"))
     install.set_defaults(handler=_install_hooks)
 
-    page = commands.add_parser("report", parents=[shared], help="生成只读的静态网页，按规则和目录浏览违规、看修复指引")
-    page.add_argument("--output", help=f"输出位置（默认 {webreport.DEFAULT_OUTPUT}，并自动排除出 git）")
+    page = commands.add_parser("report", parents=[shared], help=tr("Generate a standalone HTML report"))
+    page.add_argument("--output", help=tr("Output file (default {0}, excluded from Git)").format(webreport.DEFAULT_OUTPUT))
     page.set_defaults(handler=_report)
 
-    fix = commands.add_parser("fix", parents=[shared], help="自动修复可以安全修复的违规（ruff、shellcheck），改完重新检查")
-    fix.add_argument("--rule", action="append", default=[], help="只修这个规则前缀，可重复，例如 ruff:F401")
-    fix.add_argument("--path", action="append", default=[], help="只修这些路径下的文件，可重复")
-    fix.add_argument("--dry-run", action="store_true", help="只显示会运行什么，不改文件")
+    fix = commands.add_parser("fix", parents=[shared], help=tr("Apply safe fixes and recheck"))
+    fix.add_argument("--rule", action="append", default=[], help=tr("Fix this rule prefix only (repeatable)"))
+    fix.add_argument("--path", action="append", default=[], help=tr("Project path. Use ./ or ../ from the current directory (repeatable)"))
+    fix.add_argument("--dry-run", action="store_true", help=tr("Show commands without applying changes"))
     fix.set_defaults(handler=_fix)
 
     suggest = commands.add_parser(
-        "commands", parents=[shared, probe], help="探测并运行项目命令，只有 --apply 才写入 engine.toml",
-        description="即使没有 --apply，也会实际执行探测到的项目命令。请只在信任的仓库中运行。",
+        "commands", parents=[shared, probe], help=tr("Try project commands. Save them with --apply."),
+        description=tr("Command trials run even without --apply. Only run this in trusted repositories."),
     )
-    suggest.add_argument("--apply", action="store_true", help="把验证通过的命令写进 engine.toml")
+    suggest.add_argument("--apply", action="store_true", help=tr("Save passing commands to engine.toml"))
     suggest.set_defaults(handler=_commands)
 
-    prove = commands.add_parser("verify", parents=[shared, verbose], help="运行一条验证命令并记录结果，或查询当前待验证的命令")
-    prove.add_argument("name", nargs="?", help="engine.toml 里 [[command]] 的 name")
-    prove.add_argument("--needed", action="store_true", help="只查询缺少有效验证记录的关联命令，不执行命令")
-    prove.add_argument("--path", action="append", help="--needed 时用指定文件代替 Git 改动列表，可重复（相对仓库根目录或绝对路径）")
-    prove.add_argument("--add", action="store_true", help="新增一条验证命令：先实际运行一次，通过才写进 engine.toml")
-    prove.add_argument("--run", help="--add 时要运行的命令")
-    prove.add_argument("--files", nargs="+", action="extend", default=[], help="--add 时：改了这些文件（glob）就要重新验证")
-    prove.add_argument("--feature", help="--add 时：功能地图里这个功能的叫法")
+    prove = commands.add_parser("verify", parents=[shared, verbose], help=tr("Run a verification or list pending checks"))
+    prove.add_argument("name", nargs="?", help=tr("Command name from engine.toml"))
+    prove.add_argument("--needed", action="store_true", help=tr("List pending checks without running them"))
+    prove.add_argument("--path", action="append", help=tr("Override Git changes with a file. Use ./ or ../ from the current directory."))
+    prove.add_argument("--add", action="store_true", help=tr("Run and register a verification if successful"))
+    prove.add_argument("--run", help=tr("Command to run with --add"))
+    prove.add_argument("--files", nargs="+", action="extend", default=[], help=tr("Files requiring verification (glob)"))
+    prove.add_argument("--feature", help=tr("Feature map label for --add"))
     prove.set_defaults(handler=_verify)
 
-    note = commands.add_parser("feedback", parents=[shared], help="记录对一条规则的反馈，例如这次拦错了")
-    note.add_argument("rule", help="规则名，例如 banned:time.sleep")
-    note.add_argument("--false-positive", action="store_true", help="这次拦错了")
-    note.add_argument("--note", default="", help="补充说明")
+    note = commands.add_parser("feedback", parents=[shared], help=tr("Record feedback on a rule"))
+    note.add_argument("rule", help=tr("Rule name such as banned:time.sleep"))
+    note.add_argument("--false-positive", action="store_true", help=tr("Report a false positive"))
+    note.add_argument("--note", default="", help=tr("Additional note"))
     note.set_defaults(handler=_feedback)
 
-    health = commands.add_parser("doctor", parents=[shared], help="检查环境：各语言的文件数、需要的工具装了没有")
+    health = commands.add_parser("doctor", parents=[shared], help=tr("Inspect languages, file counts and tools"))
     health.set_defaults(handler=_doctor)
 
-    hooks = commands.add_parser("hook", help="供 agent 的 hook 调用")
+    hooks = commands.add_parser("hook", help=tr("Internal agent hooks"))
     hook_events = hooks.add_subparsers(dest="event", required=True)
-    stop = hook_events.add_parser("stop", help="agent 结束前运行检查，未通过则拦截")
+    stop = hook_events.add_parser("stop", help=tr("Check before the agent stops"))
     stop.set_defaults(handler=_hook_stop)
-    editing = hook_events.add_parser("edit", help="agent 改完一个文件后只检查这个文件，有新增违规就拦回去")
+    editing = hook_events.add_parser("edit", help=tr("Check a file after an edit"))
     editing.set_defaults(handler=_hook_edit)
-    opening = hook_events.add_parser("session", help="agent 会话开始时输出本仓的规则摘要")
+    opening = hook_events.add_parser("session", help=tr("Summarize rules at session start"))
     opening.set_defaults(handler=_hook_session)
-    submit = hook_events.add_parser("prompt", help="agent 收到用户消息时记下当时的改动，收工时只检查这一轮新改的文件")
+    submit = hook_events.add_parser("prompt", help=tr("Record the initial state of this turn"))
     submit.set_defaults(handler=_hook_prompt)
 
-    preparation = hook_events.add_parser("prepare", help="首次编辑前验证当前 Git 分支")
+    preparation = hook_events.add_parser("prepare", help=tr("Check the branch before editing"))
     preparation.set_defaults(handler=_hook_prepare)
 
-    skill = hook_events.add_parser("skill", help="记录本仓 skill 的一次触发")
+    skill = hook_events.add_parser("skill", help=tr("Record a skill invocation"))
     skill.set_defaults(handler=_hook_skill)
 
-    summary = commands.add_parser("stats", parents=[shared], help="统计钩子拦截、修复和输出开销")
-    summary.add_argument("--json", action="store_true", help="输出 JSON")
-    summary.add_argument("--attention", action="store_true", help="列出值得看一眼的规则：被放行过的、反复被拦的、从没拦过的、没有示例的")
-    summary.add_argument("--by-agent", "--activity", action="store_true", help="显示钩子摩擦详情及各关卡和执行环境的活动；与 --attention 同用时按 Agent 拆分反复违规")
-    summary.add_argument("--trial", action="store_true", help="对照两周试用的标准给出是否达标（误拦比例、连拦 3 次放行、同一会话内改好的比例）")
+    summary = commands.add_parser("stats", parents=[shared], help=tr("Report hook outcomes, fixes and output volume"))
+    summary.add_argument("--json", action="store_true", help=tr("Output JSON"))
+    summary.add_argument("--attention", action="store_true", help=tr("List rules that need review"))
+    summary.add_argument("--by-agent", "--activity", action="store_true", help=tr("Show hook activity by gate, environment and agent"))
+    summary.add_argument("--trial", action="store_true", help=tr("Evaluate the two-week trial criteria"))
     summary.set_defaults(handler=_stats)
+    _language_option(parser)
     return parser
 
 
+def _language_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--ui-lang", choices=("en", "zh"), default=argparse.SUPPRESS, help=tr("Interface language"))
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for child in action.choices.values():
+                _language_option(child)
+
+
+def _language(argv: list[str]) -> str:
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--root")
+    parser.add_argument("--ui-lang", choices=("en", "zh"))
+    flags, _ = parser.parse_known_args(argv)
+    if flags.ui_lang:
+        return flags.ui_lang
+    result = git(Path(flags.root or "."), "config", "--local", "--get", "vibe-engine.language")
+    value = result.stdout.strip() or os.environ.get("VIBE_ENGINE_UI_LANG", "en")
+    return "zh" if value == "zh" else "en"
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    values = sys.argv[1:] if argv is None else argv
+    token = LANGUAGE.set(_language(values))
     try:
+        args = build_parser().parse_args(values)
         return args.handler(args)
     except ConfigError as error:
-        print(f"vibe-engine：{error}", file=sys.stderr)
+        print(tr("vibe-engine: {0}").format(error), file=sys.stderr)
         return 2
+    finally:
+        LANGUAGE.reset(token)
 
 
 if __name__ == "__main__":

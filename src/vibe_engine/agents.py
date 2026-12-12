@@ -8,6 +8,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from .messages import tr
 from .files import write_atomic
 
 CLAUDE = "claude"
@@ -44,7 +45,6 @@ def skill_path(agent: str, name: str) -> str:
     return f"{SKILL_DIRS[agent]}/{name}/SKILL.md"
 
 HOOK_FILES = {CLAUDE: ".claude/settings.json", CODEX: ".codex/hooks.json"}
-TRUST_NOTE = "Codex 只在受信任的项目里读 .codex/hooks.json，并且要先审查钩子：CLI 里运行 /hooks，桌面应用在 设置 > 钩子。"
 
 
 @dataclass(frozen=True)
@@ -59,7 +59,7 @@ def parse_agents(value: str | None) -> tuple[str, ...] | None:
     names = tuple(part.strip() for part in value.split(",") if part.strip())
     unknown = sorted(set(names) - set(AGENTS))
     if unknown or not names:
-        raise ValueError(f"--agents 只能取 {', '.join(AGENTS)}，收到：{value}")
+        raise ValueError(tr("--agents accepts {0}, got {1}").format(', '.join(AGENTS), value))
     return tuple(dict.fromkeys(names))
 
 
@@ -172,13 +172,13 @@ def ensure_hook(path: Path, agent: str, command: str, event: str = "Stop", dry_r
     data = _load(path)
     label = str(path)
     name = event
-    manual = f"{label} 无法读取、无法解析或结构不对，没有修改；请手动加入 {name} 钩子：{command}"
+    manual = tr("Cannot read or parse {0}. Add {1} hook manually: {2}").format(label, name, command)
     if data is None:
         return manual
     entries = _entries(data, event, command_word, matcher)
     if entries:
         existing = entries[0][3]["command"]
-        same = "已接入" if existing == command else f"已接入（命令是 {existing}，没有改）"
+        same = tr("Configured") if existing == command else tr("Kept existing command {0}").format(existing)
         return f"{label}：{name} {same}"
     hooks = data.setdefault("hooks", {})
     groups = hooks.setdefault(event, []) if isinstance(hooks, dict) else None
@@ -188,10 +188,10 @@ def ensure_hook(path: Path, agent: str, command: str, event: str = "Stop", dry_r
     if agent == CODEX and "description" not in data:
         data = {"description": CODEX_DESCRIPTION, **data}
     if dry_run:
-        return f"{label}：将加入 {name} 钩子（试运行，没有写入）"
+        return tr("{0}: would add {1} hook (preview only)").format(label, name)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    return f"{label}：已加入 {name} 钩子"
+    return tr("{0}: added {1} hook").format(label, name)
 
 
 def ensure_hooks(
@@ -223,12 +223,12 @@ def ensure_hooks(
 
 def install_user(agents: tuple[str, ...], dry_run: bool = False) -> list[str]:
     command = absolute_command()
-    lines = [f"钩子命令：{command}"]
+    lines = [tr("Hook command: {0}").format(command)]
     for agent in agents:
         lines += ensure_hooks(user_hook_file(agent), agent, command, absolute_command("prompt"), dry_run, absolute_command("session"), absolute_command("edit"))
     if CODEX in agents:
-        lines.append("Codex 要先审查并信任这个钩子：CLI 里运行 /hooks，桌面应用在 设置 > 钩子；定义改动后要重新信任。")
-    lines.append("用户级钩子对所有仓生效，没有 engine.toml 的仓里它什么都不做。")
+        lines.append(tr("Review Codex hooks with /hooks or Settings > Hooks and renew trust after changes."))
+    lines.append(tr("User hooks apply to all repositories with engine.toml."))
     return lines
 
 

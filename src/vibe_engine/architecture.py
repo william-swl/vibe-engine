@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .messages import tr
 from .checks.boundaries import targets
 from .config import IMPORT_CYCLE, Config, ConfigError, under
 from .jsresolve import EXTENSIONS, Resolver, crosses, inside, ts_extension_targets
@@ -104,7 +105,7 @@ class ImportGraph:
         return found
 
     def violations(self) -> list[Violation]:
-        return [Violation(IMPORT_CYCLE, edge.source, edge.line, "循环依赖：" + " → ".join((*cycle, cycle[0])), " → ".join((*cycle, cycle[0]))) for edge, cycle in self.cycles().items()]
+        return [Violation(IMPORT_CYCLE, edge.source, edge.line, tr("Dependency cycle: ") + " → ".join((*cycle, cycle[0])), " → ".join((*cycle, cycle[0]))) for edge, cycle in self.cycles().items()]
 
     def mermaid(self, depth: int, focus: str | None) -> str:
         def group(path: str) -> str:
@@ -125,12 +126,12 @@ class ImportGraph:
             selected = {node for node in nodes if node == prefix or node.startswith(prefix + "/") or group(node) == prefix}
             selected.update(path for name, path in self.python_modules.items() if matches(name, module_prefix))
             if not selected:
-                raise ConfigError(f"导入图中找不到 {focus}")
+                raise ConfigError(tr("Missing from import graph: {0}").format(focus))
             edges = {edge for edge in edges if edge.source in selected or edge.target in selected}
             nodes = selected | {path for edge in edges for path in (edge.source, edge.target)}
         grouped = sorted({group(node) for node in nodes})
         if len(grouped) > MAX_NODES:
-            raise ConfigError(f"导入图有 {len(grouped)} 个节点。请调低 --depth 或用 --focus 缩小范围。")
+            raise ConfigError(tr("Import graph has {0} nodes. Reduce --depth or narrow with --focus.").format(len(grouped)))
         ids = {node: f"n{index}" for index, node in enumerate(grouped)}
         rows = ["flowchart LR", *(f'    {ids[node]}["{_label(node)}"]' for node in grouped)]
         rows.extend(_mermaid_links(edges, self.cycles(), group, ids))
@@ -148,15 +149,15 @@ def _mermaid_links(
             continue
         flags = links.setdefault(pair, set())
         if edge.boundary:
-            flags.add("违反边界")
+            flags.add(tr("Boundary violation"))
         if edge in cycles:
-            flags.add("循环")
+            flags.add(tr("Cycle"))
         if not edge.type_only:
             runtime.add(pair)
     for pair, flags in sorted(links.items()):
         if pair not in runtime:
-            flags.add("仅类型")
-        arrow = "==>" if "循环" in flags else "-.->" if flags else "-->"
+            flags.add(tr("Types only"))
+        arrow = "==>" if tr("Cycle") in flags else "-.->" if flags else "-->"
         label = "|" + "、".join(sorted(flags)) + "|" if flags else ""
         yield f"    {ids[pair[0]]} {arrow}{label} {ids[pair[1]]}"
 

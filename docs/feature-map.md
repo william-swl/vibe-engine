@@ -6,6 +6,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 检查和基线
 
+- test_baseline_notice_only_on_local_fallback 核对本地基线回退提示，覆盖提交时的文本和 JSON。若需要 CI 使用同一基线，运行 `git add .engine/baseline.json`。
 - `baseline --rule` 和 `fix --rule` 拒绝空白前缀，避免环境变量为空时扩大修改范围。对应 test_blank_rule_preserves_sources_and_baseline。提交快照优先使用暂存基线，缺失时记录本地基线来源，见 test_snapshot_records_local_baseline_source。
 - 功能：对仓库跑全部检查，只拦基线之外的新增违规；`rule ban` 把一次纠正写成规则，规则带 `--bad` 示例证明它能命中。
 - 使用者怎么到达：`vibe-engine check`、`vibe-engine rule ban`、`vibe-engine rules verify`。
@@ -63,6 +64,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 自动修复
 
+- `vibe-engine fix --dry-run` 列出从项目根目录执行的 Ruff 和 ShellCheck 参数。test_preview_lists_real_commands 验证含空格的文件名、安全选项、严重度和 Git 补丁命令，test_fix_batches_use_the_same_argv_as_execution 核对分批。
 - 从 src/ 执行 `vibe-engine fix --path ./a.py` 仅修复当前文件。裸路径与项目根文件重名时要求消除歧义。空路径、越界、符号链接逃逸及混合合法与非法参数均在写入前拒绝。对应 test_file_scopes_from_subdirectory、test_invalid_path_aborts_all_fixes 和 test_the_report_builds_a_scoped_docs_fix_command。
 - 功能：自动修复可以安全修复的违规，改完重新检查。
 - 使用者怎么到达：`vibe-engine fix`。
@@ -108,6 +110,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 仓库接入向导
 
+- `vibe-engine init --dry-run --ui-lang zh` 可预览首次接入、快速激活或重新配置。test_preview_is_read_only_in_all_modes 检查文件、Git 索引、配置和仓库命令副作用。test_ui_preference_and_overrides 检查默认英文、Git 偏好和临时覆盖，test_translation_keys_and_placeholders 核对语言资源。
 - 从子目录运行 `vibe-engine init --yes`，优先使用当前 Git 边界内最近的项目配置。test_init_from_subdirectory_respects_git_boundaries 覆盖克隆激活和内嵌仓库首次接入。文档 CI 在构建前运行 `python scripts/check-cli-docs.py`，核对实际命令树和长选项清单。
 - 入口：首次运行 `vibe-engine init`，或用 `vibe-engine init --advanced` 调整完整配置。已有配置的新克隆可运行 `vibe-engine init --yes` 激活本地钩子。
 - 验证命令：`init-wizard-flow`。
@@ -116,6 +119,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## Git 忽略规则
 
+- `vibe-engine ignore --ui-lang zh` 单次切换中文。test_ignore_confirmation_and_language_preference 覆盖仓库偏好和英文覆盖。
 - test_nested_future_basename_exception 在 init 和 ignore 两条入口验证嵌套目录中尚未出现的 README.md 例外。test_unrelated_file_exception_does_not_hide_suggestion 确认 web/*.md 例外不会妨碍 web/node_modules/ 建议。
 - 入口：首次 `vibe-engine init` 自动导入，`--no-gitignore` 跳过。`vibe-engine ignore` 扫描当前 Git 工作树，交互确认或 `--apply` 一次导入。
 - 验证命令：`gitignore-flow`。

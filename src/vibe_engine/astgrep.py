@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
 
+from .messages import tr
 from .config import BannedApi
 from .model import Violation
 
@@ -42,8 +43,7 @@ def distribution_version(distribution: str) -> str | None:
 
 def missing(tool: str, package: str, purpose: str) -> str:
     return (
-        f"找不到 {tool}，{purpose}没有运行。在安装 vibe-engine 的同一个 Python 环境里执行 `pip install {package}`，"
-        f"或重新安装 vibe-engine。"
+        tr("Cannot find {0}. Skipped {1}. Run `pip install {2}` in the vibe-engine environment or reinstall vibe-engine.").format(tool, purpose, package)
     )
 
 
@@ -56,7 +56,7 @@ def scan(root: Path, rules: list[dict], files: list[str]) -> tuple[list[Match], 
         return [], []
     executable = find_tool("ast-grep")
     if executable is None:
-        return [], [missing("ast-grep", "ast-grep-cli", "注释和 pattern 规则检查")]
+        return [], [missing("ast-grep", "ast-grep-cli", tr("comment and pattern checks"))]
     folder = Path(tempfile.mkdtemp(prefix="vibe-engine-"))
     try:
         rule_file = folder / "rules.json"
@@ -69,12 +69,12 @@ def scan(root: Path, rules: list[dict], files: list[str]) -> tuple[list[Match], 
             try:
                 finished = subprocess.run(command, cwd=root, capture_output=True, encoding="utf-8", errors="replace", check=False)
             except OSError as error:
-                errors.append(f"ast-grep 无法启动：{error}")
+                errors.append(tr("Cannot start ast-grep: {0}").format(error))
                 break
             errors += _stderr_errors(finished.stderr)
             if finished.returncode != 0:
                 tail = finished.stderr.strip()[-STDERR_TAIL:]
-                errors.append(f"ast-grep 运行失败（退出码 {finished.returncode}）：{tail}")
+                errors.append(tr("ast-grep failed (exit {0}): {1}").format(finished.returncode, tail))
                 continue
             found += _parse(finished.stdout, errors)
     finally:
@@ -84,7 +84,7 @@ def scan(root: Path, rules: list[dict], files: list[str]) -> tuple[list[Match], 
 
 
 def _stderr_errors(stderr: str) -> list[str]:
-    return [f"ast-grep 报错：{line.strip()}" for line in stderr.splitlines() if line.startswith("ERROR")]
+    return [tr("ast-grep error: {0}").format(line.strip()) for line in stderr.splitlines() if line.startswith("ERROR")]
 
 
 def _parse(output: str, errors: list[str]) -> list[Match]:
@@ -97,7 +97,7 @@ def _parse(output: str, errors: list[str]) -> list[Match]:
             start = item["range"]["start"]
             found.append(Match(item["ruleId"], relative(item["file"]), start["line"] + 1, start["column"], item["text"]))
         except (ValueError, KeyError, TypeError):
-            errors.append(f"ast-grep 输出无法解析：{line[:200]}")
+            errors.append(tr("Cannot parse ast-grep output: {0}").format(line[:200]))
     return found
 
 

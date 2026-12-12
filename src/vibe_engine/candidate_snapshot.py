@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO
 
+from .messages import tr
 from .config import ConfigError
 from .files import git
 
@@ -22,14 +23,14 @@ def local_git(root: Path, *args: str, env: dict[str, str] | None = None) -> subp
 def changed_paths(root: Path, *revisions: str) -> set[str]:
     result = local_git(root, "diff", "--name-only", "--no-renames", "--relative", "--ignore-submodules=none", "-z", *revisions, "--", ".")
     if result.returncode:
-        raise ConfigError("无法读取候选改动路径：" + result.stderr.strip())
+        raise ConfigError(tr("Cannot read candidate paths:") + result.stderr.strip())
     return set(filter(None, result.stdout.split("\0")))
 
 
 def active_index(root: Path) -> Path:
     result = local_git(root, "rev-parse", "--path-format=absolute", "--git-path", "index")
     if result.returncode or not result.stdout:
-        raise ConfigError("无法定位暂存区：" + result.stderr.strip())
+        raise ConfigError(tr("Cannot locate the Git index:") + result.stderr.strip())
     return Path(result.stdout.rstrip("\n"))
 
 
@@ -39,7 +40,7 @@ def index_tree(root: Path, copy: Path, contents: bytes | None) -> str:
         copy.write_bytes(contents)
     result = local_git(root, "write-tree", env={**os.environ, "GIT_INDEX_FILE": str(copy)})
     if result.returncode:
-        raise ConfigError("无法读取提交候选索引：" + result.stderr.strip())
+        raise ConfigError(tr("Cannot read the candidate index:") + result.stderr.strip())
     return result.stdout.strip()
 
 
@@ -67,7 +68,7 @@ def _entries(output: str) -> list[Entry]:
 def tree_entries(root: Path, tree: str) -> list[Entry]:
     result = local_git(root, "ls-tree", "-rz", "--full-tree", tree)
     if result.returncode:
-        raise ConfigError("无法读取候选文件清单：" + result.stderr.strip())
+        raise ConfigError(tr("Cannot list candidate files:") + result.stderr.strip())
     return _entries(result.stdout)
 
 
@@ -110,7 +111,7 @@ def _module_names(root: Path, args: tuple[str, ...], tree: str, env: dict[str, s
 def _parts(path: str) -> tuple[str, ...]:
     parts = tuple(path.split("/"))
     if any(not part or part.lower() in (".", "..", ".git") for part in parts):
-        raise ConfigError(f"候选包含不安全的路径：{path!r}")
+        raise ConfigError(tr("Unsafe candidate path: {0!r}").format(path))
     return parts
 
 
@@ -152,9 +153,9 @@ def _target_path(root: Path, parts: tuple[str, ...]) -> Path:
     for part in parts[:-1]:
         current /= part
         if current.is_symlink():
-            raise ConfigError(f"候选目录不能经过符号链接：{current}")
+            raise ConfigError(tr("Candidate directory traverses a symlink: {0}").format(current))
     if not path.parent.resolve().is_relative_to(root.resolve()):
-        raise ConfigError(f"候选路径超出隔离目录：{path}")
+        raise ConfigError(tr("Candidate path outside isolated directory: {0}").format(path))
     return path
 
 
@@ -233,10 +234,10 @@ class _ModuleExport:
         module, entries = found
         target = _target_path(self.checkout, relative.parts)
         if target.is_symlink():
-            raise ConfigError(f"候选子模块目录不安全：{relative}")
+            raise ConfigError(tr("Unsafe candidate submodule directory: {0}").format(relative))
         target.mkdir(parents=True, exist_ok=True)
         if any(target.iterdir()):
-            raise ConfigError(f"候选子模块目录非空：{relative}")
+            raise ConfigError(tr("Nonempty candidate submodule directory: {0}").format(relative))
         if not _export_blobs(self.source, module, target, entries, self.env):
             self.missing.append((relative.as_posix(), entry.oid))
             return
@@ -246,7 +247,7 @@ class _ModuleExport:
     def result(self) -> tuple[str, ...]:
         if self.missing:
             details = "\n".join(f"  {path!r} @ {sha}" for path, sha in self.missing)
-            raise ConfigError(f"本地缺少候选子模块的 Git 对象：\n{details}\n请手动初始化或获取这些子模块的指定提交后重试；不会自动联网。")
+            raise ConfigError(tr("Missing local Git objects for candidate submodules:\n{0}\nInitialize or fetch the required commits manually and retry. No automatic network access.").format(details))
         return tuple(sorted(self.files))
 
 
@@ -258,13 +259,13 @@ def materialize_submodules(
     if not any(entry.gitlink for entry in entries):
         return ()
     if checkout.resolve().is_relative_to(source_root.resolve()):
-        raise ConfigError("不能在开发工作区展开候选子模块。")
+        raise ConfigError(tr("Cannot expand candidate submodules in the development worktree."))
     admin = _gitdirs(source_root, (), dict(os.environ))
     if admin is None:
-        raise ConfigError("无法定位候选仓库的 Git 对象目录。")
+        raise ConfigError(tr("Cannot locate the candidate Git object directory."))
     exported = _ModuleExport(source_root, checkout)
     try:
         exported.export_links(admin, candidate, entries, PurePosixPath())
     except OSError as error:
-        raise ConfigError(f"无法导出候选子模块：{error}") from error
+        raise ConfigError(tr("Cannot export candidate submodule: {0}").format(error)) from error
     return exported.result()

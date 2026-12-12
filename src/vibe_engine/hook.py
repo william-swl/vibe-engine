@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .messages import tr
 from . import (
     agents,
     baseline,
@@ -39,7 +40,7 @@ EDIT_BRIEF_BUDGET = 600
 EDIT_LOCATIONS = 3
 LOCATIONS = 6
 LOG_ENV = "VIBE_ENGINE_HOOK_LOG"
-GUIDANCE = "只改上面列出的问题；不要用注释、noqa、@ts-ignore、eslint-disable 绕过，不要改 engine.toml 和 .engine/baseline.json。"
+GUIDANCE = "Fix only the listed findings. Do not add comments or suppressions (noqa, @ts-ignore, eslint-disable) or edit engine.toml or .engine/baseline.json."
 
 
 def detect_agent(payload: dict) -> str:
@@ -122,21 +123,20 @@ class Tamper:
     def lines(self) -> list[str]:
         lines = []
         if self.unrecorded:
-            lines.append(f"[engine:loosening] 本轮放宽了 {len(self.unrecorded)} 项检查，没有对应的 [[loosened]] 记录：")
+            lines.append(tr("[engine:loosening] {0} relaxed checks lack [[loosened]] records:").format(len(self.unrecorded)))
             lines += [f"    {item}" for item in self.unrecorded[:LOCATIONS]]
             lines.append(
-                "    用户没有明确要求放宽就恢复原样；确实要放宽，在 engine.toml 末尾加 [[loosened]]，"
-                "what 写上面那一行原文，why 写理由，date 写今天的日期。"
+                tr("    Restore checks unless the user requested relaxation. Otherwise record each line as what in [[loosened]], with why and today’s date.")
             )
         if self.grown:
-            lines.append("[engine:loosening] 基线增长了，基线只能收紧：修掉这些违规，不要记进基线。")
+            lines.append(tr("[engine:loosening] Baseline grew. Fix these findings instead of adding them to the baseline."))
             lines += [f"    {item}" for item in self.grown[:LOCATIONS]]
         return lines
 
     def note(self) -> str | None:
         if not self.recorded:
             return None
-        return "vibe-engine：本轮放宽了检查（已有 [[loosened]] 记录）：" + "；".join(self.recorded[:LOCATIONS]) + "。"
+        return tr("vibe-engine: documented relaxations this turn:") + "；".join(self.recorded[:LOCATIONS]) + "。"
 
 
 def _before_text(guarded: dict | None, root: Path, name: str) -> str | None:
@@ -158,7 +158,7 @@ def tampering(root: Path, guarded: dict | None, config: Config, before: Config |
         for (rule, fingerprint), amount in sorted(_totals(now, before, after=config).items()):
             previous = was.get((rule, fingerprint), 0)
             if amount > previous and not _may_grow(rule, before, config, set()):
-                grown.append(f"[{rule}] {previous} → {amount} 处：{fingerprint}")
+                grown.append(tr("[{0}] {1} → {2} occurrences: {3}").format(rule, previous, amount, fingerprint))
     return Tamper(loosening.unrecorded(items, before, config), loosening.recorded(items, before, config), grown)
 
 
@@ -166,7 +166,7 @@ def stale_lines(stale: list) -> list[str]:
     lines = []
     for command in stale:
         name = f"（{command.feature}）" if command.feature else ""
-        lines.append(f"[engine:unverified] 改了 {command.name}{name} 相关的文件，还没有针对当前内容的验证记录：运行 `vibe-engine verify {command.name}`。")
+        lines.append(tr("[engine:unverified] Files for {0}{1} changed. Run vibe-engine verify {2} to refresh evidence.").format(command.name, name, command.name))
     return lines
 
 
@@ -176,7 +176,7 @@ def edit_brief(violations: list[Violation]) -> tuple[str, set[str]]:
     groups: dict[str, list[Violation]] = {}
     for violation in violations:
         groups.setdefault(violation.rule, []).append(violation)
-    lines = [f"vibe-engine 编辑拦截（{_short(violations[0].path, 120)}）："]
+    lines = [tr("vibe-engine blocked edit ({0}):").format(_short(violations[0].path, 120))]
     remaining = EDIT_BRIEF_BUDGET - len(lines[0]) - 24
     shown = set()
     for rule, found in sorted(groups.items()):
@@ -189,7 +189,7 @@ def edit_brief(violations: list[Violation]) -> tuple[str, set[str]]:
         remaining -= len(text) + 1
         shown.add(rule)
     if len(shown) < len(groups):
-        lines.append(f"… 另有 {len(groups) - len(shown)} 条规则")
+        lines.append(tr("… {0} more rules").format(len(groups) - len(shown)))
     return "\n".join(lines), shown
 
 
@@ -204,26 +204,26 @@ def _fix_hint(violations: list[Violation]) -> str:
     if len(paths) <= 4:
         for path in paths:
             args.extend(("--path", f"./{path}" if path.startswith("-") else path))
-    return f"其中 {len(fixable)} 处可自动修复，一条命令全部修完：`{shlex.join(args)}`。"
+    return tr("Apply {0} safe fixes with `{1}`.").format(len(fixable), shlex.join(args))
 
 
 def brief(result: Result, tamper: Tamper | None = None, extra_lines: list[str] | None = None) -> str:
     extra = [*(tamper.lines() if tamper else []), *(extra_lines or [])]
     head_line = (
-        f"vibe-engine 检查未通过：本轮改动关联的检查有 {len(result.new)} 处新增违规。"
+        tr("vibe-engine: {0} new findings related to this turn.").format(len(result.new))
         if result.new
-        else "vibe-engine 检查未通过。"
+        else tr("vibe-engine checks failed.")
     )
     lines = [head_line, *extra]
     hint = _fix_hint(result.new)
-    used = len(head_line) + len(GUIDANCE) + len(hint) + sum(len(line) for line in extra)
+    used = len(head_line) + len(tr(GUIDANCE)) + len(hint) + sum(len(line) for line in extra)
     left = 0
     listed = 0
     for (rule, _), found in _group(result.new):
         message = found[0].message
         locations = ", ".join(f"{violation.path}:{violation.line}" for violation in found[:LOCATIONS])
-        more = f" 等共 {len(found)} 处" if len(found) > LOCATIONS else ""
-        text = f"[{rule}] {len(found)} 处：{locations}{more}\n    {_short(message)}"
+        more = tr(" ({0} total)").format(len(found)) if len(found) > LOCATIONS else ""
+        text = tr("[{0}] {1} findings: {2}{3}\n    {4}").format(rule, len(found), locations, more, _short(message))
         if used + len(text) > BRIEF_BUDGET and listed:
             left += len(found)
             continue
@@ -231,15 +231,15 @@ def brief(result: Result, tamper: Tamper | None = None, extra_lines: list[str] |
         listed += 1
         used += len(text)
     if left:
-        lines.append(f"… 另有 {left} 处在其他规则里，运行 `vibe-engine check` 看全部。")
+        lines.append(tr("… {0} more findings. Run vibe-engine check to see all.").format(left))
     for command in result.commands:
         if not command.ok and not command.timed_out:
             tail = " | ".join(_short(line, 160) for line in command.output.splitlines()[-8:] if line.strip())
-            lines.append(f"命令 {command.name} 失败（{command.seconds:.2f} 秒；{_short(command.run, 100)}）：{tail}")
-    lines += [f"检查器出错：{_short(error, 160)}" for error in result.errors]
+            lines.append(tr("Command {0} failed ({1:.2f}s, {2}): {3}").format(command.name, command.seconds, _short(command.run, 100), tail))
+    lines += [tr("Checker error: {0}").format(_short(error, 160)) for error in result.errors]
     if hint:
         lines.append(hint)
-    lines.append(GUIDANCE)
+    lines.append(tr(GUIDANCE))
     return "\n".join(lines)
 
 
@@ -247,14 +247,13 @@ def _advice(result: Result, has_baseline: bool, nothing_blocks: bool) -> str | N
     notes = []
     if not has_baseline and result.new:
         notes.append(
-            f"本仓还没有基线，收工检查只提示不拦截：本轮改动涉及 {len(result.new)} 处违规。"
-            "运行 `vibe-engine baseline` 记录存量后，才会拦截新增违规。"
+            tr("No baseline. Stop is advisory for {0} findings. Run vibe-engine baseline to start enforcing new findings.").format(len(result.new))
         )
     for error in result.errors:
-        notes.append(f"检查器出错，本次没有检查：{_short(error, 160)}")
+        notes.append(tr("Check skipped after checker error: {0}").format(_short(error, 160)))
     for command in result.commands:
         if command.timed_out:
-            notes.append(f"命令 {command.name} 超时，本次没有等它：{_short(command.run, 100)}")
+            notes.append(tr("Command {0} timed out: {1}").format(command.name, _short(command.run, 100)))
     return " ".join(notes) if notes and nothing_blocks else None
 
 
@@ -263,13 +262,13 @@ def _receipt(config: Config, result: Result, changed: set[str] | None, seconds: 
         return None
     if config.hook_receipt == "changes" and not changed:
         return None
-    files = "未知" if changed is None else str(len(changed))
+    files = tr("Unknown count") if changed is None else str(len(changed))
     passed = sum(1 for command in result.commands if command.ok)
-    parts = [f"vibe-engine：本轮改了 {files} 个文件，新增违规 {len(result.new)} 处"]
+    parts = [tr("vibe-engine: {0} files changed, {1} new findings").format(files, len(result.new))]
     if result.commands:
-        parts.append(f"命令 {passed}/{len(result.commands)} 通过")
+        parts.append(tr("{0}/{1} commands passed").format(passed, len(result.commands)))
         parts.extend(command.selection for command in result.commands if command.selection)
-    return "，".join(parts) + f"（{seconds:.1f} 秒）。"
+    return "，".join(parts) + tr(" ({0:.1f}s).").format(seconds)
 
 
 def _released(result: Result, tamper: Tamper, unverified: int = 0) -> str:
@@ -278,10 +277,10 @@ def _released(result: Result, tamper: Tamper, unverified: int = 0) -> str:
         counts["engine:unverified"] = unverified
     if tamper.blocking:
         counts["engine:loosening"] = tamper.count
-    left = "；".join(f"{rule} {count} 处" for rule, count in counts.most_common(6))
+    left = "；".join(tr("{0}: {1} findings").format(rule, count) for rule, count in counts.most_common(6))
     failed = "、".join(command.name for command in result.commands if not command.ok and not command.timed_out)
-    detail = "，".join(part for part in (left and f"没解决的规则：{left}", failed and f"失败的命令：{failed}") if part)
-    return f"vibe-engine：已连续拦截 {MAX_BLOCKS} 次仍未通过，本次放行。提交关卡和 CI 仍会拦住这些问题。{detail}"
+    detail = "，".join(part for part in (left and tr("Unresolved rules: {0}").format(left), failed and tr("Failed commands: {0}").format(failed)) if part)
+    return tr("vibe-engine: released after {0} consecutive blocks. Commit and CI will still enforce these checks. {1}").format(MAX_BLOCKS, detail)
 
 
 def _record(
@@ -351,48 +350,47 @@ def _session_workflow(config: Config) -> list[str]:
         base = _short(workflow.base, 80)
         remote = _short(workflow.remote, 80)
         lines.append(
-            f"- 本仓启用了 Git 工作流（{workflow.mode} 模式，基准 {remote}/{base}）："
-            f"修改代码前先在功能分支/工作树开发，若在 {base} 分支先运行 `vibe-engine git start <分支名>`。"
+            tr("- Git workflow ({0}, base {1}/{2}): work on a feature branch. On {3}, first run vibe-engine git start BRANCH.").format(workflow.mode, remote, base, base)
         )
     if config.init_commit_msg:
-        lines.append("- 提交标题须符合格式：<type>[(scope)]: <摘要>（type 取 feat/fix/docs/refactor/test/chore/revert）。")
+        lines.append(tr("- Commit title format: type(scope): summary. Types: feat/fix/docs/refactor/test/chore/revert. Scope optional."))
     automatic = sum("hook" in command.gates for command in config.commands)
     if automatic:
-        lines.append(f"- 收工时会自动运行 {automatic} 项关联检查命令。")
+        lines.append(tr("- Stop runs up to {0} relevant checks automatically.").format(automatic))
     manual = [command.name for command in config.commands if command.verify and "hook" not in command.gates and not command.defers_hook_evidence]
     if manual:
         selection = "、".join(manual)
-        names = selection if len(selection) <= 280 else "清单见 `vibe-engine verify --needed`"
-        lines.append(f"- 相关文件有改动时需主动运行 `vibe-engine verify`：{names}。")
+        names = selection if len(selection) <= 280 else tr("List pending commands with vibe-engine verify --needed")
+        lines.append(tr("- Verify affected features with vibe-engine verify: {0}.").format(names))
     return lines
 
 
 def session_summary(config: Config) -> str:
-    lines = ["vibe-engine：本仓的检查规则（agent 收工时自动运行，不过会被拦）。", *_session_workflow(config)]
+    lines = [tr("vibe-engine project checks run automatically before stopping."), *_session_workflow(config)]
     if config.comment_ban:
-        lines.append("- 本仓禁止注释；不要用 noqa、@ts-ignore、eslint-disable 之类的屏蔽。")
-    lines.append("- 不要为了过检查去改 engine.toml 或 .engine/baseline.json；确实要放宽先问用户。")
+        lines.append(tr("- No comments or suppressions such as noqa, @ts-ignore or eslint-disable."))
+    lines.append(tr("- Do not edit engine.toml or .engine/baseline.json to pass checks. Ask before relaxing checks."))
     if config.mypy.enabled:
-        lines.append("本仓启用了 Mypy。使用可能为空的值前，先把它缩窄为非空类型。")
+        lines.append(tr("Mypy enabled. Narrow optional values before use."))
     if config.ruff_enabled and any(code.startswith("ANN") for code in (*(config.ruff_select or ()), *config.ruff_extend_select)):
-        lines.append("为函数参数和公开函数返回值标注具体类型。")
+        lines.append(tr("Annotate parameters and public return types."))
     if config.development_plans is not None:
         lines.append(development_plans.instructions(config.development_plans))
     rows = [row for row in rules_table.build(config) if row.rule.startswith(("banned:", "boundary:", "frozen:"))]
     used = sum(len(line) + 1 for line in lines)
     shown = 0
     for row in rows[:SESSION_RULES]:
-        text = f"- {row.rule}：{_short(row.why, 90)} 改用：{_short(row.instead, 110)}"
+        text = tr("- {0}: {1} Instead: {2}").format(row.rule, _short(row.why, 90), _short(row.instead, 110))
         if used + len(text) > SESSION_LIMIT - 70:
             break
         lines.append(text)
         used += len(text) + 1
         shown += 1
     if len(rows) > shown:
-        lines.append(f"- 其余 {len(rows) - shown} 条规则：运行 `vibe-engine rules` 查看。")
+        lines.append(tr("- See vibe-engine rules for {0} more rules.").format(len(rows) - shown))
     reminder = ""
     if (config.root / CONFIG_NAME).is_file() and doctor.commit_gate(config.root)["status"] == "inactive":
-        reminder = "\n本地 Git 提交钩子尚未激活，请运行 vibe-engine init --yes 激活。"
+        reminder = tr("\nLocal commit hook inactive. Run vibe-engine init --yes.")
     text = "\n".join(lines)
     budget = SESSION_LIMIT - len(reminder)
     return (text if len(text) <= budget else text[: budget - 1] + "…") + reminder
@@ -446,7 +444,7 @@ def prepare(raw: str) -> int:
     try:
         _prepare_write(cwd, path, fields, session_id if isinstance(session_id, str) else "")
     except (ConfigError, OSError) as error:
-        print(f"vibe-engine 写入前检查：{error}", file=sys.stderr)
+        print(tr("vibe-engine pre-edit check: {0}").format(error), file=sys.stderr)
         return BLOCK
     return 0
 
@@ -524,7 +522,7 @@ def edit(raw: str) -> int:
     try:
         result, violations = _edit_findings(config, rel)
     except ConfigError as error:
-        notice = f"vibe-engine：跳过本次编辑检查：{error}"
+        notice = tr("vibe-engine skipped edit check: {0}").format(error)
         print(notice, file=sys.stderr)
         _record(root, agent, session, "edit-pass", None, {rel}, started=started, gate="edit", output_chars=len(notice) + 1)
         return 0
@@ -598,7 +596,7 @@ def _check_error(stop_session: _StopSession, error: ConfigError, source: str) ->
     blocks = int(stop_session.state.get("blocks", 0)) + 1
     if blocks > MAX_BLOCKS:
         statefiles.remove(stop_session.state_file)
-        notice = f"vibe-engine：{source} 一直无法加载，已连续拦截 {MAX_BLOCKS} 次，本次放行：{_short(str(error), 160)}"
+        notice = tr("vibe-engine: cannot load {0}. Released after {1} blocks: {2}").format(source, MAX_BLOCKS, _short(str(error), 160))
         print(notice, file=sys.stderr)
         stop_session.record("config-released", None, None, output_chars=len(notice) + 1 + _system_message(notice))
         return 0
@@ -633,7 +631,7 @@ def _stop_policy(
     frozen_paths = changed if changed is not None else set(touch.dirty(root) or {})
     linter_paths = sorted(path for path in frozen_paths if tool_config(path, before, config))
     linter_note = (
-        f"本轮改了工具配置 {'、'.join(linter_paths)}，请评审其对检查范围和严格度的影响。"
+        tr("Tool settings changed: {0}. Review check scope and strictness.").format('、'.join(linter_paths))
         if linter_paths else ""
     )
     frozen = freeze.violations(frozen_paths, *((before, config) if before is not None else (config,)))
@@ -715,7 +713,7 @@ def stop(raw: str) -> int:
     stop_session = _StopSession(raw, agent, root, session, state_file, state, started)
     try:
         if not (root / CONFIG_NAME).is_file():
-            raise ConfigError(f"{CONFIG_NAME} 已丢失，请恢复该文件。")
+            raise ConfigError(tr("Missing {0}. Restore this file.").format(CONFIG_NAME))
         config = load_config(root)
     except ConfigError as error:
         return _check_error(stop_session, error, CONFIG_NAME)
@@ -724,7 +722,7 @@ def stop(raw: str) -> int:
     before = loosening.config_from(_before_text(guarded, root, CONFIG_NAME), root, loosening.reader_at("HEAD", guarded))
     try:
         if _before_text(guarded, root, BASELINE_NAME) is not None and not (root / BASELINE_NAME).is_file():
-            raise ConfigError(f"{BASELINE_NAME} 已丢失，请恢复该文件。")
+            raise ConfigError(tr("Missing {0}. Restore this file.").format(BASELINE_NAME))
         tamper = tampering(root, guarded, config, before)
     except ConfigError as error:
         return _check_error(stop_session, error, BASELINE_NAME)

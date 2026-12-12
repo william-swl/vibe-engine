@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from vibe_engine.config import CONFIG_NAME
+from vibe_engine.messages import LANGUAGE
 
 NO_RUFF = "[ruff]\nenabled = false\n"
 GIT_IDENTITY = {
@@ -76,6 +77,8 @@ def isolated(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Monke
     home = scratch / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("VIBE_ENGINE_UI_LANG", "zh")
+    LANGUAGE.set("zh")
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))

@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
+from .messages import tr
 from . import migration_docker, migration_npm
 from .config import ConfigError, tomllib
 from .migration_io import sources
@@ -36,7 +37,7 @@ def _workflow(text: str, name: str) -> dict[str, Node]:
     try:
         return _mapping(yaml.compose(text, Loader=yaml.SafeLoader))
     except yaml.YAMLError as error:
-        raise ConfigError(f'{name} 无法读取 GitHub Actions 工作流。') from error
+        raise ConfigError(tr("Cannot read workflow {0}.").format(name)) from error
 
 
 def _steps(job: dict[str, Node]) -> list[Node]:
@@ -65,13 +66,13 @@ def _setup_line(name: str, nodes: list[Node], lines: list[str]) -> tuple[int, st
     if setups:
         if any(i < first and 'if' not in steps[i] for i in setups):
             return None
-        raise ConfigError(f'{name} 请将 pnpm/action-setup 放在首次使用 pnpm 前，并核对步骤条件。')
+        raise ConfigError(tr("{0} move pnpm/action-setup before the first pnpm use.").format(name))
     for i, step in enumerate(steps[:first + 1]):
         if _uses(step, 'actions/setup-node'):
             mark = nodes[i].start_mark
             if mark is not None and (prefix := re.fullmatch(r'( *)- +', lines[mark.line][:mark.column])):
                 return mark.line, prefix[1] + '- uses: pnpm/action-setup@v4'
-    raise ConfigError(f'{name} 请显式加入 pnpm/action-setup 并核对安装顺序。')
+    raise ConfigError(tr("{0} add pnpm/action-setup and verify install order.").format(name))
 
 
 def _setup_jobs(text: str, changed: str, name: str) -> str:
@@ -115,7 +116,7 @@ def _line(line: str, where: str, cache_field: str = '') -> str:
     if cache_field or '${{' in line:
         unhandled = re.sub(HASH_FILES, lambda part: 'npm-shrinkwrap.json' if 'npm-shrinkwrap.json' in part[0] else '', replacement)
     if OLD.search(unhandled) and not line.lstrip().startswith('#'):
-        raise ConfigError(f'{where} npm 命令、缓存或入口不能确定如何转换，请先更新（保留原锁）。')
+        raise ConfigError(tr("{0} update ambiguous npm commands or cache references first.").format(where))
     return replacement
 
 
@@ -204,7 +205,7 @@ def _policy(path: Path, root: Path, old: str) -> None:
         base = (path.parent / entry.get('path', '.')).resolve()
         manager = entry.get('manager')
         if (base == root and manager == old) or (root.is_relative_to(base) and manager == 'script'):
-            raise ConfigError(f'{path} [[dependency_root]] {manager} 指向所选根，请先协调迁移准备配置。')
+            raise ConfigError(tr("{0} [[dependency_root]] {1} points outside the selected root.").format(path, manager))
 
 
 def boundaries(root: Path, tool: str) -> None:
@@ -229,7 +230,7 @@ def _outer_npm(parent: Path, root: Path) -> None:
             continue
         for number, line in enumerate((parent / name).read_text().splitlines(), 1):
             if OLD.search(line):
-                raise ConfigError(f'{parent / name}:{number} 在所选根之外引用 npm；请确认并先更新其命令和缓存。')
+                raise ConfigError(tr("{0}:{1} references npm outside the root. Review commands and caches.").format(parent / name, number))
 
 
 def _default_directory(scope: dict[str, Node]) -> Node | None:
@@ -243,7 +244,7 @@ def _script_directory(root: Path, directory: Node | None, where: str) -> Path:
     value = _scalar(directory)
     path = Path(value)
     if not value or '${{' in value or path.is_absolute() or '..' in path.parts or not (root / path).is_dir():
-        raise ConfigError(f'{where} 的 working-directory 无法在迁移副本中确认：{value}')
+        raise ConfigError(tr("Cannot resolve working-directory in the migration copy at {0}: {1}.").format(where, value))
     return path
 
 

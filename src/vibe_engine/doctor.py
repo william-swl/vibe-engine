@@ -6,6 +6,7 @@ import shlex
 import sys
 from pathlib import Path
 
+from .messages import tr
 from . import __version__, agents, astgrep, baseline, codex_status, events, freeze, onboarding
 from .checks import mypy, tsc
 from .config import BASELINE_NAME, Config, shared_path
@@ -13,7 +14,7 @@ from .files import discover, git
 
 
 def _line(ok: bool, text: str) -> str:
-    return f"  {'正常' if ok else '缺失'}  {text}"
+    return f"  {tr('Ready') if ok else tr('Missing')}  {text}"
 
 
 def hook_checks(config: Config) -> list[dict]:
@@ -84,12 +85,12 @@ def commit_gate(root: Path) -> dict:
 
     top = git(root, "rev-parse", "--show-toplevel")
     if top.returncode:
-        return result("unknown", "无法定位 Git 工作树。")
+        return result("unknown", tr("Cannot locate the Git worktree."))
     git_root = Path(top.stdout.strip())
     try:
         located = _active_hooks(git_root)
         if located is None:
-            return result("unknown", "无法定位 Git 生效的钩子目录。")
+            return result("unknown", tr("Cannot locate the active Git hook directory."))
         folder, names = located
         target = folder / "pre-commit"
         text = _hook_text(target)
@@ -99,20 +100,20 @@ def commit_gate(root: Path) -> dict:
         direct_entry = onboarding.direct_commit(text)
         framework_hook = "pre_commit" in text and "hook-impl" in text and "--config=.pre-commit-config.yaml" in text
         if "pre-commit" in names and (direct_entry or (framework_hook and framework_entry)):
-            return result("active", f"生效的 Git 钩子已接入 · {target}", configured=True)
+            return result("active", tr("Active Git hook · {0}").format(target), configured=True)
         shared_entry = onboarding.direct_commit(_hook_text(shared))
         configured = direct_entry or shared_entry or framework_entry
         if target.is_file():
-            return result("inactive", f"检查 {target} 的执行权限和提交检查命令。", configured=configured)
+            return result("inactive", tr("Check execute permissions and the commit command in {0}.").format(target), configured=configured)
         if framework.is_file():
-            return result("inactive", "检查 pre-commit 配置是否接入 vibe-engine，并确认已安装 Git 钩子。", configured=configured)
+            return result("inactive", tr("Confirm pre-commit includes vibe-engine and the hooks are installed."), configured=configured)
         hooks_path = git(git_root, "config", "--get", "core.hooksPath")
         if shared_entry and os.access(shared, os.X_OK) and not names and hooks_path.returncode == 1:
-            return result("inactive", "仓库提供了 .githooks/pre-commit，当前克隆尚未启用。", configured=True,
+            return result("inactive", tr("This clone has not enabled .githooks/pre-commit."), configured=True,
                           command="git config core.hooksPath .githooks")
-        return result("inactive", f"在当前 Git 钩子目录 {folder} 接入 vibe-engine 提交检查。", configured=configured)
+        return result("inactive", tr("Install the commit check in the active Git hook directory {0}.").format(folder), configured=configured)
     except OSError:
-        return result("unknown", "无法读取 Git 钩子或其配置。")
+        return result("unknown", tr("Cannot read Git hooks or configuration."))
 
 
 def _framework_message_hook(text: str) -> bool:
@@ -132,25 +133,25 @@ def _commit_message_gate(root: Path) -> dict[str, str]:
     try:
         active = _active_hooks(root)
         if active is None:
-            return {"status": "unknown", "detail": "无法定位 Git 生效的 commit-msg 钩子。"}
+            return {"status": "unknown", "detail": tr("Cannot locate the active commit-msg hook.")}
         folder, names = active
         target = folder / "commit-msg"
         if "commit-msg" not in names:
-            detail = f"请检查 {target} 的执行权限。" if target.is_file() else f"未发现 {target}，可运行 init 或手动接入。"
+            detail = tr("Check execute permissions for {0}.").format(target) if target.is_file() else tr("Missing {0}. Run init or install manually.").format(target)
             return {"status": "inactive", "detail": detail}
         text = _hook_text(target)
         template = _template("commit-msg")
         if text == template:
-            return {"status": "active", "detail": f"生效的 Git 钩子已接入 · {target}"}
+            return {"status": "active", "detail": tr("Active Git hook · {0}").format(target)}
         if _framework_message_hook(text):
             shared = root / ".githooks" / "commit-msg"
             framework = root / ".pre-commit-config.yaml"
             if onboarding.framework_commit_message(framework) and os.access(shared, os.X_OK) and _hook_text(shared) == template:
-                return {"status": "active", "detail": f"pre-commit 框架已接入提交标题校验 · {target}"}
-            return {"status": "inactive", "detail": "请核对 .pre-commit-config.yaml 的 commit-msg 条目及 .githooks/commit-msg 的执行权限。"}
-        return {"status": "unknown", "detail": f"请核对现有 {target} 是否执行提交标题校验。"}
+                return {"status": "active", "detail": tr("Commit title check configured in pre-commit · {0}").format(target)}
+            return {"status": "inactive", "detail": tr("Check pre-commit commit-msg settings and .githooks/commit-msg permissions.")}
+        return {"status": "unknown", "detail": tr("Confirm {0} checks commit titles.").format(target)}
     except OSError:
-        return {"status": "unknown", "detail": "无法读取 Git 的 commit-msg 钩子或其配置。"}
+        return {"status": "unknown", "detail": tr("Cannot read commit-msg hook or configuration.")}
 
 
 def _agent_notes(hooks: list[dict]) -> list[dict[str, str]]:
@@ -158,24 +159,24 @@ def _agent_notes(hooks: list[dict]) -> list[dict[str, str]]:
     for agent in agents.AGENTS:
         for row in hooks:
             if row["agent"] == agent and row["event"] == "Stop" and row["present"] is None:
-                scope = "用户" if row["scope"] == "user" else "项目"
-                found.append(_item("warning", f"无法确认 {agent} 的{scope}级钩子", "请检查钩子文件的读取权限和 JSON 格式。"))
+                scope = tr("user") if row["scope"] == "user" else tr("project")
+                found.append(_item("warning", tr("Cannot verify {0} hooks at {1} scope").format(agent, scope), tr("Check hook file permissions and JSON syntax.")))
         present = [row for row in hooks if row["agent"] == agent and row["present"]]
         stops = [row for row in present if row["event"] == "Stop"]
         if not stops:
             continue
         configured = {row["event"] for row in present}
         if "UserPromptSubmit" not in configured:
-            found.append(_item("warning", f"{agent} 缺 UserPromptSubmit 钩子", "收工检查会检查所有未提交的改动，可重新运行 init 或 install-hooks 补上。"))
+            found.append(_item("warning", tr("{0} lacks a UserPromptSubmit hook").format(agent), tr("Stop will check all uncommitted changes. Run init or install-hooks.")))
         if "SessionStart" not in configured:
-            found.append(_item("warning", f"{agent} 缺 SessionStart 钩子", "开工时无法看到规则摘要，可重新运行 init 或 install-hooks 补上。"))
+            found.append(_item("warning", tr("{0} lacks a SessionStart hook").format(agent), tr("Run init or install-hooks to show rules on startup.")))
         if len(stops) > 1:
-            found.append(_item("warning", f"{agent} 的项目级和用户级钩子都在，收工时会各运行一次，留一个就够"))
+            found.append(_item("warning", tr("{0} has project and user hooks. Keep one to avoid duplicate checks.").format(agent)))
     if all(row["present"] is False for row in hooks if row["event"] == "Stop"):
-        found.append(_item("warning", "没有任何钩子", "Agent 收工时不会自动检查，可用 init 接入本仓，或用 install-hooks 接入所有仓。"))
+        found.append(_item("warning", tr("No hooks configured"), tr("Use init for project checks or install-hooks for user-level checks.")))
     if any(row["bare"] for row in hooks) and not agents.bare_command_findable():
-        found.append(_item("warning", "钩子通过 PATH 查找 `vibe-engine`，桌面应用可能找不到它。若钩子实际运行正常，无需处理。",
-                           "若报找不到命令，可让应用的 PATH 包含安装目录，或改用用户级钩子。`vibe-engine install-hooks` 会安装使用绝对路径的用户级钩子，不会改写项目级钩子；同一 Agent 请只启用一套。"))
+        found.append(_item("warning", tr("Hooks use PATH to locate vibe-engine. Desktop apps may have a different PATH."),
+                           tr("If the command is missing, add its directory to PATH or use vibe-engine install-hooks for absolute paths. Keep one scope per agent.")))
     return found
 
 
@@ -218,8 +219,7 @@ def _type_version_notes(root: Path, tools: list[dict[str, str]], has_baseline: b
         if name not in labels or not version or not isinstance(previous, str) or not previous or previous == version:
             continue
         notes.append(
-            f"{labels[name]} 版本已变化：基线记录为 {previous}，当前为 {version}。"
-            f"请核对诊断变化，确认是存量后运行 `vibe-engine baseline --rule {name}:`。"
+            tr("{0} changed from {1} to {2}. Review diagnostics before running vibe-engine baseline --rule {3}:.").format(labels[name], previous, version, name)
         )
     return notes
 
@@ -240,7 +240,7 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     if (expected is None or agents.CODEX in expected) and (task := codex_status.todo(codex)):
         codex_notes.append(_item("warning", task))
     if any(row["agent"] == agents.CODEX and row["event"] == "Stop" and row["present"] for row in active_hooks) and not seen[agents.CODEX]:
-        codex_notes.append(_item("warning", "本机保留的事件中没有 Codex 收工钩子的运行记录。"))
+        codex_notes.append(_item("warning", tr("No Codex stop events in local history.")))
     skills = skill_checks(config)
     warnings = [*missing_references(config), *feature_map_problems(config), *shared_warnings(config), *expired_freezes(config), *_stale_skill_notes(skills)]
     tasks = onboarding.tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")))
@@ -255,17 +255,17 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     has_stop = any(row["event"] == "Stop" and row["present"] for row in active_hooks)
     unknown_stop = any(row["event"] == "Stop" and row["present"] is None for row in active_hooks)
     hook_status = "skipped" if expected == () else "configured" if has_stop else "unknown" if unknown_stop else "missing"
-    items = [*(_item("serious", f"缺失必需工具 · {tool['name']}", tool["detail"]) for tool in missing)]
+    items = [*(_item("serious", tr("Required tool missing · {0}").format(tool['name']), tool["detail"]) for tool in missing)]
     if commit["status"] != "active":
-        items.append(_item("serious" if commit["status"] == "inactive" else "warning", "本地提交关卡", commit["detail"], commit["command"]))
+        items.append(_item("serious" if commit["status"] == "inactive" else "warning", tr("Local commit gate"), commit["detail"], commit["command"]))
     if commit_msg and commit_msg["status"] != "active":
-        items.append(_item("warning", "提交标题校验", commit_msg["detail"]))
+        items.append(_item("warning", tr("Commit titles"), commit_msg["detail"]))
     if ci["status"] == "unknown":
-        items.append(_item("warning", "CI 接入待确认", ci["detail"]))
+        items.append(_item("warning", tr("Check CI integration"), ci["detail"]))
     if workflow["mode"] != "off" and not workflow["pre_push"]:
-        items.append(_item("warning", "Git 推送关卡未确认", "运行 init 或将检查接入当前使用的 pre-push。"))
+        items.append(_item("warning", tr("Git push gate unconfirmed"), tr("Run init or update the active pre-push hook.")))
     items.extend([*agent_notes, *codex_notes, *(_item("warning", warning) for warning in warnings)])
-    items.extend(_item("info" if "（可选）" in task.text else "warning", task.text, command=task.command) for task in tasks)
+    items.extend(_item("info" if task.optional else "warning", task.text, command=task.command) for task in tasks)
     return {
         "status": "broken" if missing or commit["status"] == "inactive" else "attention" if any(item["level"] != "info" for item in items) else "ok",
         "engine": {"version": __version__, "python": f"{sys.version_info.major}.{sys.version_info.minor}"},
@@ -273,7 +273,7 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
         "codex": codex, "codex_notes": codex_notes, "agent_notes": agent_notes,
         "tools": tools, "hooks": hooks, "skills": skills, "last_hook": seen,
         "gates": {
-            "hook": {"status": hook_status, "detail": "按 Agent 显示配置及本机运行记录。"},
+            "hook": {"status": hook_status, "detail": tr("Agent configuration and local execution history.")},
             "commit": {key: _redact_home(value) if key == "detail" else value for key, value in commit.items()},
             **({"commit_msg": {**commit_msg, "detail": _redact_home(commit_msg["detail"])}} if commit_msg else {}),
             "ci": ci,
@@ -290,15 +290,15 @@ def health(config: Config, counts: dict[str, int], recorded: list[dict]) -> dict
 
 
 def _agent_lines(hooks: list[dict], notes: list[dict[str, str]]) -> list[str]:
-    lines = ["🪝 Agent 钩子 · 收工时自动检查"]
+    lines = [tr("Agent hooks · checks at stop")]
     for agent in agents.AGENTS:
         stops = [row for row in hooks if row["agent"] == agent and row["event"] == "Stop"]
         scopes = {row["scope"] for row in stops if row["present"]}
-        where = [label for scope, label in (("project", "项目"), ("user", "用户")) if scope in scopes]
+        where = [label for scope, label in (("project", tr("project")), ("user", tr("user"))) if scope in scopes]
         if not where and any(row["present"] is None for row in stops):
-            lines.append(f"  未知  {agent}：无法确认是否接入")
+            lines.append(tr("  Unknown  {0}: cannot verify setup").format(agent))
         else:
-            lines.append(_line(bool(where), f"{agent}：" + ("、".join(where) + "级已接入" if where else "没有接入")))
+            lines.append(_line(bool(where), f"{agent}：" + ("、".join(where) + tr(" scope active") if where else tr("not configured"))))
     return [*lines, *("        " + _item_text(item) for item in notes)]
 
 
@@ -317,7 +317,7 @@ PATH_REFERENCE = re.compile(r"[\w.@-]+(?:/[\w.@-]+)+\.(?:py|ts|tsx|js|jsx|mjs|sh
 
 def expired_freezes(config: Config) -> list[str]:
     now = freeze.today()
-    return [f"冻结已到期，可以删除：{', '.join(item.paths)}（{item.until}）" for item in config.frozen if not item.active(now)]
+    return [tr("Expired freeze: {0} ({1})").format(', '.join(item.paths), item.until) for item in config.frozen if not item.active(now)]
 
 
 def missing_references(config: Config) -> list[str]:
@@ -328,7 +328,7 @@ def missing_references(config: Config) -> list[str]:
     for rule, text in advice:
         for reference in PATH_REFERENCE.findall(_WEB_URL.sub(" ", text)):
             if not (config.root / reference).exists():
-                found.append(f"{rule} 的“改用”写了 {reference}，仓里没有这个文件")
+                found.append(tr("Guidance for {0} references missing file {1}").format(rule, reference))
     return found
 
 
@@ -342,21 +342,21 @@ def feature_map_problems(config: Config) -> list[str]:
     verified = [command for command in config.commands if command.verify]
     path = config.root / FEATURE_MAP
     if not path.is_file():
-        return [f"有 {len(verified)} 条验证命令，但没有 {FEATURE_MAP}：运行 `vibe-engine init` 生成模板"] if verified else []
+        return [tr("{0} verification commands but no {1}. Run vibe-engine init for a template.").format(len(verified), FEATURE_MAP)] if verified else []
     text = re.sub(r"^## 示例.*?(?=^## |\Z)", "", path.read_text(encoding="utf-8"), flags=re.MULTILINE | re.DOTALL)
     named = set(MAP_COMMAND.findall(text))
     known = {command.name for command in config.commands}
-    found = [f"{FEATURE_MAP} 写的验证命令 {name} 在 engine.toml 里不存在" for name in sorted(named - known)]
-    found += [f"验证命令 {command.name} 没有出现在 {FEATURE_MAP} 里：每个功能要写一节，并写上“验证命令：`{command.name}`”" for command in verified if command.name not in named]
+    found = [tr("{0} references unknown verification command {1}").format(FEATURE_MAP, name) for name in sorted(named - known)]
+    found += [tr("Verification {0} missing in {1}. Add a feature section for {2}.").format(command.name, FEATURE_MAP, command.name) for command in verified if command.name not in named]
     for entry in MAP_ENTRY.findall(text):
         if FILE_LIKE.match(entry) and not (config.root / entry).exists():
-            found.append(f"{FEATURE_MAP} 写的入口文件 {entry} 不存在")
+            found.append(tr("Entry point {1} listed in {0} is missing").format(FEATURE_MAP, entry))
     return found
 
 
 def _stale_skill_notes(skills: list[dict]) -> list[str]:
     return [
-        f"{item['path']} 和当前版本的模板不一致：重新运行 `vibe-engine init` 更新（手改的内容会被覆盖）"
+        tr("{0} differs from the current template. Run vibe-engine init to overwrite local edits.").format(item['path'])
         for item in skills if item["status"] == "stale"
     ]
 
@@ -374,7 +374,7 @@ def shared_warnings(config: Config) -> list[str]:
         try:
             path.resolve().relative_to(config.root.resolve())
         except ValueError:
-            found.append(f"共享规则 {ref} 在仓库之外：CI 和别的贡献者的机器上看不到它，CI 会因找不到文件而失败；放进仓库或改用内置清单")
+            found.append(tr("Shared rules {0} are outside this repository. Move them inside or use a preset for CI.").format(ref))
     return found
 
 
@@ -395,7 +395,7 @@ def tool_checks(config: Config, counts: dict[str, int]) -> list[dict[str, str]]:
         installed = bool(version or location)
         detail = f"{name} {version or ''}".strip() + (f"（{location}）" if location else "")
         if not installed:
-            detail = f"{name}：{'需要' if needs[name] else '没有文件需要'}，安装方式 `pip install {package}`"
+            detail = tr("{0}: {1}. Install with pip install {2}").format(name, tr('required') if needs[name] else tr('not needed'), package)
         status = "ready" if installed else ("missing" if needs[name] else "unused")
         found.append({"name": name, "status": status, "detail": _redact_home(detail), "version": version or "", "where": _redact_home(str(location)) if location else ""})
     checkers = (("mypy", "Mypy", config.mypy.enabled, mypy), ("tsc", "TypeScript", config.tsc.enabled, tsc))
@@ -405,15 +405,15 @@ def tool_checks(config: Config, counts: dict[str, int]) -> list[dict[str, str]]:
         version = checker.version(config)
         invocation = shlex.join(checker.command(config))
         detail = (f"{label} {version}（{invocation}）" if version else
-                  f"{label} 缺失或无法运行（{invocation}）。请在项目环境安装 {label}，或设置 [{name}].command。")
+                  tr("{0} unavailable ({1}). Install {2} or set [{3}].command.").format(label, invocation, label, name))
         found.append({"name": name, "status": "ready" if version else "missing", "detail": _redact_home(detail),
                       "version": version or "", "where": _redact_home(invocation)})
     return found
 
 
 def _tool_lines(tools: list[dict[str, str]]) -> list[str]:
-    status = {"ready": "正常", "missing": "缺失", "unused": "无需"}
-    lines = ["🛠 工具", "  工具        状态  版本 / 路径或说明"]
+    status = {"ready": tr("Ready"), "missing": tr("Missing"), "unused": tr("Unused")}
+    lines = [tr("Tools"), tr("  Tool        Status  Version / path or notes")]
     for item in tools:
         name = "Mypy" if item["name"] == "mypy" else item["name"]
         detail = item["detail"].removeprefix(name).lstrip(" ：")
@@ -424,17 +424,17 @@ def _tool_lines(tools: list[dict[str, str]]) -> list[str]:
 def _codex_lines(codex: dict, notes: list[dict[str, str]]) -> list[str]:
     lines = []
     if codex["hooks"]:
-        flag = {True: "启用", False: "停用", None: "无法确认"}.get(codex["enabled"], "无法确认")
-        labels = {"trusted": "已信任", "untrusted": "未信任", "unknown": "无法确认", "unreviewed": "未审查", "disabled": "已停用", "mismatch": "定义不匹配或版本不兼容"}
+        flag = {True: tr("Enabled"), False: tr("Disabled"), None: tr("Unknown")}.get(codex["enabled"], tr("Unknown"))
+        labels = {"trusted": tr("Trusted"), "untrusted": tr("Untrusted"), "unknown": tr("Unknown"), "unreviewed": tr("Unreviewed"), "disabled": tr("Inactive"), "mismatch": tr("Definition or version mismatch")}
         lines += [
-            f"  钩子功能：{flag}；项目信任：{labels[codex['project']]}",
-            "  范围      事件              审查状态",
+            tr("  Hooks: {0}. Project trust: {1}").format(flag, labels[codex['project']]),
+            tr("  Scope     Event              Review"),
         ]
         for row in codex["hooks"]:
-            scope = {"project": "项目", "user": "用户"}.get(row["scope"], "未知")
+            scope = {"project": tr("project"), "user": tr("user")}.get(row["scope"], tr("Unknown scope"))
             lines.append(f"  {scope}      {row['event']:<18}{labels[row['status']]}")
     lines.extend(f"  - {_item_text(item)}" for item in notes)
-    return ["Codex 钩子审查", *lines] if lines else []
+    return [tr("Codex hook review"), *lines] if lines else []
 
 
 def report(config: Config, *, data: dict | None = None) -> tuple[list[str], bool]:
@@ -442,38 +442,38 @@ def report(config: Config, *, data: dict | None = None) -> tuple[list[str], bool
         data = diagnose(config)
     ok = data["status"] != "broken"
     missing = any(tool["status"] == "missing" for tool in data["tools"])
-    summary = "❌ 工具环境不完整：缺失的必需工具会导致检查失败" if missing else "✅ 工具环境完整"
+    summary = tr("Required tools missing. Checks may fail.") if missing else tr("All required tools available")
     stored = data["baseline"]
-    baseline_text = f"{stored['count']} 处存量违规" if stored["present"] else "还没有，运行 `vibe-engine baseline` 记录存量"
+    baseline_text = tr("{0} existing findings").format(stored['count']) if stored["present"] else tr("No baseline. Run vibe-engine baseline.")
     engine = data["engine"]
     lines = [
         f"vibe-engine {engine['version']} · Python {engine['python']}",
-        f"仓库：{config.root}",
-        "语言和文件数：" + "，".join(f"{name} {count}" for name, count in data["languages"].items()),
+        tr("Project: {0}").format(config.root),
+        tr("Files by language: ") + tr(", ").join(f"{name} {count}" for name, count in data["languages"].items()),
         summary,
         "", *_tool_lines(data["tools"]),
         "", *_agent_lines(data["hooks"], data["agent_notes"]),
     ]
     if codex := _codex_lines(data["codex"], data["codex_notes"]):
         lines += ["", *codex]
-    lines += ["", f"📦 基线：{baseline_text}", "", "三道关卡"]
-    statuses = {"active": "已接入", "inactive": "需要处理", "configured": "已配置", "missing": "未配置",
-                "unknown": "无法确认", "skipped": "已跳过"}
-    for key, label in (("hook", "Agent 收工"), ("commit", "本地提交"), ("ci", "CI")):
+    lines += ["", tr("Baseline: {0}").format(baseline_text), "", tr("Check gates")]
+    statuses = {"active": tr("Active"), "inactive": tr("Needs attention"), "configured": tr("Configured gate"), "missing": tr("Not configured"),
+                "unknown": tr("Unknown"), "skipped": tr("Skipped")}
+    for key, label in (("hook", tr("Agent stop")), ("commit", tr("Local commit")), ("ci", "CI")):
         gate = data["gates"][key]
         lines.append(f"  {label} · {statuses[gate['status']]} · {gate['detail']}")
     if commit_msg := data["gates"].get("commit_msg"):
-        lines.append(f"  提交标题校验 · {statuses[commit_msg['status']]} · {commit_msg['detail']}")
+        lines.append(tr("  Commit title check · {0} · {1}").format(statuses[commit_msg['status']], commit_msg['detail']))
     workflow = data["git_workflow"]
     if workflow["mode"] != "off":
-        edit = "已配置" if workflow["claude_edit"] else "未配置"
-        push = "已接入" if workflow["pre_push"] else "未确认"
-        lines.append(f"Git 工作流 · {workflow['mode']} · {workflow['remote']}/{workflow['base']} · Claude 写入前 {edit} · pre-push {push}")
-        lines.append("  编辑前检查覆盖 Claude 文件编辑工具。Codex、外部终端与其他写入工具以推送关卡兜底。")
+        edit = tr("Configured gate") if workflow["claude_edit"] else tr("Not configured")
+        push = tr("Active") if workflow["pre_push"] else tr("Unconfirmed")
+        lines.append(tr("Git workflow · {0} · {1}/{2} · Claude pre-edit {3} · pre-push {4}").format(workflow['mode'], workflow['remote'], workflow['base'], edit, push))
+        lines.append(tr("  Pre-edit checks cover Claude file edits. Other tools rely on the push gate."))
     if data["warnings"]:
-        lines += ["", "⚠️ 配置提醒", *(f"  - {warning}" for warning in data["warnings"])]
+        lines += ["", tr("Configuration warnings"), *(f"  - {warning}" for warning in data["warnings"])]
     if data["tasks"] or data["gates"]["commit"]["command"]:
-        lines += ["", "下一步", *(f"  - {task}" for task in data["tasks"])]
+        lines += ["", tr("Next steps"), *(f"  - {task}" for task in data["tasks"])]
         if command := data["gates"]["commit"]["command"]:
-            lines.append(f"  - 启用本地提交关卡：{command}")
+            lines.append(tr("  - Enable local commit gate: {0}").format(command))
     return lines, ok

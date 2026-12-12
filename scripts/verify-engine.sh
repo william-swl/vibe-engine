@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export VIBE_ENGINE_UI_LANG=zh
 
 HERE="$(pwd)"
 CE="$(command -v "${VIBE_ENGINE:-vibe-engine}")"

@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ..messages import tr
 from .. import engine_dir
 from ..config import Config
 from ..model import Fix, Violation
@@ -45,14 +46,14 @@ def _check(config: Config, sources: dict[str, list[str]], paths: list[str]) -> t
     try:
         finished = subprocess.run([*command, "--", *paths], cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
     except OSError as error:
-        return [], f"ruff 无法启动：{error}"
+        return [], tr("Cannot start ruff: {0}").format(error)
     try:
         items = json.loads(finished.stdout) if finished.stdout.strip() else []
     except json.JSONDecodeError:
         items = None
     if finished.returncode != 0 or items is None:
         detail = (finished.stderr.strip() or finished.stdout.strip())[-2000:]
-        return [], f"ruff 运行失败：{detail}"
+        return [], tr("ruff failed: {0}").format(detail)
     return _violations(config.root.resolve(), sources, items), None
 
 

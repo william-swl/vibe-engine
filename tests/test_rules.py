@@ -5,6 +5,7 @@ import ast
 import pytest
 from conftest import NO_RUFF, Repo
 
+from vibe_engine.messages import tr
 from vibe_engine.checks import banned, comments
 from vibe_engine.config import ConfigError, load_config
 from vibe_engine.model import Violation
@@ -191,7 +192,7 @@ def test_docstring_modes(repo: Repo, mode: str, rows: list[int]) -> None:
     ],
 )
 def test_comment_message_matches_what_the_comment_is_doing(comment: str, message: str) -> None:
-    assert comments.comment_message(comment) == message
+    assert comments.comment_message(comment) == tr(message)
 
 
 def test_rule_messages_carry_the_reason_and_the_replacement(repo: Repo) -> None:

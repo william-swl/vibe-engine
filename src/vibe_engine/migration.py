@@ -10,19 +10,20 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .messages import tr
 from . import migration_ci, migration_npm, migration_pip
 from .config import ConfigError
 from .migration_io import SECRET, publish, run, snapshot
 
 
 def register(commands: argparse._SubParsersAction, shared: argparse.ArgumentParser) -> argparse._SubParsersAction:
-    deps = commands.add_parser('deps', help='依赖管理')
+    deps = commands.add_parser('deps', help=tr("Dependency management"))
     operations = deps.add_subparsers(dest='operation', required=True)
-    parser = operations.add_parser('migrate', parents=[shared], help='预览或应用依赖根迁移')
-    parser.add_argument('--to', choices=['pnpm', 'uv'], help='同一根有两类依赖时选择目标')
-    parser.add_argument('--apply', action='store_true', help='在隔离副本中验证，成功后更新文件')
-    parser.add_argument('--expect', help='仅在源文件匹配预览指纹时应用')
-    parser.add_argument('--verify', action='append', default=[], metavar='COMMAND', help='追加在隔离目录运行的验证命令，可重复')
+    parser = operations.add_parser('migrate', parents=[shared], help=tr("Preview or apply a dependency migration"))
+    parser.add_argument('--to', choices=['pnpm', 'uv'], help=tr("Select the target for mixed dependency roots"))
+    parser.add_argument('--apply', action='store_true', help=tr("Validate in isolation and apply passing changes"))
+    parser.add_argument('--expect', help=tr("Require this preview fingerprint"))
+    parser.add_argument('--verify', action='append', default=[], metavar='COMMAND', help=tr("Extra isolated verification command (repeatable)"))
     parser.set_defaults(handler=migrate)
     return operations
 
@@ -36,7 +37,7 @@ def target(root: Path, requested: str | None) -> str:
     if requested in found:
         return str(requested)
     if requested or len(found) != 1:
-        raise ConfigError('请用 --root 指定依赖根；混合根用 --to pnpm 或 --to uv 选择来源。')
+        raise ConfigError(tr("Use --root for the dependency root and --to pnpm or --to uv for mixed projects."))
     return found[0]
 
 
@@ -48,7 +49,7 @@ def entrypoints(root: Path, files: list[str], tool: str) -> None:
             continue
         for number, line in enumerate(path.read_bytes().splitlines(), 1):
             if re.search(pattern, line):
-                print(f'需审查的脚本、CI 或缓存入口 {name}:{number}')
+                print(tr("Review script, CI or cache entry {0}:{1}").format(name, number))
 
 
 def _outputs(stage: Path, changes: list[str], *, verified: bool = False) -> dict[str, bytes | None]:
@@ -57,15 +58,15 @@ def _outputs(stage: Path, changes: list[str], *, verified: bool = False) -> dict
         if item.startswith('-'):
             path = stage / item[1:]
             if verified and (path.exists() or path.is_symlink()):
-                raise ConfigError(f'验证重新生成了待删除的 {item[1:]}，请检查构建脚本。')
+                raise ConfigError(tr("Validation recreated {0}. Review build scripts.").format(item[1:]))
             result[item[1:]] = None
             continue
         path = stage / item
         if path.is_symlink() or not path.is_file():
-            raise ConfigError(f'生成文件 {item} 缺失或不是普通文件。')
+            raise ConfigError(tr("Generated file {0} missing or not a regular file.").format(item))
         data = path.read_bytes()
         if SECRET.search(data.decode()):
-            raise ConfigError(f'生成文件 {item} 含凭据，已停止应用。')
+            raise ConfigError(tr("Credentials found in generated file {0}. Stopped.").format(item))
         result[item] = data
     return result
 
@@ -87,22 +88,22 @@ def _migrate(args: argparse.Namespace, root: Path, tmp: Path) -> int:
     original = snapshot(root, base)
     lock = 'pnpm-lock.yaml' if tool == 'pnpm' else 'uv.lock'
     if lock in original and (tool == 'uv' or 'package-lock.json' not in original):
-        print(f'{root} 已有 {lock}。')
+        print(tr("{0} already has {1}.").format(root, lock))
         return 0
     migration_ci.boundaries(root, tool)
     changes = module.inspect(base)
     version_text = run(tmp, [tool, '--version'], f'{tool} --version', report=False)
     version = version_text.removeprefix('uv ').split()[0]
     if not re.fullmatch(r'\d+\.\d+\.\d+[\w.+-]*', version):
-        raise ConfigError(f'无法确定 {tool} 版本。')
+        raise ConfigError(tr("Cannot determine {0} version.").format(tool))
     ci = migration_ci.edits(base, version, workspace='pnpm-workspace.yaml' in changes) if tool == 'pnpm' else {}
     scripts = migration_ci.original_ci_scripts(base) if tool == 'pnpm' else []
     changes = list(dict.fromkeys([*ci, *changes]))
     digest = hashlib.sha256(json.dumps([str(root), original, tool, version, args.verify]).encode()).hexdigest()
-    print(f'{root}  {"npm" if tool == "pnpm" else "pip"} → {tool} {version}\n文件变更 {", ".join(changes)}\n预览指纹 --expect {digest}')
+    print(tr("{0}  {1} → {2} {3}\nFile changes {4}\nPreview fingerprint --expect {5}").format(root, "npm" if tool == "pnpm" else "pip", tool, version, ", ".join(changes), digest))
     entrypoints(base, list(original), tool)
     if args.expect and args.expect != digest:
-        raise ConfigError('源文件或迁移参数与预览指纹不一致，请重新预览。')
+        raise ConfigError(tr("Inputs changed since preview. Preview again."))
     if args.apply:
         generated = tmp / 'generate' / root.name
         clean = tmp / 'verify' / root.name
@@ -117,15 +118,15 @@ def _migrate(args: argparse.Namespace, root: Path, tmp: Path) -> int:
         for directory, script in scripts:
             cwd = clean / directory
             if cwd.resolve() != cwd or not cwd.is_dir():
-                raise ConfigError(f'验证目录 {directory} 已变化。')
+                raise ConfigError(tr("Validation directory changed: {0}.").format(directory))
             run(cwd, ['pnpm', 'run', script], f'{directory}: pnpm run {script}')
         for command in args.verify:
-            run(clean, shlex.split(command), '自定义验证')
+            run(clean, shlex.split(command), tr("Custom validation"))
         if _outputs(clean, changes, verified=True) != outputs:
-            raise ConfigError('验证修改了待应用的文件，请检查构建脚本。')
+            raise ConfigError(tr("Validation modified pending files. Review build scripts."))
         migration_ci.boundaries(root, tool)
         publish(root, original, outputs)
-        print(f'已通过验证并应用到 {root}')
+        print(tr("Validated and applied to {0}").format(root))
     return 0
 
 
@@ -136,7 +137,7 @@ def migrate(args: argparse.Namespace) -> int:
             return _migrate(args, root, Path(directory).resolve())
     except (ConfigError, OSError, ValueError, IndexError, TypeError, AttributeError, KeyError) as error:
         if isinstance(error, ConfigError):
-            print(f'迁移中止：{error}', file=sys.stderr)
+            print(tr("Migration stopped: {0}").format(error), file=sys.stderr)
         else:
-            print(f'迁移中止：{type(error).__name__}，请核对文件格式、权限和工具版本。', file=sys.stderr)
+            print(tr("Migration stopped: {0}. Check formats, permissions and tool versions.").format(type(error).__name__), file=sys.stderr)
         return 2

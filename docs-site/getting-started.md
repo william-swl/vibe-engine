@@ -60,7 +60,7 @@ vibe-engine init
 
 在 Git 仓库任意目录运行 `vibe-engine ignore`，可查看仍出现在未跟踪文件里的缓存、依赖目录和 `.env`、`.env.local` 等文件。每条建议都附一条实际命中的路径。输入 `y` 将建议一次写入仓库根目录的 `.gitignore`。在非交互环境中，命令默认预览，可用 `vibe-engine ignore --apply` 显式导入。
 
-英文为命令的默认语言。可加 `--lang zh` 临时切换中文，或用 `git config --local vibe-engine.language zh` 保存当前仓库的语言偏好。
+英文为命令的默认语言。可加 `--ui-lang zh` 临时切换中文，或用 `git config --local vibe-engine.language zh` 保存当前仓库的语言偏好。
 
 ### 在 GitHub Actions 接入 CI
 

@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .messages import tr
 from . import agents
 from .config import BASELINE_NAME, CONFIG_NAME, ConfigError
 from .files import git, write_atomic
@@ -119,14 +120,14 @@ def snapshot(path: Path | None) -> Snapshot | None:
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(mode):
-        raise ConfigError(f"不是普通文件，请手动检查：{path}")
+        raise ConfigError(tr("Expected a regular file. Inspect {0} manually.").format(path))
     return Snapshot(path.read_bytes().decode("utf-8", errors="surrogateescape"), stat.S_IMODE(mode))
 
 
 def _checked_path(base: Path, key: str) -> Path:
     target = base / key
     if target.resolve() != target or target.is_symlink():
-        raise ConfigError(f"路径包含符号链接，请手动检查：{target}")
+        raise ConfigError(tr("Path contains a symlink. Inspect {0} manually.").format(target))
     return target
 
 
@@ -147,7 +148,7 @@ def _git_dir(root: Path, option: str) -> Path | None:
 def worktrees(root: Path) -> list[Path]:
     result = git(root, "worktree", "list", "--porcelain", "-z")
     if result.returncode:
-        raise ConfigError("无法读取 Git 工作树列表：" + result.stderr.strip())
+        raise ConfigError(tr("Cannot list Git worktrees:") + result.stderr.strip())
     return [Path(value.removeprefix("worktree ")).resolve()
             for record in result.stdout.split("\0\0")
             if (value := record.partition("\0")[0]).startswith("worktree ")]
@@ -158,7 +159,7 @@ def local_hooks_path(root: Path) -> str | None:
     if result.returncode == 1:
         return None
     if result.returncode:
-        raise ConfigError("无法读取本地 Git 钩子配置：" + result.stderr.strip())
+        raise ConfigError(tr("Cannot read local Git hook settings:") + result.stderr.strip())
     return result.stdout
 
 
@@ -176,14 +177,14 @@ def git_locked(root: Path) -> Iterator[SharedHooks | None]:
     with locked(common):
         own_dir = _git_dir(root, "--absolute-git-dir")
         if own_dir is None:
-            raise ConfigError("无法查找当前 Git 工作树目录。")
+            raise ConfigError(tr("Cannot locate the current Git worktree."))
         yield SharedHooks.load(common, own_dir.relative_to(common).as_posix())
 
 
 @contextmanager
 def locked(root: Path, *, deadline: float = 0) -> Iterator[None]:
     if not root.is_dir():
-        raise ConfigError(f"找不到项目目录：{root}")
+        raise ConfigError(tr("Project directory not found: {0}").format(root))
     handle = os.open(root, os.O_RDONLY)
     try:
         while True:
@@ -193,7 +194,7 @@ def locked(root: Path, *, deadline: float = 0) -> Iterator[None]:
             except BlockingIOError as exc:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise ConfigError("另一个项目操作正在进行，请稍后重试。") from exc
+                    raise ConfigError(tr("Another project operation is in progress. Retry later.")) from exc
                 time.sleep(min(0.05, remaining))
         yield
     finally:
@@ -243,7 +244,7 @@ class SharedHooks:
                                       _read_snapshot(row["after"]))
             return cls(common, checkout, data["owns_path"], users, changes)
         except (AttributeError, KeyError, TypeError, ValueError) as error:
-            raise ConfigError(f"无法读取 Git 钩子安装记录 {common / SHARED_STATE}。") from error
+            raise ConfigError(tr("Cannot read Git hook installation record {0}.").format(common / SHARED_STATE)) from error
 
     def save(self) -> None:
         path = _checked_path(self.common, SHARED_STATE)
@@ -311,7 +312,7 @@ class InstallState:
                 raise ValueError
             return cls(root, changes, folders, data["hooks_path"])
         except (AttributeError, KeyError, TypeError, ValueError) as error:
-            raise ConfigError(f"无法读取 {STATE}，请检查记录后重试。") from error
+            raise ConfigError(tr("Cannot read {0}. Check the record and retry.").format(STATE)) from error
 
     def save(self) -> None:
         data = {"version": 1, "hooks_path": self.hooks_path, "folders": sorted(self.folders),

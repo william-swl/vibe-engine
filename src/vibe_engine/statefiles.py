@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from .messages import tr
 from .files import write_atomic
 
 MAX_AGE = 7 * 24 * 60 * 60
@@ -20,7 +21,7 @@ def _directory() -> Path:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = folder.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise PermissionError(f"无法使用非私有的 hook 状态目录：{folder}")
+        raise PermissionError(tr("Cannot use non-private hook state directory: {0}").format(folder))
     return folder
 
 

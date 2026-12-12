@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
+from .messages import tr
 from . import engine_dir, touch
 from .config import BASELINE_NAME, Command, Config
 from .files import all_files, write_atomic
@@ -76,7 +77,7 @@ def digest(config: Config, command: Command) -> str:
 
 
 def no_coverage(command: Command) -> str:
-    return f"验证 {command.name} 的 files 没有匹配到文件：{', '.join(command.files)}。请核对相对于仓库根目录的路径或 glob。"
+    return tr("No files matched for verification {0}: {1}. Check repository-relative paths or globs.").format(command.name, ', '.join(command.files))
 
 
 def _target(root: Path, name: str) -> Path:
@@ -85,7 +86,7 @@ def _target(root: Path, name: str) -> Path:
     return root / EVIDENCE_DIR / f"{safe}-{short}.json"
 
 
-CHANGED_DURING_RUN = "验证期间覆盖的文件变了，这次运行不算数：等文件不再变化后重新运行。会自己改这些文件的命令不能当验证命令。"
+CHANGED_DURING_RUN = "Covered files changed during verification. Retry when stable. Verification commands must leave covered files unchanged."
 
 
 def write(
@@ -166,7 +167,7 @@ def settle(
     after = digest(config, command)
     if passed:
         if after != before:
-            return CHANGED_DURING_RUN
+            return tr(CHANGED_DURING_RUN)
         if not before:
             return no_coverage(command)
         if record_evidence:

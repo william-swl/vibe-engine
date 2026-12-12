@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
+from .messages import tr
 from . import agents, baseline, detect, init_toml, loosening, onboarding
 from .checks import mypy, tsc
 from .checks.ruff import selector_covers
@@ -29,21 +30,21 @@ PYTHON_TEST = "preset:python-test-integrity"
 JS_TEST = "preset:js-test-integrity"
 SHARED_TEST = "preset:test-integrity"
 COMMAND_OPTIONS = ("pytest", "eslint", "typecheck", "test")
-GIT_MODES = {"off": "关闭", "local": "本地合入", "pr": "GitHub PR（禁止直接推送基准分支）"}
-PLAN_MODES = {"off": "关闭", "local": "仅本地保存", "tracked": "纳入 Git"}
-RECEIPT_LABELS = {"changes": "有改动时", "always": "总是", "never": "从不"}
+GIT_MODES = {"off": "Off", "local": "Local merge", "pr": "GitHub PR (no direct pushes to base)"}
+PLAN_MODES = {"off": "Off", "local": "Local only", "tracked": "Track in Git"}
+RECEIPT_LABELS = {"changes": "When changed", "always": "Always", "never": "Never"}
 SHELL_OPTIONAL = "check-set-e-suppressed"
 RUFF_GROUPS = (
-    ("python-basics", "常见错误（未定义名称、可变默认参数、闭包变量）", DEFAULT_RUFF_SELECT),
-    ("python-exceptions", "异常处理（空 except、捕获过宽）", ("E722", "S110", "S112", "BLE001")),
-    ("python-debug", "遗留断点", ("T100",)),
-    ("pytest-assertions", "pytest 断言检查", onboarding.PYTEST_RULES),
-    ("python-annotations", "函数签名类型标注", onboarding.ANNOTATIONS),
-    ("python-async", "async 中的阻塞调用和丢失的任务引用", ("ASYNC210", "ASYNC230", "ASYNC251", "RUF006")),
-    ("python-request", "HTTP 请求缺少超时或关闭证书验证", ("S113", "S501")),
-    ("python-risky", "危险调用（动态求值、不安全 YAML、使用 Shell 启动子进程）", ("S506", "S602", "S307")),
-    ("python-modern", "简化代码与现代化写法", ("SIM", "UP")),
-    ("python-complexity", "函数复杂度", ("C901",)),
+    ("python-basics", "Common errors (undefined names, mutable defaults, closures)", DEFAULT_RUFF_SELECT),
+    ("python-exceptions", "Exception handling (empty or broad handlers)", ("E722", "S110", "S112", "BLE001")),
+    ("python-debug", "Leftover breakpoints", ("T100",)),
+    ("pytest-assertions", "pytest assertions", onboarding.PYTEST_RULES),
+    ("python-annotations", "Function signature annotations", onboarding.ANNOTATIONS),
+    ("python-async", "Blocking calls and unreferenced async tasks", ("ASYNC210", "ASYNC230", "ASYNC251", "RUF006")),
+    ("python-request", "HTTP requests without timeouts or certificate checks", ("S113", "S501")),
+    ("python-risky", "Unsafe evaluation, YAML or shell subprocess calls", ("S506", "S602", "S307")),
+    ("python-modern", "Simplification and modernization", ("SIM", "UP")),
+    ("python-complexity", "Function complexity", ("C901",)),
 )
 PRESETS = {
     "python-tests": PYTHON_TEST,
@@ -74,10 +75,10 @@ def _ruff_option(config: Config, key: str, label: str, codes: tuple[str, ...], r
     inherited = all(_covered(code, other_selectors) for code in codes)
     if config.ruff_select is None:
         if key == "python-basics":
-            return Option(key, "常见错误（沿用仓内 Ruff 配置）", config.ruff_enabled, locked=True)
-        label += "（加到仓内 Ruff 配置之上）"
+            return Option(key, tr("Common errors (existing Ruff settings)"), config.ruff_enabled, locked=True)
+        label += tr(" (extend project Ruff settings)")
     partial = config.ruff_enabled and not active and any(_covered(code, selectors) for code in codes)
-    return Option(key, label + ("（部分已启用）" if partial else ""), active, recommended, active and inherited)
+    return Option(key, label + (tr(" (partially enabled)") if partial else ""), active, recommended, active and inherited)
 
 
 def _has_async(root: Path, files: list[str]) -> bool:
@@ -89,30 +90,30 @@ def _has_async(root: Path, files: list[str]) -> bool:
 
 
 def _modes(group: str, label: str, modes: dict[str, str], current: str) -> list[Option]:
-    return [Option(f"{group}-{mode}", f"{label} · {name}", mode == current, group=group) for mode, name in modes.items()]
+    return [Option(f"{group}-{mode}", f"{label} · {tr(name)}", mode == current, group=group) for mode, name in modes.items()]
 
 
 def pages(
     config: Config, candidates: dict[str, detect.Candidate], fresh: bool, explicit_mypy: bool,
     agent_override: tuple[str, ...] | None = None, plan_directory: str = DevelopmentPlans().directory,
-    *, advanced: bool = False,
+    *, advanced: bool = False, preview: bool = False,
 ) -> list[tuple[str, list[Option]]]:
     found = discover(config)
-    docstring_labels = {"allow": "允许", "public": "仅允许公开接口", "ban": "全部禁止"}
+    docstring_labels = {"allow": tr("Allow"), "public": tr("Public APIs only"), "ban": tr("Ban all")}
     docs_present = any(path.lower().endswith(".md") for path in all_files(config.root))
     docs_paths = ", ".join(config.docs.paths)
-    result = [("通用约束", [
-        Option("commit_msg", "校验 Git 提交标题（Conventional Commits）", config.init_commit_msg is True),
-        Option("comment_ban", "禁止普通注释（comment_ban）", config.comment_ban),
-        Option("no_suppression", "禁止就地屏蔽检查（no_suppression）", config.no_suppression),
+    result = [(tr("General rules"), [
+        Option("commit_msg", tr("Check Git commit titles (Conventional Commits)"), config.init_commit_msg is True),
+        Option("comment_ban", tr("Ban ordinary comments (comment_ban)"), config.comment_ban),
+        Option("no_suppression", tr("Ban inline suppressions (no_suppression)"), config.no_suppression),
         *(Option(f"docstrings-{mode}", f"Docstring · {docstring_labels[mode]}", config.docstrings == mode, group="docstrings")
           for mode in DOCSTRING_MODES),
-        Option("cycles", "检查循环导入（Python 和 JS / TS）", config.import_cycles),
-        Option("docs", "检查仓内 Markdown 链接" + ("（已检测到 Markdown）" if docs_present else ""), config.docs.enabled),
-        Option("edit-docs", f"调整 Markdown 检查路径（{docs_paths}，启用后可改）", False),
+        Option("cycles", tr("Check circular imports (Python and JS/TS)"), config.import_cycles),
+        Option("docs", tr("Check Markdown links") + (tr(" (Markdown detected)") if docs_present else ""), config.docs.enabled),
+        Option("edit-docs", tr("Edit Markdown paths ({0})").format(docs_paths), False),
     ])]
     pytest = "pytest" in candidates
-    typed = explicit_mypy or config.mypy.enabled or (detect.has_mypy_config(config.root) and bool(mypy.version(config)))
+    typed = explicit_mypy or config.mypy.enabled or (detect.has_mypy_config(config.root) and not preview and bool(mypy.version(config)))
     python = found.get("python", [])
     if python or ("python" in config.languages and (python_stubs(config) or pytest)):
         recommends = {
@@ -122,21 +123,21 @@ def pages(
             "python-annotations": typed or config.comment_ban and config.docstrings == "public",
             "python-async": fresh and _has_async(config.root, python),
         }
-        options = [_ruff_option(config, key, label, codes, recommends.get(key, False)) for key, label, codes in RUFF_GROUPS]
+        options = [_ruff_option(config, key, tr(label), codes, recommends.get(key, False)) for key, label, codes in RUFF_GROUPS]
         options += [
-            Option("mypy", "Mypy 类型检查", config.mypy.enabled, typed, explicit_mypy or (not typed and not config.mypy.command)),
-            Option("python-tests", "测试完整性（pytest 的 skip 和 xfail）", _preset_active(config, PYTHON_TEST), pytest),
-            _command_option(config, candidates, "pytest", "纳入 pytest 测试命令"),
+            Option("mypy", tr("Mypy type checks"), config.mypy.enabled, typed, explicit_mypy or (not typed and not config.mypy.command)),
+            Option("python-tests", tr("Test integrity (pytest skip and xfail)"), _preset_active(config, PYTHON_TEST), pytest),
+            _command_option(config, candidates, "pytest", tr("Include pytest command")),
         ]
         result.append(("Python", options))
     if found.get("shell"):
         enabled = config.shellcheck_enabled
         level = SHELLCHECK_SEVERITIES.index(config.shellcheck_severity)
         result.append(("Shell", [
-            Option("shell-basics", "ShellCheck 常见错误（当前级别 " + config.shellcheck_severity + "）", enabled),
-            Option("shell-info", "检查未引用的变量等 info 级问题", enabled and level >= 2),
-            Option("shell-style", "检查 style 级问题", enabled and level >= 3),
-            Option("shell-errexit", "检查 set -e 被抑制的情况", enabled and SHELL_OPTIONAL in config.shellcheck_enable),
+            Option("shell-basics", tr("ShellCheck common errors (current level ") + config.shellcheck_severity + "）", enabled),
+            Option("shell-info", tr("Include info-level issues"), enabled and level >= 2),
+            Option("shell-style", tr("Include style issues"), enabled and level >= 3),
+            Option("shell-errexit", tr("Check suppressed set -e"), enabled and SHELL_OPTIONAL in config.shellcheck_enable),
         ]))
     native = config.tsc.enabled or detect.native_tsc_available(config)
     if found.get("js") or "js" in config.languages and (native or any(name in candidates for name in ("test", "typecheck", "eslint"))):
@@ -145,50 +146,50 @@ def pages(
         core = [option for option in result[0][1] if option.key in {"no_suppression", "cycles", "docs"}]
         languages = result[1:]
         if len(languages) > 1:
-            languages = [("语言规则", [
+            languages = [(tr("Language rules"), [
                 replace(option, label=f"{title} · {option.label}") for title, options in languages for option in options
             ])]
-        return [("通用约束", core), *languages]
+        return [(tr("General rules"), core), *languages]
     workflow = config.git_workflow
     plans = config.development_plans
     plan_mode = ("tracked" if plans.git_tracked else "local") if plans else "off"
-    result.append(("项目工作流", [
-        *_modes("git", "Git 交付", GIT_MODES, workflow.mode),
-        Option("edit-git", f"调整 Git 远程和基准分支（{workflow.remote}/{workflow.base}，启用后可改）", False),
-        *_modes("plans", "开发计划", PLAN_MODES, plan_mode),
-        Option("edit-plans", f"调整开发计划目录（{plans.directory if plans else plan_directory}/，启用后可改）", False),
+    result.append((tr("Project workflow"), [
+        *_modes("git", tr("Git delivery"), GIT_MODES, workflow.mode),
+        Option("edit-git", tr("Edit remote and base branch ({0}/{1})").format(workflow.remote, workflow.base), False),
+        *_modes("plans", tr("Development plans"), PLAN_MODES, plan_mode),
+        Option("edit-plans", tr("Edit plan directory ({0}/)").format(plans.directory if plans else plan_directory), False),
     ]))
-    result.append(("Agent 检查", [
-        *_modes("on-edit", "编辑后检查（仅 Claude Code）",
-                {"off": "关闭", "hard": "仅硬规则（默认）", "all": "全部静态规则"}, config.hook_on_edit),
-        Option("autofix", "收工前自动修复（会修改工作区文件）", config.hook_autofix),
-        *_modes("receipt", "收工回执", {mode: RECEIPT_LABELS[mode] for mode in RECEIPT_MODES}, config.hook_receipt),
+    result.append((tr("Agent checks"), [
+        *_modes("on-edit", tr("Check after edits (Claude Code only)"),
+                {"off": "Off", "hard": "Hard rules only (default)", "all": "All static rules"}, config.hook_on_edit),
+        Option("autofix", tr("Apply fixes before stopping (writes files)"), config.hook_autofix),
+        *_modes("receipt", tr("Stop receipt"), {mode: RECEIPT_LABELS[mode] for mode in RECEIPT_MODES}, config.hook_receipt),
     ]))
     chosen_agents = agent_override if agent_override is not None else config.init_agents
     if chosen_agents is None:
         chosen_agents = agents.detect_agents(config.root)
-    result.append(("安装范围", [
-        *(Option(agent, f"接入 {label} 的项目钩子和 Skill", agent in chosen_agents, locked=agent_override is not None)
+    result.append((tr("Installation scope"), [
+        *(Option(agent, tr("Install project hooks and skills for {0}").format(label), agent in chosen_agents, locked=agent_override is not None)
           for agent, label in ((agents.CLAUDE, "Claude Code"), (agents.CODEX, "Codex"))),
-        Option("generate_ci", "缺少时生成 GitHub Actions 模板（可改为沿用已有 CI）", config.init_generate_ci),
+        Option("generate_ci", tr("Generate GitHub Actions workflow when missing"), config.init_generate_ci),
     ]))
     return result
 
 
 def _js_options(config: Config, candidates: dict[str, detect.Candidate], native: bool, fresh: bool) -> list[Option]:
-    script = _command_option(config, candidates, "typecheck", "复用项目的 TypeScript 类型检查")
-    options = [_command_option(config, candidates, "eslint", "复用项目的 ESLint")]
+    script = _command_option(config, candidates, "typecheck", tr("Use project TypeScript check"))
+    options = [_command_option(config, candidates, "eslint", tr("Use project ESLint"))]
     if native:
         custom = detect.has_custom_typecheck(config, candidates.get("typecheck"))
-        options.append(Option("tsc", "TypeScript 类型检查（按行记录存量）", config.tsc.enabled,
+        options.append(Option("tsc", tr("TypeScript checks with line-level baseline"), config.tsc.enabled,
                               fresh and not custom, custom and not config.tsc.enabled))
         script = replace(script, recommended=script.recommended and not (config.tsc.enabled or (fresh and not custom)))
     return [
         *options, script,
-        Option("js-tests", "测试完整性（only 和 skip）", _preset_active(config, JS_TEST), "test" in candidates),
-        Option("js-debug", "遗留 debugger 和空 catch", _preset_active(config, PRESETS["js-debug"]), True),
-        Option("js-any", "禁止 TypeScript 的 as any", _preset_active(config, PRESETS["js-any"])),
-        _command_option(config, candidates, "test", "纳入项目测试脚本"),
+        Option("js-tests", tr("Test integrity (only and skip)"), _preset_active(config, JS_TEST), "test" in candidates),
+        Option("js-debug", tr("Leftover debugger and empty catch"), _preset_active(config, PRESETS["js-debug"]), True),
+        Option("js-any", tr("Ban TypeScript as any"), _preset_active(config, PRESETS["js-any"])),
+        _command_option(config, candidates, "test", tr("Include project test script")),
     ]
 
 
@@ -208,7 +209,7 @@ def _command_option(config: Config, candidates: dict[str, detect.Candidate], nam
     if existing:
         lock = not _can_remove(existing, candidate)
         return Option(name, f"{label}（{existing.run}）", True, locked=lock)
-    return Option(name, f"{label}（{candidate.run}）" if candidate else f"{label}（未检测到）", False, candidate is not None and name not in config.init_skip_commands, candidate is None)
+    return Option(name, f"{label}（{candidate.run}）" if candidate else tr("{0} (not detected)").format(label), False, candidate is not None and name not in config.init_skip_commands, candidate is None)
 
 
 def _option_lines(options: list[Option], cursor: int, selected: set[str]) -> list[tuple[str, str]]:
@@ -217,7 +218,7 @@ def _option_lines(options: list[Option], cursor: int, selected: set[str]) -> lis
         focused = index == cursor
         checked = option.key in selected
         marker = ("(●)" if checked else "( )") if option.group else ("[x]" if checked else "[ ]")
-        lock = " · 由项目配置管理或当前不可用" if option.locked else ""
+        lock = tr(" · project managed or unavailable") if option.locked else ""
         style = ("reverse " if focused else "") + ("fg:ansibrightblack" if option.locked else "")
         lines.append((style, f"{'›' if focused else ' '} {marker} {option.label}{lock}"))
         lines.append(("", "\n"))
@@ -248,15 +249,15 @@ def _choose(choices: list[tuple[str, list[Option]]], selected: set[str]) -> None
     keys = KeyBindings()
 
     def title() -> str:
-        return f"仓库接入  {current + 1}/{len(choices)}  {choices[current][0]}"
+        return tr("Project setup  {0}/{1}  {2}").format(current + 1, len(choices), choices[current][0])
 
     def options() -> FormattedText:
         return FormattedText(_option_lines(choices[current][1], cursors[current], selected))
 
     def help_text() -> str:
-        action = "下一页" if current + 1 < len(choices) else "确认"
-        back = " · Esc 返回" if current else ""
-        return f"↑↓ 移动 · 空格 勾选 · Enter {action}{back} · Ctrl+C 取消"
+        action = tr("Next") if current + 1 < len(choices) else tr("Confirm")
+        back = tr(" · Esc back") if current else ""
+        return tr("↑↓ move · Space toggle · Enter {0}{1} · Ctrl+C cancel").format(action, back)
 
     @keys.add("up")
     @keys.add("down")
@@ -298,12 +299,12 @@ def _choose(choices: list[tuple[str, list[Option]]], selected: set[str]) -> None
 
 def select(
     text: str, config: Config, candidates: dict[str, detect.Candidate], *, fresh: bool, interactive: bool, explicit_mypy: bool,
-    agent_override: tuple[str, ...] | None = None, advanced: bool = False,
+    agent_override: tuple[str, ...] | None = None, advanced: bool = False, preview: bool = False,
 ) -> tuple[str, bool, list[str]]:
     if not (fresh or interactive):
         return text, True, onboarding.dependency_preview(config)
     plan_directory = tomllib.loads(text).get("development_plans", {}).get("directory", DevelopmentPlans().directory)
-    choices = pages(config, candidates, fresh, explicit_mypy, agent_override, plan_directory, advanced=advanced)
+    choices = pages(config, candidates, fresh, explicit_mypy, agent_override, plan_directory, advanced=advanced, preview=preview)
     active = {option.key for _, options in choices for option in options if option.active}
     recommended = {option.key for _, options in choices for option in options
                    if option.recommended and (fresh or option.key in COMMAND_OPTIONS)}
@@ -317,7 +318,7 @@ def select(
         for option in options:
             if option.key in COMMAND_OPTIONS and option.key in recommended and option.key not in selected:
                 changes[option.key] = False
-    notes = [f"{'启用' if changes[option.key] else '关闭'} {title} · {option.label}"
+    notes = [f"{tr('Enabled') if changes[option.key] else tr('Off')} {title} · {option.label}"
              for title, options in choices for option in options
              if option.key in changes and not option.key.startswith("edit-") and (not option.group or changes[option.key])]
     updated = _apply(text, config, candidates, changes)
@@ -326,11 +327,11 @@ def select(
     updated = _workflow_settings(updated, config, selected, changes, plan_directory)
     planned = parse_config(updated, config.root)
     updated = onboarding.register_dependency_roots(updated, planned)
-    preview = onboarding.dependency_preview(planned)
+    dependencies = onboarding.dependency_preview(planned)
     if interactive:
-        print("\n".join(preview))
+        print("\n".join(dependencies))
     else:
-        notes.extend(preview)
+        notes.extend(dependencies)
     return updated, "mypy" in selected or explicit_mypy, notes
 
 
@@ -461,14 +462,14 @@ def _setting(label: str, current: str) -> str:
 
 def _workflow_settings(text: str, config: Config, selected: set[str], changes: dict[str, bool], plan_directory: str) -> str:
     if {"docs", "edit-docs"} <= selected:
-        paths = _setting("Markdown 检查路径（逗号分隔）", ", ".join(config.docs.paths))
+        paths = _setting(tr("Markdown paths (comma separated)"), ", ".join(config.docs.paths))
         text = init_toml.set_key(text, "docs", "paths", [path.strip() for path in paths.split(",")])
     for mode in GIT_MODES:
         if changes.get(f"git-{mode}"):
             text = init_toml.set_key(text, "git_workflow", "mode", mode)
     if "edit-git" in selected and "git-off" not in selected:
-        for key, label, current in (("remote", "Git 远程", config.git_workflow.remote),
-                                    ("base", "Git 基准分支", config.git_workflow.base)):
+        for key, label, current in (("remote", tr("Git remote"), config.git_workflow.remote),
+                                    ("base", tr("Base branch"), config.git_workflow.base)):
             text = init_toml.set_key(text, "git_workflow", key, _setting(label, current))
     for mode in PLAN_MODES:
         if changes.get(f"plans-{mode}"):
@@ -476,7 +477,7 @@ def _workflow_settings(text: str, config: Config, selected: set[str], changes: d
             if mode != "off":
                 text = init_toml.set_key(text, "development_plans", "git_tracked", mode == "tracked")
     if "edit-plans" in selected and "plans-off" not in selected:
-        text = init_toml.set_key(text, "development_plans", "directory", _setting("开发计划目录", plan_directory))
+        text = init_toml.set_key(text, "development_plans", "directory", _setting(tr("Plan directory"), plan_directory))
     return text
 
 
@@ -484,10 +485,10 @@ def record_loosening(text: str, before: Config) -> str:
     removed = list(dict.fromkeys(loosening.diff(before, parse_config(text, before.root))))
     if not removed:
         return text
-    print("\n这次会放宽以下检查：", *(f"\n  {item}" for item in removed), sep="")
-    why = input("请输入放宽原因（直接回车取消本次调整）： ").strip()
+    print(tr("\nChecks to be relaxed:"), *(f"\n  {item}" for item in removed), sep="")
+    why = input(tr("Reason for relaxing checks (Enter cancels): ")).strip()
     if not why:
-        raise ConfigError("已取消本次规则调整。")
+        raise ConfigError(tr("Rule change cancelled."))
     for item in removed:
         text += f"\n[[loosened]]\nwhat = {json.dumps(item, ensure_ascii=False)}\nwhy = {json.dumps(why, ensure_ascii=False)}\ndate = {date.today().isoformat()}\n"
     return text
@@ -506,13 +507,13 @@ def save_changes(path: Path, original: str, text: str, before: Config, after: Co
         previous = collect_full(before, with_mypy=False, with_tsc=False)
         current = collect_full(after, with_mypy=after.mypy.enabled and not before.mypy.enabled, with_tsc=new_tsc)
         if previous.errors or current.errors:
-            raise ConfigError("无法补记新规则的基线：" + "；".join([*previous.errors, *current.errors]))
+            raise ConfigError(tr("Cannot extend the baseline for new rules: ") + "；".join([*previous.errors, *current.errors]))
         old = baseline.count(previous.violations)
         additions = baseline.count(current.violations) - old
         for key, amount in additions.items():
             stored[key] = min(stored[key], old[key]) + amount
     if init_toml.read_config_text(path) != original:
-        raise ConfigError("engine.toml 在交互期间已被其他进程修改，请重新运行 init。")
+        raise ConfigError(tr("engine.toml changed during setup. Run init again."))
     write_atomic(path, text)
     if stored is None or additions is None:
         return []
@@ -525,4 +526,4 @@ def save_changes(path: Path, original: str, text: str, before: Config, after: Co
         if init_toml.read_config_text(path) == text:
             write_atomic(path, original)
         raise
-    return [f"新规则基线：补记 {sum(additions.values())} 处存量违规。"]
+    return [tr("Added {0} baseline entries for new rules.").format(sum(additions.values()))]

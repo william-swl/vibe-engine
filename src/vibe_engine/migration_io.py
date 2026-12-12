@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .messages import tr
 from .config import ConfigError
 from .runner import project_env
 
@@ -43,11 +44,11 @@ def snapshot(root: Path, dest: Path | None = None) -> Snapshot:
     for name in sources(root):
         path = root / name
         if path.resolve() != path or path.is_symlink():
-            raise ConfigError(f'{name} 是符号链接，请先确认迁移边界。')
+            raise ConfigError(tr("Review migration scope. {0} is a symlink.").format(name))
         if not path.exists():
             continue
         if not path.is_file():
-            raise ConfigError(f'{name} 不是普通文件，请确认迁移边界。')
+            raise ConfigError(tr("Review migration scope. {0} is not a regular file.").format(name))
         data = path.read_bytes()
         mode = stat.S_IMODE(path.stat().st_mode)
         files[str(name)] = (mode, hashlib.sha256(data).hexdigest())
@@ -65,13 +66,13 @@ def run(cwd: Path, args: list[str], label: str, *, report: bool = True) -> str:
     env['PATH'] = str(cwd / '.venv/bin') + os.pathsep + env['PATH']
     env['CI'] = 'true'
     if report:
-        print(f'验证阶段 {label}')
+        print(tr("Validation step {0}").format(label))
     try:
         result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, check=False)
     except FileNotFoundError as error:
-        raise ConfigError(f'{label} 缺少可执行工具，请确认 PATH。') from error
+        raise ConfigError(tr("Missing executable for {0}. Check PATH.").format(label)) from error
     if result.returncode:
-        raise ConfigError(f'{label} 失败（退出码 {result.returncode}）。请在隔离副本中检查该命令。')
+        raise ConfigError(tr("{0} failed (exit {1}). Check the command in isolation.").format(label, result.returncode))
     return result.stdout.decode(errors='replace').strip()
 
 
@@ -89,7 +90,7 @@ def _publish(root: Path, original: Snapshot, outputs: dict[str, bytes | None]) -
                 backup.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(root / name, backup)
         if snapshot(root) != original:
-            raise ConfigError('验证期间源文件已变化，请重新预览。')
+            raise ConfigError(tr("Sources changed during validation. Preview again."))
         changed = []
         try:
             for name, data in outputs.items():
@@ -110,10 +111,10 @@ def _publish(root: Path, original: Snapshot, outputs: dict[str, bytes | None]) -
 
 def _replace(path: Path, staged: Path, original: Snapshot, name: str, data: bytes | None) -> None:
     if path.parent.resolve() != path.parent:
-        raise ConfigError(f'{name} 的上级路径已变化。')
+        raise ConfigError(tr("Parent of {0} changed.").format(name))
     if name in original:
         if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != original[name][1]:
-            raise ConfigError(f'{name} 已变化，请重新预览。')
+            raise ConfigError(tr("{0} changed. Preview again.").format(name))
         if data is None:
             path.unlink()
         else:

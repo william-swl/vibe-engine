@@ -42,8 +42,11 @@ pipx install vibe-engine
 
 ```bash
 cd 你的仓
-vibe-engine init
+vibe-engine init --dry-run --ui-lang zh
+vibe-engine init --ui-lang zh
 ```
+
+用 `--dry-run` 在写入前预览项目、模式、目标文件和命令。界面默认英文，用 `git config --local vibe-engine.language zh` 保存本仓中文偏好。
 
 首次接入时，向导默认最多两页，展示通用约束和项目采用的语言规则。`vibe-engine init --advanced` 打开完整向导，可配置 Git 交付、Agent 检查和 CI 安装范围。用 ↑/↓ 移动、空格勾选、Enter 下一页或确认、Esc 返回上一页、Ctrl+C 取消。
 

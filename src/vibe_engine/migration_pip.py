@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .messages import tr
 from .config import ConfigError, tomllib
 from .init_toml import set_key
 from .migration_io import SECRET, run
@@ -27,7 +28,7 @@ def metadata(root: Path) -> dict[str, Any]:
 def local(root: Path, path: Path, value: str, where: str) -> Path:
     target = (path.parent / value).resolve()
     if Path(value).is_absolute() or not target.is_relative_to(root) or not target.exists():
-        raise ConfigError(f'{where} 路径不在所选根内或不存在。')
+        raise ConfigError(tr("{0} missing or outside the selected root.").format(where))
     return target
 
 
@@ -56,9 +57,9 @@ def _parse_line(root: Path, path: Path, line: str, where: str, group: str, resul
         if dep != root:
             result.paths.append((group, './' + dep.relative_to(root).as_posix(), editable))
         elif 'build-system' not in metadata(root):
-            raise ConfigError(f'{where} 本地项目缺少明确的构建声明。')
+            raise ConfigError(tr("Local project {0} has no explicit build configuration.").format(where))
     elif not req_name(line) or any(token in line for token in (' @ ', '://', '/', '\\', '#', ' --')):
-        raise ConfigError(f'{where} 含索引、路径、凭据或未支持的 pip 选项，请人工确认。')
+        raise ConfigError(tr("Review nonstandard pip options, index, paths or credentials in {0}.").format(where))
     elif group == 'constraints':
         result.constraints.append(line)
     else:
@@ -67,15 +68,15 @@ def _parse_line(root: Path, path: Path, line: str, where: str, group: str, resul
 
 def _parse_file(root: Path, path: Path, group: str, result: Requirements, stack: tuple[Path, ...]) -> None:
     if path in stack:
-        raise ConfigError(f'{path.relative_to(root)} 存在循环引用。')
+        raise ConfigError(tr("Circular reference in {0}.").format(path.relative_to(root)))
     rows = [(i, line.partition(' #')[0].strip()) for i, line in enumerate(path.read_text().splitlines(), 1)
             if line.strip() and not line.lstrip().startswith('#')]
     if path.suffix == '.txt' and rows and group != 'constraints' and all('==' in value for _, value in rows):
-        raise ConfigError(f'{path.relative_to(root)}:{rows[0][0]} 全部版本固定，无法区分直接依赖与冻结清单。请确认直接依赖来源。')
+        raise ConfigError(tr("{0}:{1} pins every version. Confirm direct dependencies before migrating a possible freeze file.").format(path.relative_to(root), rows[0][0]))
     for number, line in rows:
         where = f'{path.relative_to(root)}:{number}'
         if SECRET.search(line):
-            raise ConfigError(f'{where} 包含凭据，请改用外部认证。')
+            raise ConfigError(tr("Use external authentication for credentials in {0}.").format(where))
         _parse_line(root, path, line, where, group, result, (*stack, path))
 
 
@@ -96,7 +97,7 @@ def _merged(existing: list[str], additions: list[str], group: str) -> list[str]:
         if dep in values:
             continue
         if any(req_name(item) == req_name(dep) for item in values if isinstance(item, str)):
-            raise ConfigError(f'{group} 中 {req_name(dep)} 的声明不同，请先确认。')
+            raise ConfigError(tr("Conflicting declarations of {1} in {0}.").format(group, req_name(dep)))
         values.append(dep)
     return values
 
@@ -109,7 +110,7 @@ def _constraints(text: str, constraints: list[str]) -> str:
     if values == existing:
         return text
     if existing or re.search(r'(?m)^\s*\[tool\.uv\]', text):
-        raise ConfigError('pyproject.toml 已配置 tool.uv，请先确认合并约束。')
+        raise ConfigError(tr("Review existing tool.uv settings before merging."))
     changed = text.rstrip() + '\n\n[tool.uv]\nconstraint-dependencies = ' + json.dumps(values) + '\n'
     tomllib.loads(changed)
     return changed
@@ -118,10 +119,10 @@ def _constraints(text: str, constraints: list[str]) -> str:
 def _python_floor(root: Path) -> str:
     path = root / '.python-version'
     if not path.is_file():
-        raise ConfigError('请在 .python-version 中指定目标 Python 版本，或在 [project] 中声明 requires-python。')
+        raise ConfigError(tr("Specify the target Python version in .python-version."))
     version = re.fullmatch(r'(?:cpython-)?(3\.\d+(?:\.\d+)?)', path.read_text().strip())
     if version is None:
-        raise ConfigError('.python-version 无法确定 Python 版本下限，请在 [project] 中声明 requires-python。')
+        raise ConfigError(tr("Cannot infer the Python minimum from .python-version. Set requires-python."))
     return '>=' + version[1]
 
 
@@ -132,12 +133,12 @@ def project_text(root: Path, deps: Requirements) -> str:
     project = data.get('project')
     if project is None:
         if (root / 'setup.py').exists() or (root / 'setup.cfg').exists() or 'build-system' in data:
-            raise ConfigError('旧式项目元数据请先转换为 [project]。')
+            raise ConfigError(tr("Convert legacy metadata to [project] first."))
         name = re.sub('[^a-z0-9]+', '-', root.name.lower()).strip('-') or 'project'
         text = set_key(set_key(text, 'project', 'name', name), 'project', 'version', '0.1.0')
         text = set_key(text, 'project', 'requires-python', _python_floor(root))
     elif set(project.get('dynamic', [])) & {'dependencies', 'optional-dependencies'}:
-        raise ConfigError('pyproject.toml 的动态依赖需先确认来源。')
+        raise ConfigError(tr("Check the source of dynamic dependencies in pyproject.toml."))
     for group, values in deps.groups.items():
         section, key = ('project', 'dependencies') if group == 'project' else ('dependency-groups', group)
         existing = data.get(section, {}).get(key, [])
@@ -158,17 +159,17 @@ def inspect(root: Path) -> list[str]:
     known = {'requirements', 'requirements-test', 'requirements-dev'}
     for path in files:
         if path.stem not in known:
-            raise ConfigError(f'{path.name}:1 依赖组用途需要确认。')
-        print(f'保留发布或下游清单 {path.name}')
+            raise ConfigError(tr("{0}:1 confirm the dependency group purpose.").format(path.name))
+        print(tr("Keep published or downstream manifest {0}").format(path.name))
     for name in ('poetry.lock', 'Pipfile', 'Pipfile.lock', 'pdm.lock', 'uv.toml'):
         if (root / name).exists():
-            raise ConfigError(f'{name} 已指定其他依赖来源，请先确认。')
+            raise ConfigError(tr("Review alternative dependency sources in {0}.").format(name))
     data = metadata(root)
     if not files and 'project' not in data:
-        raise ConfigError('未找到 PEP 621 或直接依赖声明。')
+        raise ConfigError(tr("No PEP 621 or direct dependency declarations found."))
     uv = data.get('tool', {}).get('uv', {})
     if any(k in uv for k in ('index', 'index-url', 'extra-index-url', 'workspace', 'sources')):
-        raise ConfigError('pyproject.toml 已配置索引、工作区或自定义来源，请先确认。')
+        raise ConfigError(tr("Check existing index, workspace and custom sources in pyproject.toml."))
     project_text(root, requirements(root))
     return ['pyproject.toml', 'uv.lock']
 
@@ -180,7 +181,7 @@ def generate(root: Path, version: str) -> None:
         args = ['--group', group] if group != 'project' else []
         if editable:
             args.append('--editable')
-        run(root, ['uv', 'add', '--frozen', *args, path], 'uv add 本地依赖')
+        run(root, ['uv', 'add', '--frozen', *args, path], tr("uv add local dependencies"))
     run(root, ['uv', 'lock'], 'uv lock')
 
 
@@ -198,7 +199,7 @@ def verify(root: Path) -> None:
     run(root, args, 'uv sync --locked')
     python = str(root / '.venv' / ('Scripts/python.exe' if sys.platform == 'win32' else 'bin/python'))
     if (root / 'tests').is_dir() or list(root.glob('test_*.py')) or 'pytest' in data.get('tool', {}):
-        has_pytest = run(root, [python, '-c', 'import importlib.util; print(importlib.util.find_spec("pytest") is not None)'], '检查 pytest')
+        has_pytest = run(root, [python, '-c', 'import importlib.util; print(importlib.util.find_spec("pytest") is not None)'], tr("Check pytest"))
         if has_pytest == 'True':
             run(root, [python, '-m', 'pytest'], 'python -m pytest')
         else:
@@ -210,5 +211,5 @@ def verify(root: Path) -> None:
         run(root, ['uv', 'build'], 'uv build')
     for name in data.get('project', {}).get('scripts', {}):
         if not re.fullmatch(r'[\w.-]+', name) or name in {'.', '..'}:
-            raise ConfigError('pyproject.toml 含无效的可执行入口名称。')
+            raise ConfigError(tr("Invalid script name in pyproject.toml."))
         run(root, [str(Path(python).parent / name), '--help'], f'{name} --help')

@@ -25,7 +25,7 @@ def test_fix_removes_safe_violations_and_leaves_the_rest(repo: Repo, capsys: pyt
     repo.configure("")
     repo.write("a.py", "import os\nimport sys\n\n\ndef f(x=[]):\n    return x\n")
     assert main(["fix", "--dry-run", "--root", str(repo.root)]) == 0
-    assert "ruff check --fix --select F401 -- a.py" in capsys.readouterr().out
+    assert "ruff check --fix --select F401 --force-exclude --no-unsafe-fixes --exit-zero -- a.py" in capsys.readouterr().out
     assert "import os" in (repo.root / "a.py").read_text(encoding="utf-8")
     main(["baseline", "--root", str(repo.root)])
     main(["fix", "--root", str(repo.root)])
@@ -137,3 +137,15 @@ def test_fix_batches_use_the_same_argv_as_execution(repo: Repo, monkeypatch: pyt
     assert all({"--no-unsafe-fixes", "--force-exclude", "--exit-zero"} <= set(batch) for batch in batches)
     assert fixing._fix_ruff(config, {"F401"}, files) is None
     assert all(not (repo.root / name).read_bytes() for name in files)
+
+
+def test_preview_lists_real_commands(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.configure('languages = ["python", "shell"]\n[shellcheck]\nseverity = "info"\n')
+    repo.git("init", "-q")
+    target = repo.write("a b.py", "import os\n")
+    repo.write("script.sh", '#!/bin/sh\nx="a b"\necho $x\n')
+    assert main(["fix", "--dry-run", "--root", str(repo.root)]) == 0
+    output = capsys.readouterr().out
+    assert "--force-exclude --no-unsafe-fixes --exit-zero -- 'a b.py'" in output
+    assert "-S info" in output and "git apply -" in output
+    assert target.read_text() == "import os\n"

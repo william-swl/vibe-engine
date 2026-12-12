@@ -1,6 +1,6 @@
 # `.gitignore` 命令行原型
 
-`vibe-engine init` 首次接入时，在现有结果列表中显示导入结果。`--no-gitignore` 跳过导入。`vibe-engine ignore` 在仓库任意目录运行，可加 `--root PATH`。英文为新增命令的默认语言。`--lang zh` 临时切换为中文，`git config --local vibe-engine.language zh` 持久保存仓库偏好。终端输出使用现有字体和配色，建议的规则及命中路径分两行，以适应窄窗口。
+`vibe-engine init` 首次接入时，在现有结果列表中显示导入结果。`--no-gitignore` 跳过导入。`vibe-engine ignore` 在仓库任意目录运行，可加 `--root PATH`。英文为新增命令的默认语言。`--ui-lang zh` 临时切换为中文，`git config --local vibe-engine.language zh` 持久保存仓库偏好。终端输出使用现有字体和配色，建议的规则及命中路径分两行，以适应窄窗口。
 
 ## English
 
@@ -33,7 +33,7 @@ Added 2 rules to .gitignore.
 $ vibe-engine init
 已向 .gitignore 导入 7 条常见规则。
 
-$ vibe-engine ignore --lang zh
+$ vibe-engine ignore --ui-lang zh
 建议添加的 .gitignore 规则
   /web/node_modules/
     发现 web/node_modules/package-a/package.json

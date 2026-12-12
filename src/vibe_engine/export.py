@@ -8,6 +8,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .messages import tr
 from . import __version__, baseline, doctor, events, evidence, fixing, rules_table, stats, trend
 from .checks.shared import COMMENT_BAN, DOCSTRING_BAN, NO_SUPPRESSION
 from .config import Config, language_of
@@ -21,16 +22,16 @@ SHELLCHECK_URL = "https://www.shellcheck.net/wiki/{code}"
 
 ENGINE_NOTES = {
     COMMENT_BAN: (
-        "注释不可执行、容易过时，也是 agent 为临时做法辩解的地方。",
-        "先把注释所辩解的做法改对；它在说明代码做什么就改名或拆函数；要约束后续改动就写成测试，或用 vibe-engine rule 写成规则。",
+        "Comments go stale and can excuse temporary workarounds.",
+        "Fix workarounds first. Rename or extract functions and encode constraints with tests or vibe-engine rule.",
     ),
     NO_SUPPRESSION: (
-        "就地屏蔽让问题留在代码里，却不再被任何检查看见。",
-        "修复根因；规则确实不适用于本仓时，在 engine.toml 里调整规则并说明原因，让改动可被审查。",
+        "Inline suppressions hide unresolved problems from checks.",
+        "Fix the root cause or document why the project needs a rule change in engine.toml.",
     ),
     DOCSTRING_BAN: (
-        "本仓限制了 docstring 的位置：它们容易变成对绕路做法的辩解。",
-        "接口的用法用命名和类型表达；docstring 只留在 engine.toml 的 docstrings 设置允许的地方。",
+        "This project limits docstrings because they can excuse workarounds.",
+        "Express usage with names and types. Follow the docstrings setting in engine.toml.",
     ),
 }
 
@@ -107,7 +108,7 @@ def _rule_entry(config: Config, rule: str, found: list[Violation], new_ids: set[
     if configured:
         entry["why"], entry["instead"] = configured
     elif rule in ENGINE_NOTES:
-        entry["why"], entry["instead"] = ENGINE_NOTES[rule]
+        entry["why"], entry["instead"] = map(tr, ENGINE_NOTES[rule])
     if kind == "ruff" and name in ruff_docs:
         docs = ruff_docs[name]
         entry["why"] = _what_it_does(docs["explanation"], docs["summary"])
@@ -166,14 +167,14 @@ def _attention_items(config: Config, found: dict, rules: dict[str, dict]) -> lis
                 "instead": instead, "guidance": guidance, "advice": guidance or instead}
 
     descriptions = {
-        "released": "连拦 3 次仍被放行，放行时还有 {} 处",
-        "repeated": "在 {} 个会话里反复被拦",
-        "longest": "同一会话连续 {} 次检查都出现",
+        "released": tr("Released after 3 blocks with {} findings remaining"),
+        "repeated": tr("Repeatedly blocked in {} sessions"),
+        "longest": tr("Present in {} consecutive checks in one session"),
     }
     return [
         *(item(rule, kind, text.format(count), count) for kind, text in descriptions.items() for rule, count in found[kind].items()),
-        *(item(rule, "quiet", f"记录跨度 {found['span_days']} 天，一次没拦过也没有存量") for rule in found["quiet"]),
-        *(item(rule, "unproven", "还没有 bad 示例，没人证明它能命中") for rule in found["unproven"]),
+        *(item(rule, "quiet", tr("No blocks or baseline findings over {0} days").format(found['span_days'])) for rule in found["quiet"]),
+        *(item(rule, "unproven", tr("No bad example demonstrates that the rule matches")) for rule in found["unproven"]),
     ]
 
 

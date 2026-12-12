@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from ..messages import tr
 from .. import astgrep
 from ..architecture import ImportGraph
 from ..checks import jscomments
@@ -157,6 +158,6 @@ class JsLanguage(Language):
                         continue
                     crossed = next((entry for entry in boundary.forbidden if crosses(resolver, spec, rel, entry)), None)
                     if crossed:
-                        message = f"{boundary.message}（{boundary.source} 不得依赖 {crossed}）"
+                        message = tr("{0} ({1} must not depend on {2})").format(boundary.message, boundary.source, crossed)
                         found.append(Violation(f"boundary:{boundary.source}", rel, row, message, text))
         return found

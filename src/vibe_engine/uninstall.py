@@ -6,6 +6,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Optional
 
+from .messages import tr
 from . import agents, engine_dir, scaffold
 from . import install_state as state
 from .config import CONFIG_NAME, ConfigError, load_config
@@ -84,7 +85,7 @@ def _tracked_hooks(root: Path) -> set[str]:
         return set()
     result = git(root, "ls-files", "-z", "--", *state.SHARED_HOOKS)
     if result.returncode:
-        raise ConfigError("无法确认 Git 钩子是否已跟踪：" + result.stderr.strip())
+        raise ConfigError(tr("Cannot determine whether Git hooks are tracked: ") + result.stderr.strip())
     return set(result.stdout.split("\0")) & set(state.SHARED_HOOKS)
 
 
@@ -139,7 +140,7 @@ def uninstall(root: Path, *, apply: bool = False, purge: bool = False) -> list[s
         with state.locked(root), state.git_locked(root) as shared:
             return _uninstall(root, shared, apply=apply, purge=purge)
     except OSError as error:
-        raise ConfigError(f"卸载操作无法完成：{error}") from error
+        raise ConfigError(tr("Uninstall failed: {0}").format(error)) from error
 
 
 def _exists(root: Path, key: str) -> bool:
@@ -152,9 +153,9 @@ def _exists(root: Path, key: str) -> bool:
 
 def _keep_hook(key: str, tracked: set[str], shared: state.SharedHooks | None) -> str:
     if key in tracked:
-        return "已由 Git 跟踪。"
+        return tr("Tracked by Git.")
     if shared and shared.other_users(key):
-        return "还有其他工作树在使用。"
+        return tr("Used by other worktrees.")
     return ""
 
 
@@ -171,14 +172,14 @@ def _file_updates(
             continue
         keep = _keep_hook(key, tracked, shared)
         if keep:
-            lines.append(f"保留 {key}：{keep}")
+            lines.append(tr("Keep {0}: {1}").format(key, keep))
             done.add(key)
             continue
         try:
             path = state.target(root, key)
             current = state.snapshot(path)
         except ConfigError as error:
-            lines.append(f"保留 {key}：{error}")
+            lines.append(tr("Keep {0}: {1}").format(key, error))
             continue
         if path is None or current is None:
             done.add(key)
@@ -189,13 +190,13 @@ def _file_updates(
         else:
             desired, complete = _undo(key, current, history)
             if not complete:
-                lines.append(f"保留 {key}：接入之后有修改，请手动核对。")
+                lines.append(tr("Keep {0}: modified since installation. Review manually.").format(key))
                 continue
         done.add(key)
         if desired != current:
             updates[key] = (path, desired)
         elif history is None and key not in state.HOOKS:
-            lines.append(f"保留 {key}：无法确认是生成文件。")
+            lines.append(tr("Keep {0}: cannot confirm it was generated.").format(key))
     return updates, done
 
 
@@ -206,14 +207,14 @@ def _can_restore_hooks_path(
     if current is None:
         return False, ""
     if current != ".githooks\n":
-        return False, "保留 core.hooksPath：它已变更或无法读取。"
+        return False, tr("Keep core.hooksPath: changed or unreadable.")
     if not state.uses_local_hooks_path(root):
-        return False, "保留 core.hooksPath：当前生效的 Git 钩子配置已变更。"
+        return False, tr("Keep core.hooksPath: active Git hook settings changed.")
     if shared.other_users(state.HOOKS_PATH) or _other_worktree_hooks(root, inferred=inferred):
-        return False, "保留 core.hooksPath：还有其他工作树在使用。"
+        return False, tr("Keep core.hooksPath: used by other worktrees.")
     if _remaining_hooks(root, updates, pristine):
-        return False, "保留 core.hooksPath：.githooks 中还有其他可执行钩子。"
-    return True, "撤销本地 Git 配置 core.hooksPath = .githooks"
+        return False, tr("Keep core.hooksPath: other executable hooks in .githooks.")
+    return True, tr("Remove local core.hooksPath = .githooks")
 
 
 def _plan_hooks_path(
@@ -222,7 +223,7 @@ def _plan_hooks_path(
 ) -> bool:
     if shared is None:
         if recorded and recorded.hooks_path:
-            lines.append("保留 core.hooksPath：找不到接入时的 Git 仓库。")
+            lines.append(tr("Keep core.hooksPath: original repository not found."))
         return False
     owned = bool(recorded and (recorded.hooks_path or shared.owns_path))
     if not owned and not pristine:
@@ -268,7 +269,7 @@ def _plan_ignore(
             current = state.snapshot(state.target(root, state.IGNORE))
             desired, _ = _undo(state.IGNORE, current, recorded.changes[state.IGNORE])
         except ConfigError as error:
-            lines.append(f"保留 {state.IGNORE}：{error}")
+            lines.append(tr("Keep {0}: {1}").format(state.IGNORE, error))
         else:
             if desired != current:
                 updates[state.IGNORE] = (path, desired)
@@ -281,7 +282,7 @@ def _apply_uninstall(
     if restore:
         result = git(root, "config", "--local", "--unset", state.HOOKS_PATH, "^\\.githooks$")
         if result.returncode:
-            raise ConfigError("无法恢复 core.hooksPath：" + result.stderr.strip())
+            raise ConfigError(tr("Cannot restore core.hooksPath: ") + result.stderr.strip())
     for path, desired in updates.values():
         state.replace(path, desired)
     if shared:
@@ -302,9 +303,9 @@ def _apply_uninstall(
 
 def _uninstall(root: Path, shared: state.SharedHooks | None, *, apply: bool, purge: bool) -> list[str]:
     recorded = state.InstallState.load(root)
-    lines = ["项目卸载：" if apply else "项目卸载预览（未修改文件）："]
+    lines = [tr("Project uninstall:") if apply else tr("Uninstall preview (no files modified):")]
     if recorded is None:
-        lines.append("没有安装记录，按生成内容识别旧版接入；只在能确认安全时撤销 Git 钩子路径。")
+        lines.append(tr("No installation record. Only recognized generated files and confirmed hook settings can be removed."))
     tracked = _tracked_hooks(root)
     histories = recorded.changes if recorded else None
     updates, done = _file_updates(root, histories, shared, tracked, lines, purge=purge)
@@ -313,16 +314,16 @@ def _uninstall(root: Path, shared: state.SharedHooks | None, *, apply: bool, pur
     _plan_ignore(root, recorded, updates, lines, receipt=receipt)
     for key, (path, desired) in updates.items():
         label = str(path) if key in state.LOCAL_HOOKS else key
-        lines.append(f"{'删除' if desired is None else '还原或清理'} {label}")
+        lines.append(f"{tr('Delete') if desired is None else tr('Restore or clean')} {label}")
     if not updates and not restore:
-        lines.append("没有可自动移除的接入内容。")
+        lines.append(tr("Nothing to remove automatically."))
     if not purge:
-        lines.append("保留规则配置、基线和功能地图。使用 --purge 可预览清理数据。")
+        lines.append(tr("Keep configuration, baseline and feature map. Use --purge to preview their removal."))
     elif recorded:
-        lines.extend(f"保留 {key}：没有本次接入写入的记录。" for key in state.DATA
+        lines.extend(tr("Keep {0}: no record of installation.").format(key) for key in state.DATA
                      if key not in recorded.changes and _exists(root, key))
     if not apply:
-        lines.append("添加 --yes 执行。")
+        lines.append(tr("Use --yes to apply."))
         return lines
     _apply_uninstall(root, recorded, shared, updates, done, restore=restore, receipt=receipt)
     return lines

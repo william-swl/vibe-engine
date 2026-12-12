@@ -8,6 +8,7 @@ import tokenize
 
 from ..config import Config
 from ..model import Violation
+from ..messages import tr
 from .shared import (
     COMMENT_BAN,
     DEAD_CODE_MESSAGE,
@@ -142,7 +143,7 @@ def check(rel: str, text: str, lines: list[str], config: Config) -> list[Violati
             rule = _classify(token.string, header, allowed)
             if not rule or not enabled[rule]:
                 continue
-            message = SUPPRESSION_MESSAGE if rule == NO_SUPPRESSION else comment_message(token.string)
+            message = tr(SUPPRESSION_MESSAGE) if rule == NO_SUPPRESSION else comment_message(token.string)
             found.append(Violation(rule, rel, row, message, lines[row - 1].strip()))
     except (tokenize.TokenError, SyntaxError):
         return found

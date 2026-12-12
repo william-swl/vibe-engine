@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from .messages import tr
 from .checks import tsc
 from .config import (
     CONFIG_NAME,
@@ -116,11 +117,11 @@ def _js_roots(base: Path, path: str, files: set[str]) -> list[DependencyRoot]:
         try:
             declared = json.loads(_read(base / "package.json")).get("packageManager", "")
         except (AttributeError, ValueError) as error:
-            raise ConfigError(f"无法读取 {path}/package.json：{error}") from error
+            raise ConfigError(tr("Cannot read {0}/package.json: {1}").format(path, error)) from error
         if isinstance(declared, str) and declared and declared.split("@", 1)[0] not in managers:
-            raise ConfigError(f"{path} packageManager 与锁文件不一致；请确认 [[dependency_root]]。")
+            raise ConfigError(tr("{0} packageManager conflicts with the lockfile. Check [[dependency_root]].").format(path))
     if len(managers) > 1 or managers - {"pnpm", "npm"}:
-        raise ConfigError(f"{path} 锁文件管理器：{', '.join(sorted(managers))}；请显式配置 [[dependency_root]]。")
+        raise ConfigError(tr("{0} lockfile managers: {1}. Configure [[dependency_root]].").format(path, ', '.join(sorted(managers))))
     return [DependencyRoot(path, manager) for manager in managers]
 
 
@@ -167,9 +168,9 @@ def candidates(root: Path) -> list[Candidate]:
         or any((root / "tests").glob("test_*.py"))
     )
     if has_tests:
-        found.append(Candidate("pytest", "python3 -m pytest -x -q", PYTHON_FILES, "仓里有 pytest 测试"))
+        found.append(Candidate("pytest", "python3 -m pytest -x -q", PYTHON_FILES, tr("pytest tests found")))
     if has_mypy_config(root):
-        found.append(Candidate("mypy", f"{_python(root)} -m mypy .", PYTHON_FILES, "仓里有 mypy 配置"))
+        found.append(Candidate("mypy", f"{_python(root)} -m mypy .", PYTHON_FILES, tr("Mypy config found")))
     try:
         scripts = json.loads(_read(root / "package.json")).get("scripts", {})
     except (ValueError, AttributeError):
@@ -178,19 +179,19 @@ def candidates(root: Path) -> list[Candidate]:
     if isinstance(scripts, dict) and manager:
         for script in TYPECHECK_SCRIPTS:
             if script in scripts:
-                found.append(Candidate("typecheck", f"{manager} run {script}", JS_FILES, f"package.json 里有 {script} 脚本"))
+                found.append(Candidate("typecheck", f"{manager} run {script}", JS_FILES, tr("package.json has a {0} script").format(script)))
                 break
         lint = next((name for name in ("lint:check", "lint") if isinstance(scripts.get(name), str)
                      and re.search(r"\beslint\b", scripts[name]) and not re.search(r"(?:^|\s)--fix(?:\s|=|$)", scripts[name])), None)
         if lint:
-            found.append(Candidate("eslint", f"{manager} run {lint}", JS_FILES, f"package.json 里有 {lint} 脚本"))
+            found.append(Candidate("eslint", f"{manager} run {lint}", JS_FILES, tr("package.json has a {0} script").format(lint)))
         test = scripts.get("test")
         if isinstance(test, str) and not re.search(r"no test specified", test):
-            found.append(Candidate("test", f"{manager} test", JS_FILES, "package.json 里有 test 脚本"))
+            found.append(Candidate("test", f"{manager} test", JS_FILES, tr("package.json has a test script")))
     eslint = root / "node_modules" / "eslint" / "bin" / "eslint.js"
     configs = (*root.glob("eslint.config.*"), *root.glob(".eslintrc*"))
     if not any(item.name == "eslint" for item in found) and configs and eslint.is_file() and shutil.which("node"):
-        found.append(Candidate("eslint", "node node_modules/eslint/bin/eslint.js .", JS_FILES, "仓内已有 ESLint 配置和依赖"))
+        found.append(Candidate("eslint", "node node_modules/eslint/bin/eslint.js .", JS_FILES, tr("ESLint config and dependency found")))
     return found
 
 
@@ -278,10 +279,10 @@ def validate(root: Path, candidate: Candidate, timeout: int = VALIDATE_TIMEOUT) 
     code, output, timed_out = _run_shell(candidate.run, root, timeout)
     seconds = time.monotonic() - started
     if timed_out:
-        return Checked(candidate, False, seconds, f"超过 {timeout} 秒没有结束。慢套件可在 commands 或 init 中用 --probe-timeout 指定更长的试跑时限")
+        return Checked(candidate, False, seconds, tr("Timed out after {0}s. Use --probe-timeout with commands or init for longer trials.").format(timeout))
     if code != 0:
         tail = " | ".join(line.strip() for line in output.strip().splitlines()[-3:])
-        return Checked(candidate, False, seconds, f"现在就不通过（退出码 {code}）：{tail[:200]}")
+        return Checked(candidate, False, seconds, tr("Failed (exit {0}): {1}").format(code, tail[:200]))
     return Checked(candidate, True, seconds, "")
 
 
@@ -303,25 +304,25 @@ def render_block(checked: Checked) -> list[str]:
 
 def _check_candidate(config: Config, candidate: Candidate, lines: list[str], timeout: int) -> Checked | None:
     if command := configured_command(config, candidate):
-        lines.append(f"已配置：{command.name}（{command.run}）")
+        lines.append(tr("Configured: {0} ({1})").format(command.name, command.run))
         return None
     if candidate.name == "mypy":
         if config.mypy.enabled:
-            lines.append("已配置：原生 [mypy] 检查器。")
+            lines.append(tr("Native Mypy check configured."))
         else:
-            lines.append("检测到 Mypy 配置。可在 engine.toml 启用 [mypy]，用 `vibe-engine baseline --rule mypy:` 记录存量。")
+            lines.append(tr("Enable [mypy] in engine.toml and run vibe-engine baseline --rule mypy: to record existing findings."))
         return None
     if candidate.name == "pytest" and _python(config.root) != "python3":
-        lines.append("pytest 使用 PATH 里的 python3。请在运行检测前和 CI 里先激活装有 pytest 的环境。")
-    lines.append(f"检测到 {candidate.name}：{candidate.why}，运行 `{candidate.run}` 验证一次……")
+        lines.append(tr("pytest uses python3 on PATH. Activate the pytest environment locally and in CI."))
+    lines.append(tr("Found {0}: {1}. Trying {2}…").format(candidate.name, candidate.why, candidate.run))
     checked = validate(config.root, candidate, timeout)
     if not checked.ok:
-        lines.append(f"    不加：{checked.note}")
+        lines.append(tr("    Skipping: {0}").format(checked.note))
         return None
-    gates = "agent 收工、提交、CI" if checked.seconds <= FAST_SECONDS else "提交、CI（太慢，不放进 agent 收工）"
-    lines.append(f"    可用：通过，用时 {checked.seconds:.1f} 秒，会用于 {gates}")
+    gates = tr("agent, commit, CI") if checked.seconds <= FAST_SECONDS else tr("commit and CI (too slow for agent hooks)")
+    lines.append(tr("    Passed in {0:.1f}s. Gates: {1}").format(checked.seconds, gates))
     if candidate.name == "pytest":
-        lines.append("    pytest：本地按改动选测，无法确定范围时跑全量，CI 始终跑全量。")
+        lines.append(tr("    pytest: local impact selection with full fallback. CI runs the complete suite."))
     return checked
 
 
@@ -331,13 +332,13 @@ def run(config: Config, apply: bool = False, *, probe_timeout: int = VALIDATE_TI
     additions: list[Checked] = []
     found = [candidate for candidate in candidates(root) if suggested(config, candidate)]
     if config.tsc.enabled:
-        lines.append("已配置：原生 [tsc] 检查器。")
+        lines.append(tr("Native TypeScript check configured."))
     elif native_tsc_available(config) and not has_custom_typecheck(config, next((item for item in found if item.name == "typecheck"), None)):
-        lines.append("检测到 TypeScript 编译器和项目配置。可用 `vibe-engine init --advanced` 接入 [tsc] 并记录存量。")
+        lines.append(tr("TypeScript project found. Use vibe-engine init --advanced to enable [tsc] and record a baseline."))
     if not found and not lines:
-        lines.append("没有检测到测试或类型检查：没有 pytest、mypy 配置，也没有 package.json 里的 test、typecheck 脚本。")
+        lines.append(tr("No pytest, Mypy or package.json test or typecheck setup detected."))
     if not config.docs.enabled and any(path.lower().endswith(".md") for path in all_files(root)):
-        lines.append("检测到 Markdown。可在 engine.toml 启用 [docs]，用 `vibe-engine baseline --rule docs:` 记录已有链接问题。")
+        lines.append(tr("Markdown found. Enable [docs] and run vibe-engine baseline --rule docs: to record existing issues."))
     for candidate in found:
         checked = _check_candidate(config, candidate, lines, probe_timeout)
         if checked is not None:
@@ -345,7 +346,7 @@ def run(config: Config, apply: bool = False, *, probe_timeout: int = VALIDATE_TI
     if not additions:
         return lines
     if not apply:
-        lines.append("没有写入。加上 `--apply` 把可用的写进 engine.toml。")
+        lines.append(tr("No changes. Use --apply to save working commands."))
         return lines
     target = root / CONFIG_NAME
     text = target.read_text(encoding="utf-8").rstrip("\n")
@@ -353,5 +354,5 @@ def run(config: Config, apply: bool = False, *, probe_timeout: int = VALIDATE_TI
         text += "\n\n" + "\n".join(render_block(checked))
     parse_config(text + "\n", root)
     write_atomic(target, text + "\n")
-    lines.append(f"已把 {len(additions)} 条命令写进 {CONFIG_NAME}。")
+    lines.append(tr("Saved {0} commands to {1}.").format(len(additions), CONFIG_NAME))
     return lines

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from .messages import tr
 from . import baseline, detect, install_state, worktree_deps
 from .checks import mypy
 from .checks.ruff import selector_covers
@@ -27,14 +28,14 @@ RULE_GUIDANCE = {
 
 
 def dependency_preview(config: Config) -> list[str]:
-    mode = f"Git 交付模式：{config.git_workflow.mode} · {config.git_workflow.remote}/{config.git_workflow.base}"
+    mode = tr("Git workflow: {0} · {1}/{2}").format(config.git_workflow.mode, config.git_workflow.remote, config.git_workflow.base)
     try:
         roots = detect.dependency_roots(config)
     except ConfigError as error:
-        return [f"依赖准备待确认：{error}", mode]
+        return [tr("Dependency setup pending: {0}").format(error), mode]
     if not roots:
-        return [mode, "工作树依赖：未配置准备动作。"]
-    return [mode, *(f"工作树依赖：{item.path} · {item.manager} · " + " && ".join(
+        return [mode, tr("No worktree dependency actions configured.")]
+    return [mode, *(tr("Worktree dependencies: {0} · {1} · ").format(item.path, item.manager) + " && ".join(
         shlex.join(cmd) for cmd in worktree_deps.commands(item, config.root / item.path)) for item in roots)]
 
 
@@ -68,6 +69,7 @@ def profile_rules(text: str, *, typed: bool, pytest: bool, strict: bool) -> str:
 class Task:
     text: str
     command: str = ""
+    optional: bool = False
 
     def render(self) -> str:
         return f"{self.text}：{self.command}" if self.command else self.text
@@ -198,9 +200,9 @@ def ci_branch_warnings(config: Config) -> list[str]:
         branches = _literal_branch_filter(push, "branches")
         ignored = _literal_branch_filter(push, "branches-ignore")
         if branches and base not in branches:
-            found.append(f"{relative} 的 push 触发分支（{'、'.join(branches)}）未包含 [git_workflow].base（{base}）。请核对工作流触发条件。")
+            found.append(tr("{0} push branches ({1}) exclude the base branch ({2}). Check triggers.").format(relative, '、'.join(branches), base))
         elif base in ignored:
-            found.append(f"{relative} 的 push 触发分支通过 branches-ignore 排除了 [git_workflow].base（{base}）。请核对工作流触发条件。")
+            found.append(tr("{0} excludes base branch {1} via branches-ignore.").format(relative, base))
     return found
 
 
@@ -217,39 +219,39 @@ def ci_gate(config: Config) -> dict[str, str]:
         if any(_CI_GUARD.fullmatch(cmd) for cmd in commands):
             guards.append(str(path.relative_to(config.root)))
     if checks and guards:
-        status, detail = "configured", f"发现 pull_request 检查（{checks[0]}）和 guard（{guards[0]}）。"
+        status, detail = "configured", tr("Found pull_request checks ({0}) and guard ({1}).").format(checks[0], guards[0])
     elif not config.init_generate_ci:
-        status, detail = "skipped", "项目选择沿用已有 CI。"
+        status, detail = "skipped", tr("Keeping existing CI.")
     elif workflows:
         missing = [name for name, found in (("check --gate ci", checks), ("guard --base", guards)) if not found]
-        status, detail = "unknown", f"未确认 pull_request 自动运行 {'、'.join(missing)}。请核对触发条件和执行步骤。"
+        status, detail = "unknown", tr("Could not confirm {0} on pull requests. Check triggers and steps.").format('、'.join(missing))
     else:
-        status, detail = "missing", "未发现 GitHub Actions 工作流。"
-    return {"status": status, "detail": detail + " 仅检查本地配置，远端执行和分支保护需在 GitHub 确认。"}
+        status, detail = "missing", tr("No GitHub Actions workflows found.")
+    return {"status": status, "detail": detail + tr(" Only local files were checked. Confirm runs and branch protection on GitHub.")}
 
 
 def tasks(config: Config, *, has_baseline: bool, python_files: bool, include_ci: bool = True) -> list[Task]:
     root = config.root
     found = []
     if not has_baseline:
-        found.append(Task("记录存量违规，否则收工时只提示", "vibe-engine baseline"))
+        found.append(Task(tr("Record existing findings to enforce the stop gate"), "vibe-engine baseline"))
     if include_ci and config.init_generate_ci and not github_workflows(root):
-        found.append(Task("接入 GitHub Actions（可选）", "vibe-engine init"))
+        found.append(Task(tr("Set up GitHub Actions (optional)"), "vibe-engine init", optional=True))
     candidates = detect.candidates(root)
     commands = {command.name for command in config.commands}
     if any(item.name != "mypy" and detect.suggested(config, item) and not detect.configured_command(config, item)
            for item in candidates):
-        found.append(Task("检查并接入已有测试或类型检查命令", "vibe-engine commands"))
+        found.append(Task(tr("Review existing test and type check commands"), "vibe-engine commands"))
     typecheck = next((candidate for candidate in candidates if candidate.name == "typecheck"), None)
     if not config.tsc.enabled and detect.native_tsc_available(config) and not detect.has_custom_typecheck(config, typecheck):
-        found.append(Task("接入 TypeScript 按行基线（可选）", "vibe-engine init --advanced"))
+        found.append(Task(tr("Set up a TypeScript baseline (optional)"), "vibe-engine init --advanced", optional=True))
     if config.mypy.enabled and config.ruff_enabled and config.ruff_select is not None and not signature_checks_enabled(config):
-        found.append(Task('按需启用函数签名类型检查，在 [ruff].extend_select 加入 "ANN001"、"ANN201"（可选）'))
+        found.append(Task(tr("Optionally add ANN001 and ANN201 to [ruff].extend_select for signature checks"), optional=True))
     if python_files and not config.mypy.enabled and "mypy" not in commands:
         if detect.has_mypy_config(root) or (root / "uv.lock").is_file():
-            found.append(Task("接入 Mypy（可选）", "vibe-engine init --with-mypy"))
+            found.append(Task(tr("Enable Mypy (optional)"), "vibe-engine init --with-mypy", optional=True))
         else:
-            found.append(Task("接入 Mypy（可选）：在项目环境加入开发依赖，再运行 vibe-engine init --with-mypy"))
+            found.append(Task(tr("Optional: add Mypy as a dev dependency and run vibe-engine init --with-mypy."), optional=True))
     return found
 
 
@@ -260,11 +262,11 @@ def signature_checks_enabled(config: Config) -> bool:
 
 def uv_command(root: Path, package: str | None) -> list[str]:
     if not (root / "uv.lock").is_file() or not shutil.which("uv"):
-        raise ConfigError("请先在项目环境安装开发依赖 Mypy，再运行 vibe-engine init --with-mypy。目前只自动安装到已有 uv.lock 的 uv 项目。")
+        raise ConfigError(tr("Install Mypy in the project environment first. Automatic installation requires uv and uv.lock."))
     project = detect.pyproject(root)
     workspace = project.get("tool", {}).get("uv", {}).get("workspace", {})
     if workspace.get("members") and not package:
-        raise ConfigError("uv 工作区需要用 --package 指定要添加 Mypy 的包。")
+        raise ConfigError(tr("Specify the workspace member using --package."))
     return ["uv", "add", "--dev", *(["--package", package] if package else []), "mypy"]
 
 
@@ -272,11 +274,11 @@ def _mypy_paths(config: Config, text: str, *, explicit: bool) -> set[str]:
     paths = {*discover(config).get("python", []), *python_stubs(config)} if "python" in config.languages else set()
     if not paths:
         if explicit:
-            raise ConfigError("当前检查范围内没有 Python 源码或类型存根。")
+            raise ConfigError(tr("No Python source files or stubs in scope."))
         return set()
     if (text and "mypy" in detect.toml(text)) or any(item.name == "mypy" for item in config.commands):
         if explicit:
-            raise ConfigError("已有 Mypy 设置，请调整原配置以免重复接入。")
+            raise ConfigError(tr("Mypy settings already exist. Update them in place."))
         return set()
     if not explicit and not detect.has_mypy_config(config.root):
         return set()
@@ -295,10 +297,10 @@ def _install_mypy(config: Config, install: list[str]) -> str:
     try:
         subprocess.run(install, cwd=config.root, check=True, timeout=180)
     except (OSError, subprocess.SubprocessError) as failure:
-        raise ConfigError(f"uv 添加 Mypy 失败：{failure}") from failure
+        raise ConfigError(tr("uv could not add Mypy: {0}").format(failure)) from failure
     version = mypy.version(config)
     if not version:
-        raise ConfigError("uv 已添加依赖，但当前项目环境里的 Mypy 无法运行。请先运行 uv sync --dev。")
+        raise ConfigError(tr("Mypy is still unavailable. Run uv sync --dev."))
     return version
 
 
@@ -313,7 +315,7 @@ def _record_mypy(bound: Config, paths: set[str], stored: Counter | None, version
 
         other = collect_full(bound, with_mypy=False)
         if other.errors:
-            raise ConfigError("没有写入配置或基线：" + "；".join(other.errors))
+            raise ConfigError(tr("No configuration or baseline changes: ") + "；".join(other.errors))
         entries.update(baseline.count(other.violations))
     baseline.save(bound.root, entries, bound.languages, bound.shared_digests, bound.shared_rule_names, mypy_version=version)
     return len(violations), notices
@@ -326,19 +328,22 @@ def configure_mypy(
     target = root / CONFIG_NAME
     text = target.read_text(encoding="utf-8") if target.is_file() else ""
     if config.mypy.enabled:
-        if explicit and not mypy.version(config):
-            raise ConfigError("Mypy 已接入但无法运行。请修复项目环境或 [mypy].command。")
-        return ["Mypy 已接入。"] if explicit else []
+        if explicit and not preview and not mypy.version(config):
+            raise ConfigError(tr("Mypy is configured but unavailable. Check the environment or [mypy].command."))
+        return [tr("Mypy already configured.")] if explicit else []
     paths = _mypy_paths(config, text, explicit=explicit)
     if not paths:
         return []
-    version = mypy.version(config)
+    if preview:
+        version = "pending" if (root / mypy.command(config)[0]).is_file() else shutil.which(mypy.command(config)[0])
+    else:
+        version = mypy.version(config)
     install = uv_command(root, package) if explicit and (not version or package) else []
     if not version and not explicit:
         return []
     block = _mypy_block(config, paths)
     if preview:
-        return [*(["将运行：" + shlex.join(install)] if install else []), "将写入 engine.toml：", block, "将记录 Mypy 存量。"]
+        return [*([tr("Would run: ") + shlex.join(install)] if install else []), tr("Would write to engine.toml:"), block, *([tr("Would record a Mypy baseline.")] if record_baseline else [])]
     if install:
         version = _install_mypy(config, install)
     updated = text.rstrip() + "\n\n" + block
@@ -347,6 +352,6 @@ def configure_mypy(
     if record_baseline and (explicit or stored is not None):
         count, notices = _record_mypy(bound, paths, stored, version)
         write_atomic(target, updated)
-        return [f"已绑定 Mypy {version}（{' '.join(mypy.command(bound))}），记录了 {count} 处存量。", *notices]
+        return [tr("Enabled Mypy {0} ({1}) with {2} baseline entries.").format(version, ' '.join(mypy.command(bound)), count), *notices]
     write_atomic(target, updated)
-    return [f"已绑定 Mypy {version}（{' '.join(mypy.command(bound))}）。"]
+    return [tr("Enabled Mypy {0} ({1}).").format(version, ' '.join(mypy.command(bound)))]

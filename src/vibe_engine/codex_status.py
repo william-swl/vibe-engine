@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import agents
 from .config import tomllib
+from .messages import tr
 
 
 def _table(parent: dict, name: str) -> dict:
@@ -82,4 +83,4 @@ def todo(report: dict) -> str:
     project_ok = report["project"] == "trusted" or all(row["scope"] == "user" for row in hooks)
     if report["enabled"] is True and project_ok and all(row["status"] == "trusted" for row in hooks):
         return ""
-    return agents.TRUST_NOTE
+    return tr("Codex reads .codex/hooks.json in trusted projects. Review hooks via /hooks or Settings > Hooks.")

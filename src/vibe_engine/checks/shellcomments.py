@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from ..messages import tr
 from ..astgrep import Match
 from ..config import Config
 from ..model import Violation
@@ -14,8 +15,7 @@ from .shared import (
 )
 
 HEADER_MESSAGE = (
-    "本仓禁止脚本头部的说明注释：用法写进 `--help` 输出，其余用脚本和函数的命名表达；"
-    "它若在辩解一个绕路的做法，先把那个做法改对。"
+    "This project prohibits script header comments. Put usage in `--help`, use descriptive names and fix any underlying workaround."
 )
 
 _SUPPRESSION = re.compile(r"#\s*shellcheck\s+.*\bdisable=", re.IGNORECASE)
@@ -85,13 +85,13 @@ def check(rel: str, matches: list[Match], lines: list[str], config: Config) -> l
             continue
         if _SUPPRESSION.match(text):
             if config.no_suppression:
-                violations.append(Violation(NO_SUPPRESSION, rel, row, SUPPRESSION_MESSAGE, lines[row - 1].strip()))
+                violations.append(Violation(NO_SUPPRESSION, rel, row, tr(SUPPRESSION_MESSAGE), lines[row - 1].strip()))
             continue
         if _DIRECTIVE.fullmatch(text) or any(pattern.search(text) for pattern in allowed):
             continue
         if row in header:
             if config.docstrings == "ban":
-                violations.append(Violation(DOCSTRING_BAN, rel, row, HEADER_MESSAGE, lines[row - 1].strip()))
+                violations.append(Violation(DOCSTRING_BAN, rel, row, tr(HEADER_MESSAGE), lines[row - 1].strip()))
             continue
         if config.comment_ban:
             message = message_for(text.lstrip("#").strip(), is_dead_code)

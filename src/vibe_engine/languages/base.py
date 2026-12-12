@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..messages import tr
 from ..config import Config
 from ..model import Violation
 
@@ -23,7 +24,7 @@ class Outcome:
             try:
                 text = (root / relative).read_text(encoding="utf-8-sig", errors="replace")
             except OSError as error:
-                self.errors.append(f"无法读取源文件 {relative}：{error}")
+                self.errors.append(tr("Cannot read source file {0}: {1}").format(relative, error))
                 continue
             yield relative, text
 

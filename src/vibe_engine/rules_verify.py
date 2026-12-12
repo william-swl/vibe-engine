@@ -6,6 +6,7 @@ import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .messages import tr
 from .config import LANGUAGE_EXTENSIONS, BannedApi, Boundary, Config
 from .files import discover
 from .jsresolve import Resolver
@@ -69,7 +70,7 @@ def _hits(config: Config, item: BannedApi | Boundary, snippet: str, rel: str, re
         root = Path(folder)
         target = root / rel
         if root.resolve() not in target.resolve().parents:
-            raise RuntimeError("示例路径越界")
+            raise RuntimeError(tr("Example path outside project"))
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(snippet if snippet.endswith("\n") else snippet + "\n", encoding="utf-8")
         scoped = _quiet(config, root, item)
@@ -99,9 +100,9 @@ def verify_rule(config: Config, item: BannedApi | Boundary) -> list[Failure]:
     rel = _location(item, resolver)
     name = _name(item)
     if rel is not None and _escapes(rel):
-        return [Failure(name, "示例路径越界：这条规则的 paths 或 source 里有 `..` 或绝对路径，示例没有运行。")]
+        return [Failure(name, tr("Example not run. Check paths and source for absolute paths or .. components."))]
     if rel is None:
-        return [Failure(name, "bad、good 示例无法自动验证：这条规则的作用范围或来源没法换算成一个测试路径。")]
+        return [Failure(name, tr("Cannot infer a test path for the rule examples."))]
     failures = []
     for label, snippet, expect in (("bad", item.bad, True), ("good", item.good, False)):
         if not snippet:
@@ -109,12 +110,12 @@ def verify_rule(config: Config, item: BannedApi | Boundary) -> list[Failure]:
         try:
             hits = _hits(config, item, snippet, rel, resolver)
         except (RuntimeError, SyntaxError) as error:
-            failures.append(Failure(name, f"{label} 示例检查出错：{error}"))
+            failures.append(Failure(name, tr("Error checking {0} example: {1}").format(label, error)))
             continue
         if expect and not hits:
-            failures.append(Failure(name, "bad 示例没有被这条规则命中：规则已经失效，或示例写得不对。"))
+            failures.append(Failure(name, tr("The rule missed the bad example. Review the rule and example.")))
         if not expect and hits:
-            failures.append(Failure(name, "good 示例被这条规则命中了：规则误拦了本该放行的写法。"))
+            failures.append(Failure(name, tr("The rule incorrectly matched the good example.")))
     return failures
 
 

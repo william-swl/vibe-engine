@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from pathlib import PurePosixPath
 from urllib.parse import quote, unquote
 
+from ..messages import tr
 from ..config import Config
 from ..files import all_files
 from ..model import Fix, TextEdit, Violation
@@ -128,7 +129,7 @@ def _scan(rel: str, source: str, files: set[str], folders: set[str], roots: tupl
         existing = tuple(path for path in paths if path in files or path in folders)
         line = bisect.bisect_left(newlines, start) + 1
         if not absolute and not existing:
-            violations.append(Violation(LINK, rel, line, f"相对链接 `{raw}` 找不到仓内目标。请更新链接或恢复目标。", raw, related=paths))
+            violations.append(Violation(LINK, rel, line, tr("Missing relative link target `{0}`. Update the link or restore the target.").format(raw), raw, related=paths))
         if absolute and (existing or strict):
             fix = None
             if len(existing) == 1:
@@ -137,12 +138,12 @@ def _scan(rel: str, source: str, files: set[str], folders: set[str], roots: tupl
                 if target in folders:
                     relative += "/"
                 replacement = quote(relative, safe="/") + suffix
-                fix = Fix("safe", f"改用 `{replacement}`", TextEdit(start, raw, replacement, source))
-                message = f"根路径链接 `{raw}` 可改为 `{replacement}`。"
+                fix = Fix("safe", tr("Use `{0}`").format(replacement), TextEdit(start, raw, replacement, source))
+                message = tr("Root link `{0}` can use `{1}`.").format(raw, replacement)
             elif existing:
-                message = f"根路径链接 `{raw}` 有多个候选：{'、'.join(existing)}。请确认目标后使用相对路径。"
+                message = tr("Multiple targets for root link `{0}`: {1}. Confirm the target and use a relative path.").format(raw, '、'.join(existing))
             else:
-                message = f"根路径链接 `{raw}` 找不到仓内目标。请确认站点路由或改用相对路径。"
+                message = tr("Missing target for root link `{0}`. Check site routing or use a relative path.").format(raw)
             violations.append(Violation(ABSOLUTE, rel, line, message, raw, fix))
     return violations
 
@@ -159,7 +160,7 @@ def check(config: Config) -> tuple[list[Violation], list[str], set[str]]:
         try:
             source = (root / rel).read_bytes().decode("utf-8")
         except (OSError, UnicodeError) as error:
-            errors.append(f"无法读取文档 {rel}：{error}")
+            errors.append(tr("Cannot read document {0}: {1}").format(rel, error))
             continue
         violations += _scan(rel, source, files, folders, roots, config.docs.absolute == "ban")
     return violations, errors, docs

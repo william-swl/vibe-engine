@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from ..messages import tr
 from ..astgrep import Match
 from ..config import Config
 from ..model import Violation
@@ -14,10 +15,9 @@ from .shared import (
 )
 
 PRIVATE_DOCSTRING_MESSAGE = (
-    "JSDoc 只允许写在导出声明上，用来说明接口怎么用。其余定义的意图用命名和类型表达；"
-    "它若在辩解一个绕路的做法，先把那个做法改对。"
+    "Only exported declarations allow JSDoc. Express intent with names and types and fix any underlying workaround."
 )
-ANY_DOCSTRING_MESSAGE = "本仓禁止 JSDoc：接口的用法用命名和类型表达；它若在辩解一个绕路的做法，先把那个做法改对。"
+ANY_DOCSTRING_MESSAGE = "This project prohibits JSDoc. Express usage with names and types and fix any underlying workaround."
 
 _SUPPRESSION = re.compile(
     r"@ts-(?:ignore|expect-error|nocheck)|eslint-disable|biome-ignore|oxlint-disable|(?:istanbul|c8|v8)\s+ignore|tslint:disable",
@@ -98,7 +98,7 @@ def check(
         fingerprint = lines[row - 1].strip()
         if _SUPPRESSION.search(text):
             if config.no_suppression:
-                violations.append(Violation(NO_SUPPRESSION, rel, row, SUPPRESSION_MESSAGE, fingerprint))
+                violations.append(Violation(NO_SUPPRESSION, rel, row, tr(SUPPRESSION_MESSAGE), fingerprint))
             continue
         if _directive(text) or _is_cast(match, lines) or any(pattern.search(text) for pattern in allowed):
             continue
@@ -106,7 +106,7 @@ def check(
         if location in docstrings and _attached(match, lines):
             if config.docstrings == "allow" or (config.docstrings == "public" and location in exported):
                 continue
-            message = ANY_DOCSTRING_MESSAGE if config.docstrings == "ban" else PRIVATE_DOCSTRING_MESSAGE
+            message = tr(ANY_DOCSTRING_MESSAGE) if config.docstrings == "ban" else tr(PRIVATE_DOCSTRING_MESSAGE)
             violations.append(Violation(DOCSTRING_BAN, rel, row, message, fingerprint))
             continue
         if config.comment_ban:

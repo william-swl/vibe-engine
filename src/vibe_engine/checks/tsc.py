@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from ..messages import tr
 from ..config import LANGUAGE_EXTENSIONS, Config
 from ..jsresolve import loads_jsonc
 from ..model import Violation
@@ -63,14 +64,14 @@ def _location(root: Path, file: str, files: set[str]) -> str | None:
 def _violations(config: Config, files: set[str], output: str) -> tuple[list[Violation], str | None]:
     diagnostics = [match for line in output.splitlines() if (match := DIAGNOSTIC.fullmatch(line))]
     if not diagnostics:
-        return [], f"TypeScript 输出无法解析：{output.strip()[-1200:] or '没有诊断输出'}"
+        return [], tr("Cannot parse TypeScript output: {0}").format(output.strip()[-1200:] or '没有诊断输出')
     root = config.root.resolve()
     found = []
     lines: dict[str, list[str]] = {}
     for match in diagnostics:
         file, row, code, message = match.groups()
         if not file or file.endswith(".json"):
-            return [], f"TypeScript 项目或编译器错误：{match[0]}"
+            return [], tr("TypeScript project or compiler error: {0}").format(match[0])
         relative = _location(root, file, files)
         if relative is None:
             continue
@@ -79,14 +80,14 @@ def _violations(config: Config, files: set[str], output: str) -> tuple[list[Viol
             lines[relative] = (root / relative).read_text(encoding="utf-8", errors="replace").splitlines()
         source = lines[relative]
         if not 1 <= position <= len(source):
-            return [], f"TypeScript 诊断的行号超出文件范围：{relative}:{position}"
+            return [], tr("TypeScript diagnostic beyond end of file: {0}:{1}").format(relative, position)
         found.append(Violation(PREFIX + code, relative, position, message, source[position - 1].strip()))
     return found, None
 
 
 def check(config: Config, files: set[str], env: dict[str, str]) -> tuple[list[Violation], str | None]:
     if solution_only(config.root / config.tsc.project):
-        return [], "TypeScript 项目只列出了引用。请将 [tsc].project 指向含源码的 tsconfig，或注册项目原有的构建检查。"
+        return [], tr("TypeScript project lists only references. Point [tsc].project at a tsconfig with source files or register the existing build check.")
     argv = [*command(config), "--noEmit", "--pretty", "false", "-p", config.tsc.project]
     try:
         with TemporaryDirectory(prefix="vibe-engine-tsc-") as scratch:
@@ -99,6 +100,6 @@ def check(config: Config, files: set[str], env: dict[str, str]) -> tuple[list[Vi
             return [], None
         return _violations(config, files, "\n".join(part for part in (result.stdout, result.stderr) if part))
     except subprocess.TimeoutExpired:
-        return [], f"TypeScript 超过 {config.tsc.timeout} 秒没有结束"
+        return [], tr("TypeScript timed out after {0}s").format(config.tsc.timeout)
     except (OSError, ValueError) as error:
-        return [], f"TypeScript 无法运行：{error}。请在项目环境安装 TypeScript，或设置 [tsc].command。"
+        return [], tr("Cannot run TypeScript: {0}. Install TypeScript in the project environment or set [tsc].command.").format(error)
