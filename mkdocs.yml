@@ -16,9 +16,7 @@ theme:
   favicon: assets/logo.svg
   icon:
     repo: fontawesome/brands/github
-  font:
-    text: Inter
-    code: JetBrains Mono
+  font: false
   palette:
     - media: "(prefers-color-scheme)"
       toggle:
