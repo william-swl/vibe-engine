@@ -81,7 +81,7 @@ def _hits(config: Config, item: BannedApi | Boundary, snippet: str, rel: str, re
         else:
             outcome = language.check(scoped, files)
     if outcome.errors:
-        raise RuntimeError("；".join(outcome.errors[:2]))
+        raise RuntimeError(tr("; ").join(outcome.errors[:2]))
     prefix = f"boundary:{item.source}" if isinstance(item, Boundary) else "banned:"
     mine = [violation.rule for violation in outcome.violations if violation.rule.startswith(prefix)]
     if isinstance(item, BannedApi) and prefix == "banned:":

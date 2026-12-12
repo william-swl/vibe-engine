@@ -33,7 +33,7 @@ def test_roots_preview_workspace_and_conflict(repo: Repo) -> None:
     fixed = parse_config(text, repo.root)
     assert fixed.dependency_roots == detect.dependency_roots(config)
     assert "uv sync --locked" in "\n".join(onboarding.dependency_preview(config))
-    assert loosening.diff(config, fixed) == ["dependency_root 更换依赖准备策略"]
+    assert loosening.diff(config, fixed) == ["dependency_root changed strategy"]
     assert loosening.diff(fixed, parse_config(text.replace('"pnpm"', '"npm"'), repo.root))
     repo.write("frontend/package-lock.json", "{}")
     assert "待确认" in onboarding.dependency_preview(config)[0]

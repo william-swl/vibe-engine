@@ -244,22 +244,22 @@ files = ["scripts/verify-engine.sh", "src/vibe_engine/uninstall.py", "src/vibe_e
 verify = true
 
 [[loosened]]
-what = "command:git-workflow-flow 更换命令"
+what = "command:git-workflow-flow changed command"
 why = "改用项目测试脚本选择解释器，仍运行完整的 tests/test_git_workflow.py，保留所有关卡和超时。"
 date = "2026-11-30"
 
 [[loosened]]
-what = "command:development-plans-flow 更换命令"
+what = "command:development-plans-flow changed command"
 why = "改用项目测试脚本选择解释器，仍运行完整的 tests/test_development_plans.py，保留所有关卡和超时。"
 date = "2026-11-30"
 
 [[guidance]]
 rule = "ruff:ANN"
-instead = "为函数参数和公开函数返回值标注具体类型，按实际契约选择类型。"
+instead = "Annotate function parameters and public return types with concrete contract types."
 
 [[guidance]]
 rule = "ruff:PT"
-instead = "用 pytest.raises 验证预期异常，只在上下文中执行会抛出该异常的操作；显式失败时用 pytest.fail。"
+instead = "Use pytest.raises around only the call that raises, and pytest.fail for explicit failures."
 
 [init]
 commit_msg = true
@@ -269,12 +269,12 @@ mode = "local"
 changed_checks = true
 
 [[loosened]]
-what = "command:tests 关卡减少"
+what = "command:tests reduced gates"
 why = "收工只跑快检；提交和 CI 仍跑全量 pytest。"
 date = "2026-12-02"
 
 [[loosened]]
-what = "command:init-flow 更换命令"
+what = "command:init-flow changed command"
 why = "shell 流程保持不变；向导 pytest 由 init-wizard-flow 独立验证，并在提交和 CI 复用全量结果。"
 date = "2026-12-02"
 

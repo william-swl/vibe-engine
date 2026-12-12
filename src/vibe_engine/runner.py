@@ -293,7 +293,7 @@ class _CommandRunner:
             if report.is_file():
                 kept, total, files = json.loads(report.read_text(encoding="utf-8"))
                 result.selection = tr("pytest selected {0}/{1} items ({2} files)").format(kept, total, len(files))
-                result.output = result.selection + "：" + "、".join(files) + "\n" + result.output
+                result.output = tr("{0}: {1}").format(result.selection, tr(", ").join(files)) + "\n" + result.output
             return result
 
     def _run_suite(self, command: Command) -> tuple[_Execution, pytest_batch.SuiteReport | None]:

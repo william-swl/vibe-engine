@@ -365,7 +365,7 @@ def reconcile(root: Path, policy: GitWorkflow, branch: str | None = None) -> int
             label = task.branch
             if not task.sha and branch is None:
                 continue
-            print(f"{_remove(primary, task, policy, file)}：{label}")
+            print(tr("{0}: {1}").format(_remove(primary, task, policy, file), label))
         except (ConfigError, OSError, ValueError) as error:
             print(tr("Deferred cleanup of {0}: {1}").format(label, error))
             if branch is not None:

@@ -42,7 +42,7 @@ def test_session_explains_the_convention_and_init_ignores_the_default_directory(
     capsys.readouterr()
     assert hook(repo, monkeypatch, "SessionStart", "session") == 0
     output = capsys.readouterr().out
-    assert "根据内容判断" in output and "internal/" in output and MARKER in output
+    assert "classify by content" in output and "internal/" in output and MARKER in output
 
 
 def test_write_hook_uses_the_marker_and_enforces_configured_directory(
@@ -132,10 +132,10 @@ def test_removing_plan_policy_requires_a_new_record(
     repo.write("docs/notes.md", PLAN)
     assert hook(repo, monkeypatch, "Stop", "stop") == 2
     error = capsys.readouterr().err
-    assert 'development_plans.enabled 关闭' in error and 'engine:development-plan' in error
+    assert 'development_plans.enabled off' in error and 'engine:development-plan' in error
     valid, lines = run_guard(repo.root, "HEAD")
     assert not valid and any('engine:development-plan' in line for line in lines)
-    repo.configure('[[loosened]]\nwhat="development_plans.enabled 关闭"\nwhy="计划已迁移至共享文档"\ndate="2026-11-30"\n')
+    repo.configure('[[loosened]]\nwhat="development_plans.enabled off"\nwhy="计划已迁移至共享文档"\ndate="2026-11-30"\n')
     assert run_guard(repo.root, "HEAD")[0]
     assert hook(repo, monkeypatch, "Stop", "stop") == 0
 

@@ -79,7 +79,8 @@ def test_clone_prompt_can_activate_or_open_full_wizard(
 ) -> None:
     repo.git("init", "-q")
     repo.configure()
-    with _keys(monkeypatch, ENTER * 4, answer):
+    keys = ("y" if answer == "" else "n") + ENTER * 5
+    with _keys(monkeypatch, keys):
         assert _init(repo, "--no-commands") == 0
     assert doctor.commit_gate(repo.root)["active"]
     assert ("首次检查" in capsys.readouterr().out) == (answer == "n")
@@ -177,14 +178,14 @@ def test_existing_wizard_preserves_unchanged_file_and_only_baselines_new_rules(
     output = capsys.readouterr().out
     assert "首次检查" in output
 
-    with _keys(monkeypatch, ENTER * 7):
+    with _keys(monkeypatch, ENTER * 8):
         assert _init(repo, "--no-commands") == 0
     assert path.read_bytes() == original
     capsys.readouterr()
 
     repo.write("sample.py", "import os\nbreakpoint()\n")
     repo.write("sample.ts", "const value = input as any;\n")
-    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER + ESC + ENTER * 2 + UP * 2 + " " + ENTER * 4):
+    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER + ESC + ENTER * 2 + UP * 2 + " " + ENTER * 5):
         assert _init(repo, "--no-commands") == 1
     config = load_config(repo.root)
     assert config.ruff_select == (*DEFAULT_RUFF_SELECT, "I001")
@@ -197,11 +198,11 @@ def test_existing_wizard_preserves_unchanged_file_and_only_baselines_new_rules(
     assert "ruff:F401" in output
     assert rules_verify.verify(config) == []
 
-    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER * 6, "仓库已由调试器管理断点"):
+    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER * 6 + "仓库已由调试器管理断点" + ENTER):
         assert _init(repo, "--no-commands") == 1
     config = load_config(repo.root)
     assert config.ruff_extend_select == ()
-    assert config.loosened[0].what == "ruff.extend_select 去掉 T100"
+    assert config.loosened[0].what == "ruff.extend_select dropped T100"
     assert config.loosened[0].why == "仓库已由调试器管理断点"
 
     assert main(["uninstall", "--root", str(repo.root), "--yes", "--purge"]) == 0
@@ -254,7 +255,7 @@ def test_general_constraints_save_choices_and_toggle_the_commit_hook(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     repo.git("init", "-q")
-    with _keys(monkeypatch, " " + DOWN + " " + DOWN + " " + DOWN * 2 + " " + DOWN + " " + ENTER * 4, "y"):
+    with _keys(monkeypatch, " " + DOWN + " " + DOWN + " " + DOWN * 2 + " " + DOWN + " " + ENTER * 4 + " " + ENTER):
         assert _init(repo, "--advanced", "--no-commands") == 0
 
     config = load_config(repo.root)
@@ -268,12 +269,12 @@ def test_general_constraints_save_choices_and_toggle_the_commit_hook(
 
     assert _init(repo, "--yes", "--no-commands") == 0
     assert hook.is_file()
-    with _keys(monkeypatch, " " + DOWN * 4 + " " + ENTER * 4, "项目允许公开接口文档", "y"):
+    with _keys(monkeypatch, " " + DOWN * 4 + " " + ENTER * 4 + "项目允许公开接口文档" + DOWN + " " + ENTER):
         assert _init(repo, "--no-commands") == 0
     config = load_config(repo.root)
     assert config.init_commit_msg is False
     assert config.docstrings == "public"
-    assert config.loosened[0].what == "rules.docstrings 放宽为 public"
+    assert config.loosened[0].what == "rules.docstrings relaxed to public"
     assert not hook.exists()
     assert (repo.root / ".githooks/pre-commit").is_file()
 
@@ -299,7 +300,7 @@ def test_eslint_can_be_enrolled_removed_and_reenabled(
     assert [item.name for item in load_config(repo.root).commands] == ["eslint"]
     assert "命令 1/1 通过" in capsys.readouterr().out
 
-    with _keys(monkeypatch, ENTER + " " + ENTER * 4, "项目暂时停用此命令"):
+    with _keys(monkeypatch, ENTER + " " + ENTER * 4 + "项目暂时停用此命令" + ENTER):
         assert _init(repo, "--no-commands") == 0
     config = load_config(repo.root)
     assert not config.commands
@@ -307,7 +308,7 @@ def test_eslint_can_be_enrolled_removed_and_reenabled(
     assert _init(repo, "--yes") == 0
     assert not load_config(repo.root).commands
 
-    with _keys(monkeypatch, ENTER + " " + ENTER * 4, "y"):
+    with _keys(monkeypatch, ENTER + " " + ENTER * 4 + " " + ENTER):
         assert _init(repo) == 0
     config = load_config(repo.root)
     assert [item.name for item in config.commands] == ["eslint"]
@@ -332,7 +333,7 @@ def test_ctrl_c_cancels_the_whole_wizard_before_writes(
     assert not (repo.root / "engine.toml").exists()
     assert not (repo.root / ".claude").exists()
     assert baseline.load(repo.root) is None
-    assert "已取消接入" in capsys.readouterr().err
+    assert "已取消" in capsys.readouterr().err
 
 
 def test_project_workflow_docs_and_installation_choices_roundtrip(
@@ -351,7 +352,15 @@ def test_project_workflow_docs_and_installation_choices_roundtrip(
         + " " + DOWN * 3 + " " + DOWN * 3 + " " + ENTER
         + DOWN + " " + DOWN + " " + ENTER
     )
-    with _keys(monkeypatch, keys, "docs-site", "upstream", "release/next", "notes/plans", "y"):
+    keys = (
+        DOWN * 7 + " " + DOWN + " " + "\x15" + "docs-site" + ENTER + ENTER
+        + DOWN * 2 + " " + DOWN + " " + "\x15" + "upstream" + ENTER + "\x15" + "release/next" + ENTER
+        + DOWN * 2 + " " + DOWN * 2 + " " + "\x15" + "notes/plans" + ENTER + ENTER
+        + " " + DOWN * 3 + " " + DOWN * 3 + " " + ENTER
+        + DOWN + " " + DOWN + " " + ENTER
+        + ENTER
+    )
+    with _keys(monkeypatch, keys):
         assert main(["init", "--root", str(repo.root), "--advanced", "--no-commands"]) == 0
     config = load_config(repo.root)
     assert (config.git_workflow.mode, config.git_workflow.remote, config.git_workflow.base) == ("pr", "upstream", "release/next")
@@ -373,7 +382,7 @@ def test_project_workflow_docs_and_installation_choices_roundtrip(
     ignore = repo.root / ".gitignore"
     assert "/notes/plans/" in ignore.read_text()
     output = capsys.readouterr().out
-    assert "upstream/release/next" in output and ".gitignore 将加入忽略规则 /notes/plans/" in output
+    assert "upstream/release/next" in output
 
     assert main(["init", "--root", str(repo.root), "--yes", "--no-commands"]) == 0
     assert load_config(repo.root) == config
@@ -381,12 +390,12 @@ def test_project_workflow_docs_and_installation_choices_roundtrip(
     data = json.loads(settings.read_text())
     data["env"] = {"EXISTING_SETTING": "preserved"}
     settings.write_text(json.dumps(data))
-    keys = ENTER + " " + DOWN * 4 + " " + ENTER * 2 + " " + ENTER
-    with _keys(monkeypatch, keys, "本仓交由团队流程管理", "y"):
+    keys = ENTER + " " + DOWN * 4 + " " + ENTER * 2 + " " + ENTER + "本仓交由团队流程管理" + DOWN + " " + ENTER
+    with _keys(monkeypatch, keys):
         assert main(["init", "--root", str(repo.root), "--no-commands"]) == 0
     config = load_config(repo.root)
     assert config.git_workflow.mode == "off" and config.development_plans is None
-    assert {item.what for item in config.loosened} >= {"git_workflow 关闭", "development_plans.enabled 关闭"}
+    assert {item.what for item in config.loosened} >= {"git_workflow off", "development_plans.enabled off"}
     assert config.init_agents == () and not push.exists()
     assert "/notes/plans/" in ignore.read_text()
     assert json.loads(settings.read_text()) == {"env": {"EXISTING_SETTING": "preserved"}}
@@ -396,17 +405,17 @@ def test_wizard_switches_legacy_edit_setting_and_records_a_later_loosening(
     repo: Repo, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo.configure("[hook]\non_edit = true\n")
-    with _keys(monkeypatch, ENTER * 2 + DOWN * 2 + " " + ENTER * 2):
+    with _keys(monkeypatch, ENTER * 2 + DOWN * 2 + " " + ENTER * 3):
         assert _init(repo, "--no-commands") == 0
     assert 'on_edit = "all"' in (repo.root / "engine.toml").read_text()
     assert load_config(repo.root).loosened == ()
 
     reason = "只在编辑时拦截硬规则"
-    with _keys(monkeypatch, ENTER * 2 + DOWN + " " + ENTER * 2, reason):
+    with _keys(monkeypatch, ENTER * 2 + DOWN + " " + ENTER * 2 + reason + ENTER):
         assert _init(repo, "--no-commands") == 0
     config = load_config(repo.root)
     assert config.hook_on_edit == "hard"
-    assert [(item.what, item.why) for item in config.loosened] == [("hook.on_edit 放宽为 hard", reason)]
+    assert [(item.what, item.why) for item in config.loosened] == [("hook.on_edit relaxed to hard", reason)]
 
 
 def test_test_command_selection_is_independent_of_integrity_rules(
@@ -419,7 +428,7 @@ def test_test_command_selection_is_independent_of_integrity_rules(
     python_tests = detect.Candidate("pytest", "touch pytest-ran", detect.PYTHON_FILES, "pytest tests")
     js_tests = detect.Candidate("test", "touch js-tests-ran", detect.JS_FILES, "package test script")
     monkeypatch.setattr(detect, "candidates", lambda _: [python_tests, js_tests])
-    with _keys(monkeypatch, ENTER * 2 + UP + " " + ENTER * 4, "y"):
+    with _keys(monkeypatch, ENTER * 2 + UP + " " + ENTER * 4 + " " + ENTER):
         assert _init(repo, "--advanced") == 0
     config = load_config(repo.root)
     assert [item.name for item in config.commands] == ["pytest"]
@@ -433,13 +442,13 @@ def test_test_command_selection_is_independent_of_integrity_rules(
     assert all("检查并接入已有测试" not in task for task in doctor.diagnose(config)["tasks"])
     assert "touch js-tests-ran" not in capsys.readouterr().out
 
-    with _keys(monkeypatch, ENTER + UP + " " + ENTER + UP + " " + ENTER * 4, "逐项调整测试关卡", "y"):
+    with _keys(monkeypatch, ENTER + UP + " " + ENTER + UP + " " + ENTER * 4 + "逐项调整测试关卡" + DOWN + " " + ENTER):
         assert _init(repo) == 0
     config = load_config(repo.root)
     assert [item.name for item in config.commands] == ["test"]
     assert config.init_skip_commands == ("pytest",)
     assert (repo.root / "js-tests-ran").is_file()
-    assert config.loosened[0].what == "command:pytest 删除"
+    assert config.loosened[0].what == "command:pytest removed"
 
 
 def test_conflicting_plan_tracking_leaves_the_existing_choices_in_place(
@@ -455,7 +464,7 @@ def test_conflicting_plan_tracking_leaves_the_existing_choices_in_place(
     ignore.write_text(ignore.read_text() + "/internal/**\n")
     original_config, original_ignore = config.read_bytes(), ignore.read_bytes()
 
-    with _keys(monkeypatch, ENTER + DOWN * 6 + " " + ENTER * 3, "团队共享计划", "y"):
+    with _keys(monkeypatch, ENTER + DOWN * 6 + " " + ENTER * 3 + "团队共享计划" + ENTER):
         assert _init(repo, "--no-commands") == 2
     assert "Git 忽略规则与 git_tracked 冲突" in capsys.readouterr().err
     assert config.read_bytes() == original_config and ignore.read_bytes() == original_ignore
@@ -479,3 +488,31 @@ def test_init_from_subdirectory_respects_git_boundaries(repo: Repo, monkeypatch:
     assert main(flags) == 0
     assert (sub / "engine.toml").is_file()
     assert not list(inner.iterdir())
+
+
+def test_tui_wizard_handles_inline_edits_blocked_fields_esc_and_review() -> None:
+    from vibe_engine.init_tui import Answers, Field, Option, Review, Wizard, option_text
+
+    opts = [
+        Option("docs", "Check Markdown links", False, recommended=True),
+        Option("edit-docs", "Markdown paths", False, fields=(Field("docs.paths", "Paths"),),
+               requires="docs", blocked="turn on docs first"),
+    ]
+    answers = Answers(set(), {"docs.paths": "README.md"})
+    assert option_text(opts[0], answers)[1].endswith("· 推荐")
+    assert option_text(opts[1], answers) == (True, "[✎] Markdown paths  README.md · turn on docs first")
+
+    wizard = Wizard([("General", opts)], answers, lambda a: Review([], [], ["rules.docs off"], []))
+    wizard.back()
+    assert "已在第一页" in wizard.help_text()
+    wizard.toggle()
+    wizard.move(1)
+    assert wizard.toggle() == "README.md"
+    assert wizard.save_field("docs, README.md") is None
+    assert answers.values["docs.paths"] == "docs, README.md"
+    assert not wizard.advance()
+    assert wizard.on_review
+    assert not wizard.advance()
+    assert "请填写理由" in wizard.help_text()
+    answers.reason = "documented"
+    assert wizard.advance()

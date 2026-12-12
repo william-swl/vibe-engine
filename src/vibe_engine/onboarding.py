@@ -22,8 +22,8 @@ from .runner import command_env
 ANNOTATIONS = ("ANN001", "ANN201")
 PYTEST_RULES = ("PT010", "PT011", "PT012", "PT015", "PT017")
 RULE_GUIDANCE = {
-    "ANN": "为函数参数和公开函数返回值标注具体类型，按实际契约选择类型。",
-    "PT": "用 pytest.raises 验证预期异常，只在上下文中执行会抛出该异常的操作；显式失败时用 pytest.fail。",
+    "ANN": "Annotate function parameters and public return types with concrete contract types.",
+    "PT": "Use pytest.raises around only the call that raises, and pytest.fail for explicit failures.",
 }
 
 
@@ -72,7 +72,7 @@ class Task:
     optional: bool = False
 
     def render(self) -> str:
-        return f"{self.text}：{self.command}" if self.command else self.text
+        return tr("{0}: {1}").format(self.text, self.command) if self.command else self.text
 
 
 _COMMIT_CHECK = re.compile(
@@ -200,7 +200,7 @@ def ci_branch_warnings(config: Config) -> list[str]:
         branches = _literal_branch_filter(push, "branches")
         ignored = _literal_branch_filter(push, "branches-ignore")
         if branches and base not in branches:
-            found.append(tr("{0} push branches ({1}) exclude the base branch ({2}). Check triggers.").format(relative, '、'.join(branches), base))
+            found.append(tr("{0} push branches ({1}) exclude the base branch ({2}). Check triggers.").format(relative, tr(', ').join(branches), base))
         elif base in ignored:
             found.append(tr("{0} excludes base branch {1} via branches-ignore.").format(relative, base))
     return found
@@ -224,7 +224,7 @@ def ci_gate(config: Config) -> dict[str, str]:
         status, detail = "skipped", tr("Keeping existing CI.")
     elif workflows:
         missing = [name for name, found in (("check --gate ci", checks), ("guard --base", guards)) if not found]
-        status, detail = "unknown", tr("Could not confirm {0} on pull requests. Check triggers and steps.").format('、'.join(missing))
+        status, detail = "unknown", tr("Could not confirm {0} on pull requests. Check triggers and steps.").format(tr(', ').join(missing))
     else:
         status, detail = "missing", tr("No GitHub Actions workflows found.")
     return {"status": status, "detail": detail + tr(" Only local files were checked. Confirm runs and branch protection on GitHub.")}
@@ -315,7 +315,7 @@ def _record_mypy(bound: Config, paths: set[str], stored: Counter | None, version
 
         other = collect_full(bound, with_mypy=False)
         if other.errors:
-            raise ConfigError(tr("No configuration or baseline changes: ") + "；".join(other.errors))
+            raise ConfigError(tr("No configuration or baseline changes: ") + tr("; ").join(other.errors))
         entries.update(baseline.count(other.violations))
     baseline.save(bound.root, entries, bound.languages, bound.shared_digests, bound.shared_rule_names, mypy_version=version)
     return len(violations), notices

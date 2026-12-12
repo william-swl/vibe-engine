@@ -64,7 +64,7 @@ def _location(root: Path, file: str, files: set[str]) -> str | None:
 def _violations(config: Config, files: set[str], output: str) -> tuple[list[Violation], str | None]:
     diagnostics = [match for line in output.splitlines() if (match := DIAGNOSTIC.fullmatch(line))]
     if not diagnostics:
-        return [], tr("Cannot parse TypeScript output: {0}").format(output.strip()[-1200:] or '没有诊断输出')
+        return [], tr("Cannot parse TypeScript output: {0}").format(output.strip()[-1200:] or tr('No diagnostic output'))
     root = config.root.resolve()
     found = []
     lines: dict[str, list[str]] = {}

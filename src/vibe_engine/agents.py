@@ -33,7 +33,7 @@ HOOK_WORDS = {
 PROMPT_TIMEOUT = 30
 PREPARE_TIMEOUT = 45
 TIMEOUT = 120
-STATUS = "vibe-engine 检查"
+STATUS = "vibe-engine check"
 MINIMAL_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 SKILL_DIRS = {CLAUDE: ".claude/skills", CODEX: ".agents/skills"}
 CORE_SKILLS = ("correction-to-rule", "verify-feature")
@@ -143,7 +143,7 @@ def hook_state(path: Path, event: str = "Stop") -> HookState:
     return HookState(True, entries[0][3]["command"]) if entries else HookState(False)
 
 
-CODEX_DESCRIPTION = "vibe-engine：agent 结束前运行检查"
+CODEX_DESCRIPTION = "vibe-engine: run checks before the agent stops"
 
 
 def hook_group(agent: str, command: str, event: str, matcher: str | None) -> dict:
@@ -179,7 +179,7 @@ def ensure_hook(path: Path, agent: str, command: str, event: str = "Stop", dry_r
     if entries:
         existing = entries[0][3]["command"]
         same = tr("Configured") if existing == command else tr("Kept existing command {0}").format(existing)
-        return f"{label}：{name} {same}"
+        return tr("{0}: {1}").format(label, f"{name} {same}")
     hooks = data.setdefault("hooks", {})
     groups = hooks.setdefault(event, []) if isinstance(hooks, dict) else None
     if not isinstance(groups, list):

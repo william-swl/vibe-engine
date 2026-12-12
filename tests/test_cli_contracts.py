@@ -25,16 +25,19 @@ def test_init_dispatches_noninteractive_install(repo: Repo, capsys: pytest.Captu
     assert "跳过探测和执行仓库命令" in capsys.readouterr().out
 
 
-def test_main_help_groups_all_commands(capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_main_help_groups_all_commands_with_summaries(capsys: pytest.CaptureFixture[str], language: str) -> None:
+    from vibe_engine.cli import build_parser
+
     with pytest.raises(SystemExit) as finished:
-        main(["--help"])
+        main(["--help", "--ui-lang", language])
     assert finished.value.code == 0
     stdout = capsys.readouterr().out
-    assert "日常使用\n  init, check, fix, verify, doctor" in stdout
-    assert "规则与基线\n  rule, rules, baseline, guard, feedback" in stdout
-    assert "报告与洞察\n  report, stats, graph, commands" in stdout
-    assert "工作流与维护\n  git, deps, install-hooks, uninstall" in stdout
-    assert "内部调用\n  hook" in stdout
+    heading = {"en": "Daily use\n  init           Set up or update project checks", "zh": "日常使用\n  init           在一个仓里接入配置"}
+    assert heading[language] in stdout
+    subcommands = next(action for action in build_parser()._actions if action.dest == "command")
+    for name in subcommands.choices:
+        assert f"\n  {name} " in stdout
 
 
 def test_wizard_empty_selection_survives_check_and_can_be_reenabled(
@@ -46,17 +49,20 @@ def test_wizard_empty_selection_survives_check_and_can_be_reenabled(
     repo.write("a.py", "import sys\nbreakpoint()\n")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda _: "adjust lint policy")
-    monkeypatch.setattr(init_wizard, "_choose", lambda pages, selected: selected.discard("python-basics"))
+    def drop_basics(pages: object, answers: init_wizard.Answers, review: object) -> None:
+        answers.selected.discard("python-basics")
+        answers.reason = "adjust lint policy"
+
+    monkeypatch.setattr(init_wizard, "_choose", drop_basics)
     assert cli(repo, "init", "--no-commands", "--no-baseline") == 0
     assert load_config(repo.root).ruff_select == ()
     assert cli(repo, "check") == 0
     capsys.readouterr()
-    monkeypatch.setattr(init_wizard, "_choose", lambda pages, selected: selected.add("python-debug"))
+    monkeypatch.setattr(init_wizard, "_choose", lambda pages, answers, review: answers.selected.add("python-debug"))
     assert cli(repo, "init", "--no-commands", "--no-baseline") == 1
     out = capsys.readouterr().out
     assert "ruff:T100" in out and "ruff:F401" not in out
-    monkeypatch.setattr(init_wizard, "_choose", lambda pages, selected: selected.add("python-basics"))
+    monkeypatch.setattr(init_wizard, "_choose", lambda pages, answers, review: answers.selected.add("python-basics"))
     assert cli(repo, "init", "--no-commands", "--no-baseline") == 1
     out = capsys.readouterr().out
     assert "ruff:T100" in out and "ruff:F401" in out
@@ -323,3 +329,88 @@ def test_ui_language_preserves_findings(repo: Repo, capsys: pytest.CaptureFixtur
         assert cli(repo, "check", "--ui-lang", language) == 1
         out = capsys.readouterr().out
         assert "example.py:1 [engine:comment-ban]" in out and expected in out
+
+
+def test_invalid_probe_timeout_hides_internal_names(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as finished:
+        main(["init", "--probe-timeout", "abc"])
+    assert finished.value.code == 2
+    err = capsys.readouterr().err
+    assert "_positive_seconds" not in err and "时限必须是正整数（秒）" in err
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "expected"),
+    [
+        (KeyboardInterrupt(), 130, "已取消。"),
+        (PermissionError(13, "Permission denied", ".engine/baseline.json"), 1, "vibe-engine：.engine/baseline.json：Permission denied"),
+    ],
+)
+def test_main_reports_interrupts_and_io_errors_without_traceback(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    error: BaseException, code: int, expected: str,
+) -> None:
+    from vibe_engine import doctor
+
+    repo.configure()
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(doctor, "report", fail)
+    assert cli(repo, "doctor") == code
+    err = capsys.readouterr().err
+    assert expected in err and "Traceback" not in err
+
+
+def test_hook_io_errors_keep_their_original_behavior(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vibe_engine import hook
+
+    def fail(*args: object) -> int:
+        raise PermissionError(13, "Permission denied", "state.json")
+
+    monkeypatch.setattr(hook, "stop", fail)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    with pytest.raises(PermissionError):
+        main(["hook", "stop"])
+
+
+def test_no_hardcoded_cjk_outside_messages_and_matchers() -> None:
+    import ast
+    import re
+    from pathlib import Path
+    from vibe_engine import messages
+
+    cjk = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]")
+    allowed = {
+        ("checks/shared.py", 23),
+        ("doctor.py", 337),
+        ("doctor.py", 338),
+        ("doctor.py", 347),
+        ("doctor.py", 427),
+    }
+    root = Path(messages.__file__).parent
+    found = []
+    for path in sorted(root.rglob("*.py")):
+        if path.name == "messages.py":
+            continue
+        rel = path.relative_to(root).as_posix()
+        for node in ast.walk(ast.parse(path.read_bytes())):
+            if (isinstance(node, ast.Constant) and isinstance(node.value, str) and cjk.search(node.value)
+                    and (rel, node.lineno) not in allowed):
+                found.append((rel, node.lineno, node.value))
+    assert found == []
+
+
+def test_language_resolution_priority(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vibe_engine.cli import _language
+
+    repo.git("init", "-q")
+    monkeypatch.setenv("LANG", "zh_CN.UTF-8")
+    monkeypatch.delenv("VIBE_ENGINE_UI_LANG", raising=False)
+    assert _language(["--root", str(repo.root)]) == "en"
+    repo.git("config", "--local", "vibe-engine.language", "zh")
+    assert _language(["--root", str(repo.root)]) == "zh"
+    monkeypatch.setenv("VIBE_ENGINE_UI_LANG", "en")
+    assert _language(["--root", str(repo.root)]) == "en"
+    assert _language(["--root", str(repo.root), "--ui-lang", "zh"]) == "zh"

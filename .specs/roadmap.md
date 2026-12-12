@@ -26,6 +26,7 @@ Python 3.9+、Git、TOML、Ruff、ShellCheck、ast-grep、可选 Mypy 和 TypeSc
 - [x] 首次接入按项目类型导入常见 `.gitignore` 规则。`vibe-engine ignore` 提供带命中路径的预览和确认导入，已有规则内容和 Git 索引原样保留。
 - [x] 自动接入的 pytest 默认启用本地选测，CI 跑全套。试跑超过 5 秒的命令移出收工关卡。
 - [x] TypeScript 原生检查支持按源码行记存量，提交使用暂存快照，增量缓存留在临时目录。JS 调试预设覆盖空 Promise 拒绝回调。
+- [x] 统一 CLI 体验：`init` 全程留在全屏 TUI（含行内编辑和 Review 页）；`--help` 按分组附一句话说明；顶层统一兜底 `KeyboardInterrupt`（130）与 `OSError`（1）；`check` 按文件分组并支持 TTY/`NO_COLOR` 着色，`--all` 不截断；`doctor` 表格按显示宽度对齐；清理非 `messages.py` 的硬编码中文并按 `--ui-lang` > `VIBE_ENGINE_UI_LANG` > `git config`（local 再 global）> 英文探测语言。
 
 ## 开发减负验证
 

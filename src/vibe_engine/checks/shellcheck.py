@@ -51,7 +51,7 @@ def check(config: Config, files: list[str], sources: dict[str, list[str]]) -> tu
             row = item.get("line") or 1
             code = item["code"]
             text = lines[row - 1].strip() if 0 < row <= len(lines) else ""
-            message = f"{item.get('message', '')}（https://www.shellcheck.net/wiki/SC{code}）"
+            message = tr("{0} ({1})").format(item.get('message', ''), f'https://www.shellcheck.net/wiki/SC{code}')
             fixed = Fix("safe", tr("shellcheck supplied a patch")) if item.get("fix") else None
             found.append(Violation(f"shellcheck:SC{code}", rel, row, message, text, fixed))
     return found, errors

@@ -92,7 +92,7 @@ def _sync_base(root: Path, policy: GitWorkflow, remote: str) -> str:
         if local is None:
             _run(root, "branch", "--", policy.base, remote)
         else:
-            _run(root, "update-ref", "-m", "vibe-engine: 同步基准", policy.base_ref, remote, local)
+            _run(root, "update-ref", "-m", "vibe-engine: sync base", policy.base_ref, remote, local)
     else:
         _clean(checked)
         if _branch(checked) != policy.base_ref or _sha(checked, "HEAD") != local:
@@ -282,7 +282,7 @@ def _install(root: Path, policy: GitWorkflow, before: str, candidate: str) -> No
         raise ConfigError(tr("Refusing non-fast-forward update to {0}. Candidate {1} lacks base {2}.").format(policy.base, candidate, before))
     checked = _base_worktree(root, policy)
     if checked is None:
-        _run(root, "update-ref", "-m", "vibe-engine: 本地交付", policy.base_ref, candidate, before)
+        _run(root, "update-ref", "-m", "vibe-engine: local delivery", policy.base_ref, candidate, before)
     else:
         _clean(checked)
         if _branch(checked) != policy.base_ref or _sha(checked, "HEAD") != before:
@@ -321,7 +321,7 @@ def can_resolve_conflict(root: Path, path: Path) -> bool:
 
 def _merge_delivery_base(root: Path, base: str) -> None:
     try:
-        _run(root, "-c", "submodule.recurse=false", "merge", "--no-squash", "--no-overwrite-ignore", "-m", "chore: 同步交付基准", base)
+        _run(root, "-c", "submodule.recurse=false", "merge", "--no-squash", "--no-overwrite-ignore", "-m", "chore: sync delivery base", base)
     except ConfigError as error:
         admin = Path(_run(root, "rev-parse", "--absolute-git-dir"))
         merge_head = admin / "MERGE_HEAD"

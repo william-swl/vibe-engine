@@ -114,7 +114,7 @@ def _default_commit_gate(root: Path, state: install_state.InstallState, *, prefe
         state.shared.claim(install_state.HOOKS_PATH)
         return [*lines, tr("Set core.hooksPath to .githooks. Repeat vibe-engine init in each clone.")]
     folder, names = active
-    kept = "、".join(names)
+    kept = tr(", ").join(names)
     target = folder / "pre-commit"
     existing = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
     if existing is None or existing == GIT_HOOK:
@@ -235,7 +235,7 @@ def _restore_generated_file(state: install_state.InstallState, key: str, label: 
         hook = install_state.target(state.root, key)
         current = install_state.snapshot(hook)
     except ConfigError as error:
-        return f"{label}：{error}"
+        return tr("{0}: {1}").format(label, error)
     if hook is None:
         return None
     kept = tr("{0}: kept modified file {1}. Review it manually.").format(label, hook)
@@ -281,7 +281,7 @@ def _restore_local_gate(state: install_state.InstallState, key: str, label: str)
         hook = install_state.target(state.root, key)
         current = install_state.snapshot(hook)
     except ConfigError as error:
-        return f"{label}：{error}"
+        return tr("{0}: {1}").format(label, error)
     change = shared.changes[key]
     if hook is None or current not in (None, change.before, change.after):
         return tr("{0}: kept modified file {1}. Review it manually.").format(label, hook)
@@ -595,7 +595,7 @@ def record_existing_baseline(root: Path) -> str:
         return tr("Kept existing baseline.")
     collected = collect_full(config)
     if collected.errors:
-        details = "；".join(collected.errors[:2])
+        details = tr("; ").join(collected.errors[:2])
         raise ConfigError(tr("Setup files kept. Baseline failed: {0}. Fix it and run vibe-engine init --baseline.").format(details))
     entries = baseline.count(collected.violations)
     version = mypy.version(config) if config.mypy.enabled else None

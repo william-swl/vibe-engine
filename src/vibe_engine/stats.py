@@ -157,7 +157,7 @@ def _render_attention_metrics(found: dict) -> list[str]:
 def render_attention(found: dict) -> str:
     lines = [tr("Rules to review:"), *_render_attention_metrics(found)]
     for agent, metrics in found.get("by_agent", {}).items():
-        lines.append(f"  {agent}：")
+        lines.append(tr("{0}: {1}").format(f"  {agent}", "").rstrip())
         lines.extend(f"  {line}" for line in (_render_attention_metrics(metrics) or [tr("  None yet.")]))
     if found["quiet"]:
         lines.append(tr("  No blocks or baseline entries over {0} days:").format(found['span_days']))

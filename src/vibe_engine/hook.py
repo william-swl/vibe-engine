@@ -136,7 +136,7 @@ class Tamper:
     def note(self) -> str | None:
         if not self.recorded:
             return None
-        return tr("vibe-engine: documented relaxations this turn:") + "；".join(self.recorded[:LOCATIONS]) + "。"
+        return tr("vibe-engine: documented relaxations this turn:") + tr("; ").join(self.recorded[:LOCATIONS]) + tr("{0}.").format("")
 
 
 def _before_text(guarded: dict | None, root: Path, name: str) -> str | None:
@@ -165,7 +165,7 @@ def tampering(root: Path, guarded: dict | None, config: Config, before: Config |
 def stale_lines(stale: list) -> list[str]:
     lines = []
     for command in stale:
-        name = f"（{command.feature}）" if command.feature else ""
+        name = f" ({command.feature})" if command.feature else ""
         lines.append(tr("[engine:unverified] Files for {0}{1} changed. Run vibe-engine verify {2} to refresh evidence.").format(command.name, name, command.name))
     return lines
 
@@ -181,7 +181,7 @@ def edit_brief(violations: list[Violation]) -> tuple[str, set[str]]:
     shown = set()
     for rule, found in sorted(groups.items()):
         locations = ", ".join(f"L{line}" for line in sorted({item.line for item in found})[:EDIT_LOCATIONS])
-        prefix = f"[{_short(rule, 120)}] {locations}："
+        prefix = tr("{0}: {1}").format(f"[{_short(rule, 120)}]", locations) + " "
         if len(prefix) + 16 > remaining:
             continue
         text = prefix + _short(found[0].message, min(140, remaining - len(prefix) - 1))
@@ -268,7 +268,7 @@ def _receipt(config: Config, result: Result, changed: set[str] | None, seconds: 
     if result.commands:
         parts.append(tr("{0}/{1} commands passed").format(passed, len(result.commands)))
         parts.extend(command.selection for command in result.commands if command.selection)
-    return "，".join(parts) + tr(" ({0:.1f}s).").format(seconds)
+    return tr(", ").join(parts) + tr(" ({0:.1f}s).").format(seconds)
 
 
 def _released(result: Result, tamper: Tamper, unverified: int = 0) -> str:
@@ -277,9 +277,9 @@ def _released(result: Result, tamper: Tamper, unverified: int = 0) -> str:
         counts["engine:unverified"] = unverified
     if tamper.blocking:
         counts["engine:loosening"] = tamper.count
-    left = "；".join(tr("{0}: {1} findings").format(rule, count) for rule, count in counts.most_common(6))
-    failed = "、".join(command.name for command in result.commands if not command.ok and not command.timed_out)
-    detail = "，".join(part for part in (left and tr("Unresolved rules: {0}").format(left), failed and tr("Failed commands: {0}").format(failed)) if part)
+    left = tr("; ").join(tr("{0}: {1} findings").format(rule, count) for rule, count in counts.most_common(6))
+    failed = tr(", ").join(command.name for command in result.commands if not command.ok and not command.timed_out)
+    detail = tr(", ").join(part for part in (left and tr("Unresolved rules: {0}").format(left), failed and tr("Failed commands: {0}").format(failed)) if part)
     return tr("vibe-engine: released after {0} consecutive blocks. Commit and CI will still enforce these checks. {1}").format(MAX_BLOCKS, detail)
 
 
@@ -359,7 +359,7 @@ def _session_workflow(config: Config) -> list[str]:
         lines.append(tr("- Stop runs up to {0} relevant checks automatically.").format(automatic))
     manual = [command.name for command in config.commands if command.verify and "hook" not in command.gates and not command.defers_hook_evidence]
     if manual:
-        selection = "、".join(manual)
+        selection = tr(", ").join(manual)
         names = selection if len(selection) <= 280 else tr("List pending commands with vibe-engine verify --needed")
         lines.append(tr("- Verify affected features with vibe-engine verify: {0}.").format(names))
     return lines
@@ -601,7 +601,7 @@ def _check_error(stop_session: _StopSession, error: ConfigError, source: str) ->
         stop_session.record("config-released", None, None, output_chars=len(notice) + 1 + _system_message(notice))
         return 0
     _save_state(stop_session.state_file, {"blocks": blocks, "rules": {}})
-    notice = f"vibe-engine：{error}"
+    notice = tr("vibe-engine: {0}").format(error)
     print(notice, file=sys.stderr)
     stop_session.record(f"config-error-{blocks}", None, None, output_chars=len(notice) + 1)
     return BLOCK
@@ -631,7 +631,7 @@ def _stop_policy(
     frozen_paths = changed if changed is not None else set(touch.dirty(root) or {})
     linter_paths = sorted(path for path in frozen_paths if tool_config(path, before, config))
     linter_note = (
-        tr("Tool settings changed: {0}. Review check scope and strictness.").format('、'.join(linter_paths))
+        tr("Tool settings changed: {0}. Review check scope and strictness.").format(tr(', ').join(linter_paths))
         if linter_paths else ""
     )
     frozen = freeze.violations(frozen_paths, *((before, config) if before is not None else (config,)))

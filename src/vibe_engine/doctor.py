@@ -4,10 +4,11 @@ import os
 import re
 import shlex
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 from .messages import tr
-from . import __version__, agents, astgrep, baseline, codex_status, events, freeze, onboarding
+from . import __version__, agents, astgrep, baseline, codex_status, events, freeze, onboarding, term
 from .checks import mypy, tsc
 from .config import BASELINE_NAME, Config, shared_path
 from .files import discover, git
@@ -298,7 +299,7 @@ def _agent_lines(hooks: list[dict], notes: list[dict[str, str]]) -> list[str]:
         if not where and any(row["present"] is None for row in stops):
             lines.append(tr("  Unknown  {0}: cannot verify setup").format(agent))
         else:
-            lines.append(_line(bool(where), f"{agent}：" + ("、".join(where) + tr(" scope active") if where else tr("not configured"))))
+            lines.append(_line(bool(where), tr("{0}: {1}").format(agent, tr(", ").join(where) + tr(" scope active") if where else tr("not configured"))))
     return [*lines, *("        " + _item_text(item) for item in notes)]
 
 
@@ -393,7 +394,8 @@ def tool_checks(config: Config, counts: dict[str, int]) -> list[dict[str, str]]:
     found = []
     for name, package, version, location in checks:
         installed = bool(version or location)
-        detail = f"{name} {version or ''}".strip() + (f"（{location}）" if location else "")
+        head = f"{name} {version or ''}".strip()
+        detail = tr("{0} ({1})").format(head, location) if location else head
         if not installed:
             detail = tr("{0}: {1}. Install with pip install {2}").format(name, tr('required') if needs[name] else tr('not needed'), package)
         status = "ready" if installed else ("missing" if needs[name] else "unused")
@@ -404,21 +406,27 @@ def tool_checks(config: Config, counts: dict[str, int]) -> list[dict[str, str]]:
             continue
         version = checker.version(config)
         invocation = shlex.join(checker.command(config))
-        detail = (f"{label} {version}（{invocation}）" if version else
+        detail = (tr("{0} ({1})").format(f"{label} {version}", invocation) if version else
                   tr("{0} unavailable ({1}). Install {2} or set [{3}].command.").format(label, invocation, label, name))
         found.append({"name": name, "status": "ready" if version else "missing", "detail": _redact_home(detail),
                       "version": version or "", "where": _redact_home(invocation)})
     return found
 
 
+def _table(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> list[str]:
+    widths = [max(term.display_width(cell) for cell in column) for column in zip(headers, *rows)]
+    return ["  " + "  ".join(term.ljust(cell, width) for cell, width in zip(row, widths[:-1])) + f"  {row[-1]}"
+            for row in (headers, *rows)]
+
+
 def _tool_lines(tools: list[dict[str, str]]) -> list[str]:
     status = {"ready": tr("Ready"), "missing": tr("Missing"), "unused": tr("Unused")}
-    lines = [tr("Tools"), tr("  Tool        Status  Version / path or notes")]
+    rows = []
     for item in tools:
         name = "Mypy" if item["name"] == "mypy" else item["name"]
-        detail = item["detail"].removeprefix(name).lstrip(" ：")
-        lines.append(f"  {name:<12}{status[item['status']]}  {detail or '—'}")
-    return lines
+        detail = item["detail"].removeprefix(name).lstrip(" ：:")
+        rows.append((name, status[item["status"]], detail or "—"))
+    return [tr("Tools"), *_table((tr("Tool"), tr("Status"), tr("Version / path or notes")), rows)]
 
 
 def _codex_lines(codex: dict, notes: list[dict[str, str]]) -> list[str]:
@@ -426,13 +434,12 @@ def _codex_lines(codex: dict, notes: list[dict[str, str]]) -> list[str]:
     if codex["hooks"]:
         flag = {True: tr("Enabled"), False: tr("Disabled"), None: tr("Unknown")}.get(codex["enabled"], tr("Unknown"))
         labels = {"trusted": tr("Trusted"), "untrusted": tr("Untrusted"), "unknown": tr("Unknown"), "unreviewed": tr("Unreviewed"), "disabled": tr("Inactive"), "mismatch": tr("Definition or version mismatch")}
+        rows = [({"project": tr("project"), "user": tr("user")}.get(row["scope"], tr("Unknown scope")), row["event"], labels[row["status"]])
+                for row in codex["hooks"]]
         lines += [
-            tr("  Hooks: {0}. Project trust: {1}").format(flag, labels[codex['project']]),
-            tr("  Scope     Event              Review"),
+            tr("  Hooks: {0}. Project trust: {1}").format(flag, labels[codex["project"]]),
+            *_table((tr("Scope"), tr("Event"), tr("Review")), rows),
         ]
-        for row in codex["hooks"]:
-            scope = {"project": tr("project"), "user": tr("user")}.get(row["scope"], tr("Unknown scope"))
-            lines.append(f"  {scope}      {row['event']:<18}{labels[row['status']]}")
     lines.extend(f"  - {_item_text(item)}" for item in notes)
     return [tr("Codex hook review"), *lines] if lines else []
 

@@ -103,10 +103,10 @@ def set_key(text: str, section: str, key: str, value: Any) -> str:
     if _complete(changed) and tomllib.loads(changed) == before:
         return changed
     if not section or "." not in key or section not in before:
-        raise ConfigError(f"无法安全地编辑 {key}，请在 engine.toml 中调整这一项。")
+        raise ConfigError(tr("Cannot safely edit {0}. Adjust it in engine.toml.").format(key))
     if re.search(rf'(?m)^\s*(?:{section}|"{section}"|\'{section}\')\s*=', text):
         return set_key(text, "", section, before[section])
-    raise ConfigError(f"无法安全地编辑 {key}，请在 engine.toml 中调整这一项。")
+    raise ConfigError(tr("Cannot safely edit {0}. Adjust it in engine.toml.").format(key))
 
 
 def remove_command(text: str, name: str) -> str:
@@ -131,7 +131,7 @@ def remove_command(text: str, name: str) -> str:
         return set_key(text, "", "command", data["command"])
     if re.search(r"(?m)^\s*command\s*=", text):
         return set_key(text, "", "command", [])
-    raise ConfigError(f"无法安全地移除命令 {name}，请在 engine.toml 中调整。")
+    raise ConfigError(tr("Cannot safely remove command {0}. Adjust it in engine.toml.").format(name))
 
 
 def read_config_text(path: Path) -> str:

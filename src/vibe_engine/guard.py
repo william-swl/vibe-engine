@@ -202,10 +202,10 @@ def _baseline_growth(
 def _unrecorded_loosening(base_text: str | None, before: Config | None, after: Config) -> list[str]:
     items = loosening.diff(before, after) if before else []
     gone = [
-        f"{name} 删除"
+        f"{name} removed"
         for names in baseline.recorded_shared_rules(base_text).values()
         for name in names
-        if name not in after.active_rule_names and f"{name} 删除" not in items
+        if name not in after.active_rule_names and f"{name} removed" not in items
     ]
     return loosening.unrecorded([*items, *gone], before, after) if before else []
 
@@ -229,7 +229,7 @@ def run_guard(root: Path, ref: str) -> tuple[bool, list[str]]:
     if any(freeze.active(config) for config in configs):
         lines.extend(tr("[{0}] {1} changed since {2}. {3}").format(row.rule, row.path, ref, row.message) for row in freeze.violations(paths, *configs))
     plans = development_plans.violations(loosening.plan_config(before, after), paths)
-    lines.extend(f"[{row.rule}] {row.path}：{row.message}" for row in plans)
+    lines.extend(tr("{0}: {1}").format(f"[{row.rule}] {row.path}", row.message) for row in plans)
     base_text = _show(root, commit, BASELINE_NAME)
     current = baseline.load(root)
     if base_text is not None and current is None:

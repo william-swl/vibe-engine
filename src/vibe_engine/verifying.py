@@ -24,7 +24,7 @@ def _tail(output: str, *, compact: bool = False) -> str:
 def run(config: Config, name: str, *, compact: bool = False) -> tuple[bool, list[str]]:
     command = next((item for item in config.commands if item.name == name), None)
     if command is None:
-        known = "、".join(item.name for item in config.commands) or tr("(no commands yet)")
+        known = tr(", ").join(item.name for item in config.commands) or tr("(no commands yet)")
         raise ConfigError(tr("Unknown command {0} in engine.toml. Available: {1}").format(name, known))
     before = evidence.digest(config, command) if command.verify else ""
     started = time.monotonic()
@@ -112,7 +112,7 @@ def needed(config: Config, paths: list[str] | None = None, *, verbose: bool = Fa
     for command in config.commands:
         if not command.verify or (touched is not None and not any(evidence.matches(command, rel) for rel in touched)):
             continue
-        label = f"{command.name}（{command.feature}）" if command.feature else command.name
+        label = tr("{0} ({1})").format(command.name, command.feature) if command.feature else command.name
         if evidence.is_fresh(config, command):
             if verbose:
                 lines.append(tr("{0}: valid evidence").format(label))

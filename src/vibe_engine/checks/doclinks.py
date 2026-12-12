@@ -141,7 +141,7 @@ def _scan(rel: str, source: str, files: set[str], folders: set[str], roots: tupl
                 fix = Fix("safe", tr("Use `{0}`").format(replacement), TextEdit(start, raw, replacement, source))
                 message = tr("Root link `{0}` can use `{1}`.").format(raw, replacement)
             elif existing:
-                message = tr("Multiple targets for root link `{0}`: {1}. Confirm the target and use a relative path.").format(raw, '、'.join(existing))
+                message = tr("Multiple targets for root link `{0}`: {1}. Confirm the target and use a relative path.").format(raw, tr(', ').join(existing))
             else:
                 message = tr("Missing target for root link `{0}`. Check site routing or use a relative path.").format(raw)
             violations.append(Violation(ABSOLUTE, rel, line, message, raw, fix))

@@ -439,8 +439,8 @@ def _banned_target(item: dict, form: str, value: str) -> tuple[str, str]:
 def _banned(item: dict) -> BannedApi:
     forms = [form for form in FORM_LANGUAGES if form in item]
     if len(forms) != 1:
-        found = "、".join(forms) if forms else tr("none supplied")
-        raise ConfigError(tr("[[banned]] requires exactly one of {0}, got {1}").format('、'.join(FORM_LANGUAGES), found))
+        found = tr(", ").join(forms) if forms else tr("none supplied")
+        raise ConfigError(tr("[[banned]] requires exactly one of {0}, got {1}").format(tr(', ').join(FORM_LANGUAGES), found))
     form = forms[0]
     value = _string(item, form, "[[banned]]")
     lang = _lang(item, f"[[banned]] {value}")

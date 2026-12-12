@@ -157,7 +157,7 @@ def workspace_warnings(root: Path) -> list[str]:
     )
     if not touched:
         return []
-    names = "、".join(tr("{0} (via {1})").format(package, links[package]) for package in touched[:5])
+    names = tr(", ").join(tr("{0} (via {1})").format(package, links[package]) for package in touched[:5])
     more = tr(" ({0} packages total)").format(len(touched)) if len(touched) > 5 else ""
     warning = (
         tr("Partial staging: node_modules links {0}{1} to the worktree. Snapshot commands import the worktree versions of these packages. Stage all their changes or rerun tests in a clean checkout before committing.").format(names, more)

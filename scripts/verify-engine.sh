@@ -80,7 +80,7 @@ guard_flow() {
 	rm -f engine.toml.bak
 	git commit -qam loosen
 	expect_fail "$CE" guard --base main
-	expect_text "rules.no_suppression 关闭" "$WORK/out"
+	expect_text "rules.no_suppression off" "$WORK/out"
 }
 
 report_flow() {
@@ -292,7 +292,7 @@ architecture_flow() {
 	"$CE" graph --depth 2 >"$WORK/graph-second"
 	cmp "$WORK/graph" "$WORK/graph-second"
 	expect_text '^flowchart LR$' "$WORK/graph"
-	expect_text '==>|循环、违反边界|' "$WORK/graph"
+	expect_text '==>|循环, 违反边界|' "$WORK/graph"
 	expect_text '-\.->|仅类型|' "$WORK/graph"
 	"$CE" graph --focus ui.a --depth 2 >"$WORK/graph-focus"
 	expect_text 'core/b.py' "$WORK/graph-focus"
@@ -340,9 +340,9 @@ freeze_flow() {
 	sed -i.bak 's/paths = \["a.py"\]/paths = ["different.py"]/' engine.toml
 	rm -f engine.toml.bak
 	expect_fail "$CE" guard --base main
-	expect_text 'frozen:a.py 缩小冻结范围或期限' "$WORK/out"
+	expect_text 'frozen:a.py narrowed scope or expiry' "$WORK/out"
 	expect_text 'frozen:a.py.*a.py 相对 main 有改动' "$WORK/out"
-	printf '\n[[loosened]]\nwhat = "frozen:a.py 缩小冻结范围或期限"\nwhy = "approved scope change"\ndate = "2026-01-01"\n' >>engine.toml
+	printf '\n[[loosened]]\nwhat = "frozen:a.py narrowed scope or expiry"\nwhy = "approved scope change"\ndate = "2026-01-01"\n' >>engine.toml
 	expect_fail "$CE" guard --base main
 	expect_text 'frozen:a.py.*a.py 相对 main 有改动' "$WORK/out"
 	git mv moved.py a.py

@@ -255,7 +255,7 @@ def _expected_dirs(base: Path, item: DependencyRoot, targets: list[Path]) -> lis
 def _unignored(paths: set[str], *, directories: bool = False) -> None:
     if not paths:
         return
-    shown = "、".join(sorted(paths)[:4])
+    shown = tr(", ").join(sorted(paths)[:4])
     more = tr(" ({0} more)").format(len(paths) - 4) if len(paths) > 4 else ""
     noun = tr("dependency directories") if directories else tr("installed files")
     raise ConfigError(tr("Unignored {0}: {1}{2}. Commit matching .gitignore rules. Run vibe-engine deps prepare in the feature worktree or retry vibe-engine git finish.").format(noun, shown, more))

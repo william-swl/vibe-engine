@@ -183,7 +183,7 @@ def _unproven_note(root: Path, name: str, has_example: bool) -> str:
     config = load_config(root)
     violations, _, _ = collect(config)
     found = [violation for violation in violations if violation.rule == name or violation.rule.startswith(name + ".")]
-    lines = [tr("This rule matches {0} locations").format(len(found)) + ("：" if found else "。")]
+    lines = [tr("This rule matches {0} locations").format(len(found)) + (tr(": ") if found else tr("{0}.").format(""))]
     lines += [f"    {violation.path}:{violation.line}" for violation in found[:3]]
     if not found:
         lines.append(tr("Add a --bad example or run vibe-engine rules verify."))
@@ -246,7 +246,7 @@ def _rules_verify(args: argparse.Namespace) -> int:
     checked = sum(bool(item.bad or item.good) for item in config.banned)
     checked += sum(bool(item.bad or item.good) for item in config.boundaries)
     for failure in failures:
-        print(f"{failure.rule}：{failure.message}")
+        print(tr("{0}: {1}").format(failure.rule, failure.message))
     print(tr("Rule examples: {0} rules, {1} failures, {2} without a bad example.").format(checked, len(failures), len(rules_verify.unproven(config))))
     return 1 if failures else 0
 
@@ -356,15 +356,11 @@ def _init(args: argparse.Namespace) -> int:
     if args.package and not args.with_mypy:
         raise ConfigError(tr("--package requires --with-mypy."))
     interactive = not args.dry_run and not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
-    try:
-        activated = _activate_clone(args, root, names, interactive)
-        return _run_init(args, root, names, interactive) if activated is None else activated
-    except (EOFError, KeyboardInterrupt):
-        print(tr("\nCancelled."), file=sys.stderr)
-        return 130
+    activated = _activate_clone(args, root, names, interactive)
+    return _run_init(args, root, names, interactive) if activated is None else activated
 
 
-def _confirm_installation(before: Config, after: Config, names: tuple[str, ...] | None, force: bool) -> bool:
+def _installation_notes(before: Config, after: Config, names: tuple[str, ...] | None, force: bool) -> list[str]:
     notes = []
     if before.git_workflow != after.git_workflow:
         policy = after.git_workflow
@@ -376,17 +372,14 @@ def _confirm_installation(before: Config, after: Config, names: tuple[str, ...] 
         action = tr("Install") if after.init_commit_msg else tr("Remove the managed")
         notes.append(tr("Commit titles: {0} commit-msg hook.").format(action))
     if before.development_plans != after.development_plans:
-        notes.append(tr("Development plans: ") + development_plans.preview_ignore(after) + "。")
+        notes.append(tr("Development plans: {0}.").format(development_plans.preview_ignore(after)))
     if before.init_agents != after.init_agents:
         selected = ", ".join(scaffold.selected_agents(after, names)) or tr("None")
         notes.append(tr("Agents receiving hooks and skills: {0}.").format(selected))
     if before.init_generate_ci != after.init_generate_ci or force:
         ci_action = tr("Create or replace template") if force else tr("Create template if missing")
-        notes.append("CI：" + (ci_action if after.init_generate_ci else tr("Keep existing CI")) + "。")
-    if not notes:
-        return True
-    print(tr("\nInstallation changes"), *(f"\n  {line}" for line in notes), sep="")
-    return input(tr("Apply these changes? [y/N] ")).strip().lower() in ("y", "yes")
+        notes.append(tr("CI: {0}.").format(ci_action if after.init_generate_ci else tr("Keep existing CI")))
+    return notes
 
 
 def _setup_summary(args: argparse.Namespace, config: Config, names: tuple[str, ...] | None,
@@ -412,10 +405,9 @@ def _setup_summary(args: argparse.Namespace, config: Config, names: tuple[str, .
         print(tr("Preview only. No changes made."), flush=True)
 
 
-def _allow_commands(interactive: bool, enabled: bool, has_commands: bool) -> bool:
-    if interactive and enabled and has_commands:
-        return input(tr("Run these commands in this trusted project? [y/N] ")).strip().lower() in ("y", "yes")
-    return enabled
+def _pending_commands(planned: Config, candidates: dict[str, detect.Candidate]) -> list[str]:
+    return [item.run for item in candidates.values() if item.name != "mypy" and detect.suggested(planned, item)
+            and detect.configured_command(planned, item) is None]
 
 
 def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | None, interactive: bool) -> int:
@@ -424,23 +416,22 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
     text = scaffold.render_config(args.profile) if fresh else init_toml.read_config_text(path)
     config = parse_config(text, root)
     candidates = {item.name: item for item in detect.candidates(root)}
-    updated, auto_mypy, notes = init_wizard.select(
+
+    def describe(planned: Config) -> tuple[list[str], list[str]]:
+        commands = [] if args.no_commands else [item.run for item in planned.commands] + _pending_commands(planned, candidates)
+        return _installation_notes(config, planned, names, args.force), commands
+
+    outcome = init_wizard.select(
         text, config, candidates, fresh=fresh, interactive=interactive, explicit_mypy=args.with_mypy, agent_override=names,
-        advanced=args.advanced, preview=args.dry_run,
+        advanced=args.advanced, preview=args.dry_run, describe=describe,
     )
-    if not fresh and updated != text:
-        updated = init_wizard.record_loosening(updated, config)
+    updated, auto_mypy, notes = outcome.text, outcome.auto_mypy, outcome.notes
     planned = parse_config(updated, root)
-    if interactive and not _confirm_installation(config, planned, names, args.force):
-        print(tr("Cancelled."))
-        return 130
-    run_commands = not args.no_commands
-    pending = [item.run for item in candidates.values() if item.name != "mypy" and detect.suggested(planned, item)
-               and detect.configured_command(planned, item) is None]
+    run_commands = not args.no_commands and (outcome.run_commands if interactive else True)
+    pending = _pending_commands(planned, candidates)
     _setup_summary(args, planned, names, pending=pending)
     if args.dry_run:
         return 0
-    run_commands = _allow_commands(interactive, run_commands, bool(planned.commands or pending))
     with scaffold.installation(root) as state:
         original = install_state.snapshot(install_state.target(root, CONFIG_NAME))
         if (original is not None if fresh else original is None or original.text != text):
@@ -486,8 +477,11 @@ def _activate_clone(args: argparse.Namespace, root: Path, names: tuple[str, ...]
         return None
     if (root / install_state.STATE).is_file() and doctor.commit_gate(root)["active"]:
         return None
-    if interactive and input(tr("Existing project. Activate local Git and agent hooks and check the environment? [Y/n] ")).strip().lower() not in ("", "y", "yes"):
-        return None
+    if interactive:
+        from prompt_toolkit.shortcuts import confirm
+
+        if not confirm(tr("Existing project. Activate local Git and agent hooks and check the environment?")):
+            return None
     config = load_config(root)
     _setup_summary(args, config, names, activate=True)
     if args.dry_run:
@@ -604,12 +598,15 @@ def _feedback(args: argparse.Namespace) -> int:
     if not (any(args.rule in ids for ids in declared.values()) or args.rule.startswith(("engine:", "ruff:", "shellcheck:", "command:", "mypy:", "docs:", "frozen:"))):
         raise ConfigError(tr("Unknown rule {0}. Run vibe-engine rules to list available rules.").format(args.rule))
     events.record(root, {"kind": stats.FEEDBACK, "rule": args.rule, "false_positive": args.false_positive, "note": args.note})
-    print(tr("Recorded feedback for {0}").format(args.rule) + (tr(" (false positive).") if args.false_positive else "。"))
+    print(tr("Recorded feedback for {0}").format(args.rule) + (tr(" (false positive).") if args.false_positive else tr("{0}.").format("")))
     return 0
 
 
 def _positive_seconds(value: str) -> int:
-    seconds = int(value)
+    try:
+        seconds = int(value)
+    except ValueError:
+        seconds = 0
     if seconds <= 0:
         raise argparse.ArgumentTypeError(tr("Timeout must be a positive integer in seconds"))
     return seconds
@@ -621,13 +618,30 @@ class _MainHelp(argparse.RawDescriptionHelpFormatter):
             super().add_argument(action)
 
 
+def _command_groups() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    return (
+        (tr("Daily use"), ("init", "check", "fix", "verify", "doctor")),
+        (tr("Rules and baselines"), ("rule", "rules", "baseline", "guard", "feedback")),
+        (tr("Reports"), ("report", "stats", "graph", "commands")),
+        (tr("Workflow and maintenance"), ("git", "deps", "install-hooks", "uninstall", "ignore")),
+        (tr("Internal"), ("hook",)),
+    )
+
+
+def _command_overview(commands: argparse._SubParsersAction) -> str:
+    summaries = {action.dest: action.help or "" for action in commands._choices_actions}
+    groups = _command_groups()
+    width = max(len(name) for _, names in groups for name in names)
+    sections = []
+    for title, names in groups:
+        sections.append("\n".join([title, *(f"  {name.ljust(width)}  {summaries[name]}" for name in names)]))
+    return "\n\n".join([*sections, tr("Run vibe-engine <command> --help for usage.")])
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vibe-engine", description=tr("Run consistent checks in every repository"),
         formatter_class=_MainHelp,
-        epilog=(
-            tr("Daily use\n  init, check, fix, verify, doctor\n\nRules and baselines\n  rule, rules, baseline, guard, feedback\n\nReports\n  report, stats, graph, commands\n\nWorkflow and maintenance\n  git, deps, install-hooks, uninstall, ignore\n\nInternal\n  hook\n\nRun vibe-engine <command> --help for usage.")
-        ),
     )
     parser.add_argument("--version", action="version", version=__version__)
     shared = argparse.ArgumentParser(add_help=False)
@@ -816,6 +830,7 @@ def build_parser() -> argparse.ArgumentParser:
     summary.add_argument("--by-agent", "--activity", action="store_true", help=tr("Show hook activity by gate, environment and agent"))
     summary.add_argument("--trial", action="store_true", help=tr("Evaluate the two-week trial criteria"))
     summary.set_defaults(handler=_stats)
+    parser.epilog = _command_overview(commands)
     _language_option(parser)
     return parser
 
@@ -835,20 +850,40 @@ def _language(argv: list[str]) -> str:
     flags, _ = parser.parse_known_args(argv)
     if flags.ui_lang:
         return flags.ui_lang
-    result = git(Path(flags.root or "."), "config", "--local", "--get", "vibe-engine.language")
-    value = result.stdout.strip() or os.environ.get("VIBE_ENGINE_UI_LANG", "en")
-    return "zh" if value == "zh" else "en"
+    env = os.environ.get("VIBE_ENGINE_UI_LANG", "").strip()
+    if env:
+        return "zh" if env == "zh" else "en"
+    root = Path(flags.root or ".")
+    for scope in ("--local", "--global"):
+        value = git(root, "config", scope, "--get", "vibe-engine.language").stdout.strip()
+        if value:
+            return "zh" if value == "zh" else "en"
+    return "en"
+
+
+def _internal(args: argparse.Namespace | None) -> bool:
+    return args is not None and (args.command == "hook" or getattr(args, "operation", None) == "pre-push")
 
 
 def main(argv: list[str] | None = None) -> int:
     values = sys.argv[1:] if argv is None else argv
     token = LANGUAGE.set(_language(values))
+    args = None
     try:
         args = build_parser().parse_args(values)
         return args.handler(args)
     except ConfigError as error:
         print(tr("vibe-engine: {0}").format(error), file=sys.stderr)
         return 2
+    except (EOFError, KeyboardInterrupt):
+        print(tr("\nCancelled."), file=sys.stderr)
+        return 130
+    except OSError as error:
+        if _internal(args):
+            raise
+        detail = tr("{0}: {1}").format(error.filename, error.strerror) if error.filename and error.strerror else str(error)
+        print(tr("vibe-engine: {0}").format(detail), file=sys.stderr)
+        return 1
     finally:
         LANGUAGE.reset(token)
 

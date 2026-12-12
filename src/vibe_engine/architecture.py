@@ -158,7 +158,7 @@ def _mermaid_links(
         if pair not in runtime:
             flags.add(tr("Types only"))
         arrow = "==>" if tr("Cycle") in flags else "-.->" if flags else "-->"
-        label = "|" + "、".join(sorted(flags)) + "|" if flags else ""
+        label = "|" + ", ".join(sorted(flags)) + "|" if flags else ""
         yield f"    {ids[pair[0]]} {arrow}{label} {ids[pair[1]]}"
 
 

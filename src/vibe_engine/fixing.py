@@ -196,7 +196,7 @@ def apply(
         files = sorted({violation.path for violation in found})
         lines.append(tr("{0}: {1} findings in {2} files").format(rule, len(found), len(files)))
         if dry_run and rule == ABSOLUTE:
-            lines += [f"    {item.path}:{item.line}：{item.fix.message}" for item in found if item.fix]
+            lines += [tr("{0}: {1}").format(f"    {item.path}:{item.line}", item.fix.message) for item in found if item.fix]
     if dry_run:
         lines.insert(0, tr("Run from {0}").format(config.root))
     lines.extend(_tool_fixes(config, chosen, dry_run))

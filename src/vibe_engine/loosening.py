@@ -56,13 +56,13 @@ def _banned(before: Config, after: Config) -> list[str]:
     for item in before.banned:
         same = now.get(_banned_key(item), [])
         if not same:
-            label = f"banned:{item.api} 删除"
+            label = f"banned:{item.api} removed"
         elif any(_covers_scope(other, item) and _covers_names(other, item) for other in same):
             continue
         elif any(_covers_scope(other, item) for other in same):
-            label = f"banned:{item.api} 禁止的名字减少"
+            label = f"banned:{item.api} dropped names"
         else:
-            label = f"banned:{item.api} 作用范围收窄"
+            label = f"banned:{item.api} narrowed scope"
         if label not in found:
             found.append(label)
     return found
@@ -76,9 +76,9 @@ def _boundary(before: Config, after: Config) -> list[str]:
     for item in before.boundaries:
         same = now.get((item.lang, item.source), [])
         if not same:
-            found.append(f"boundary:{item.source} 删除")
+            found.append(f"boundary:{item.source} removed")
         elif not any(set(item.forbidden) <= set(other.forbidden) for other in same):
-            found.append(f"boundary:{item.source} 禁止项减少")
+            found.append(f"boundary:{item.source} dropped forbidden")
     return found
 
 
@@ -88,28 +88,28 @@ def _commands(before: Config, after: Config) -> list[str]:
     for item in before.commands:
         match = now.get(item.name)
         if match is None:
-            found.append(f"command:{item.name} 删除")
+            found.append(f"command:{item.name} removed")
             continue
         if not set(item.gates) <= set(match.gates):
-            found.append(f"command:{item.name} 关卡减少")
+            found.append(f"command:{item.name} reduced gates")
         if item.run != match.run:
-            found.append(f"command:{item.name} 更换命令")
+            found.append(f"command:{item.name} changed command")
         if match.timeout < item.timeout:
-            found.append(f"command:{item.name} 缩短超时")
+            found.append(f"command:{item.name} reduced timeout")
         if item.verify and not match.verify:
-            found.append(f"command:{item.name} 关闭验证")
+            found.append(f"command:{item.name} disabled verify")
         if item.verify and "hook" not in item.gates and not item.defers_hook_evidence and match.defers_hook_evidence:
-            found.append(f"command:{item.name} 收工不再要求验证记录")
+            found.append(f"command:{item.name} stopped requiring verify at stop")
         if match.files and (not item.files or not set(match.files) >= set(item.files)):
-            found.append(f"command:{item.name} 限定了文件")
+            found.append(f"command:{item.name} restricted files")
     return found
 
 
 def _added(before: tuple[str, ...], after: tuple[str, ...], label: str) -> list[str]:
-    return [f"{label} 增加 {value}" for value in after if value not in before]
+    return [f"{label} added {value}" for value in after if value not in before]
 
 
-PLANS_DISABLED = "development_plans.enabled 关闭"
+PLANS_DISABLED = "development_plans.enabled off"
 
 
 def plan_config(before: Config | None, after: Config) -> Config:
@@ -121,14 +121,14 @@ def plan_config(before: Config | None, after: Config) -> Config:
 def _workflow_flags(before: Config, after: Config) -> list[str]:
     found = []
     if not before.git_workflow.changed_checks and after.git_workflow.changed_checks:
-        found.append("git_workflow.changed_checks 启用按改动验证")
+        found.append("git_workflow.changed_checks enabled")
     if before.dependency_roots != after.dependency_roots:
-        found.append("dependency_root 更换依赖准备策略")
+        found.append("dependency_root changed strategy")
     if before.development_plans:
         if not after.development_plans:
             found.append(PLANS_DISABLED)
         elif after.development_plans.git_tracked and not before.development_plans.git_tracked:
-            found.append("development_plans.git_tracked 允许跟踪")
+            found.append("development_plans.git_tracked enabled")
     return found
 
 
@@ -146,30 +146,30 @@ def _flags(before: Config, after: Config) -> list[str]:
         ("shellcheck.enabled", before.shellcheck_enabled, after.shellcheck_enabled),
     ):
         if was and not now:
-            found.append(f"{label} 关闭")
+            found.append(f"{label} off")
     found += _workflow_flags(before, after)
     if ON_EDIT_MODES.index(after.hook_on_edit) < ON_EDIT_MODES.index(before.hook_on_edit):
-        found.append("hook.on_edit 关闭" if after.hook_on_edit == "off" else "hook.on_edit 放宽为 hard")
+        found.append("hook.on_edit off" if after.hook_on_edit == "off" else "hook.on_edit relaxed to hard")
     if DOCSTRING_MODES.index(after.docstrings) < DOCSTRING_MODES.index(before.docstrings):
-        found.append(f"rules.docstrings 放宽为 {after.docstrings}")
+        found.append(f"rules.docstrings relaxed to {after.docstrings}")
     if SHELLCHECK_SEVERITIES.index(after.shellcheck_severity) < SHELLCHECK_SEVERITIES.index(before.shellcheck_severity):
-        found.append(f"shellcheck.severity 调高为 {after.shellcheck_severity}")
-    found += [f"shellcheck.enable 去掉 {name}" for name in before.shellcheck_enable if name not in after.shellcheck_enable]
+        found.append(f"shellcheck.severity raised to {after.shellcheck_severity}")
+    found += [f"shellcheck.enable dropped {name}" for name in before.shellcheck_enable if name not in after.shellcheck_enable]
     if before.ruff_select is not None and after.ruff_select is not None:
-        found += [f"ruff.select 去掉 {code}" for code in before.ruff_select if code not in after.ruff_select]
+        found += [f"ruff.select dropped {code}" for code in before.ruff_select if code not in after.ruff_select]
     elif (before.ruff_select is None) != (after.ruff_select is None):
-        found.append("ruff.select 在“用仓内配置”和显式列表之间切换")
-    found += [f"ruff.extend_select 去掉 {code}" for code in before.ruff_extend_select if code not in after.ruff_extend_select]
+        found.append("ruff.select switched between project config and explicit list")
+    found += [f"ruff.extend_select dropped {code}" for code in before.ruff_extend_select if code not in after.ruff_extend_select]
     return found
 
 
 def _source_roots(before: tuple[str, ...], after: tuple[str, ...]) -> list[str]:
-    found = [f"source_roots 去掉 {root}" for root in dict.fromkeys(before) if root not in after]
+    found = [f"source_roots dropped {root}" for root in dict.fromkeys(before) if root not in after]
     kept = tuple(root for root in dict.fromkeys(before) if root in after)
     positions = {root: after.index(root) for root in kept}
     if any(positions[left] > positions[right] and (under(left, right) or under(right, left))
            for index, left in enumerate(kept) for right in kept[index + 1:]):
-        found.append("source_roots 调整搜索根")
+        found.append("source_roots changed")
     return found
 
 
@@ -177,22 +177,22 @@ def _scope(before: Config, after: Config) -> list[str]:
     found = _added(before.exclude, after.exclude, "exclude")
     found += _added(before.comment_exclude, after.comment_exclude, "rules.comment_exclude")
     found += _added(before.allow_comment_patterns, after.allow_comment_patterns, "rules.allow_comment_patterns")
-    found += [f"paths 不再覆盖 {prefix}" for prefix in before.paths if not _covers(after.paths, prefix)]
-    found += [f"languages 去掉 {name}" for name in before.languages if name not in after.languages]
+    found += [f"paths no longer covers {prefix}" for prefix in before.paths if not _covers(after.paths, prefix)]
+    found += [f"languages dropped {name}" for name in before.languages if name not in after.languages]
     found += _source_roots(before.source_roots, after.source_roots)
     if before.mypy.enabled and after.mypy.enabled:
         if before.mypy.command != after.mypy.command:
-            found.append("mypy.command 更换命令")
+            found.append("mypy.command changed command")
         if after.mypy.timeout < before.mypy.timeout:
-            found.append("mypy.timeout 缩短")
+            found.append("mypy.timeout reduced")
         if not set(before.mypy.gates) <= set(after.mypy.gates):
-            found.append("mypy.gates 关卡减少")
-        found += [f"mypy.targets 不再覆盖 {target}" for target in before.mypy.targets if not after.mypy.covers(target)]
+            found.append("mypy.gates reduced")
+        found += [f"mypy.targets no longer covers {target}" for target in before.mypy.targets if not after.mypy.covers(target)]
     found += _tsc_scope(before, after)
     if before.docs.enabled and after.docs.enabled:
         if before.docs.absolute == "ban" and after.docs.absolute != "ban":
-            found.append("docs.absolute 放宽为 resolve")
-        found += [f"docs.paths 不再覆盖 {prefix}" for prefix in before.docs.paths if not _covers(after.docs.paths, prefix)]
+            found.append("docs.absolute relaxed to resolve")
+        found += [f"docs.paths no longer covers {prefix}" for prefix in before.docs.paths if not _covers(after.docs.paths, prefix)]
         found += _added(before.docs.exclude, after.docs.exclude, "docs.exclude")
     return found
 
@@ -201,10 +201,10 @@ def _tsc_scope(before: Config, after: Config) -> list[str]:
     if not (before.tsc.enabled and after.tsc.enabled):
         return []
     rules = (
-        ("tsc.command 更换命令", before.tsc.command != after.tsc.command),
-        ("tsc.project 更换项目", before.tsc.project != after.tsc.project),
-        ("tsc.timeout 缩短", after.tsc.timeout < before.tsc.timeout),
-        ("tsc.gates 关卡减少", not set(before.tsc.gates) <= set(after.tsc.gates)),
+        ("tsc.command changed command", before.tsc.command != after.tsc.command),
+        ("tsc.project changed project", before.tsc.project != after.tsc.project),
+        ("tsc.timeout reduced", after.tsc.timeout < before.tsc.timeout),
+        ("tsc.gates reduced", not set(before.tsc.gates) <= set(after.tsc.gates)),
     )
     return [text for text, changed in rules if changed]
 
@@ -220,7 +220,7 @@ def _frozen(before: Config, after: Config) -> list[str]:
                 for item in current
             )
             if not covered:
-                found.add(f"frozen:{path} 缩小冻结范围或期限")
+                found.add(f"frozen:{path} narrowed scope or expiry")
     return sorted(found)
 
 

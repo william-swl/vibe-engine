@@ -41,9 +41,9 @@ def _builtin(config: Config) -> list[Row]:
     if config.shellcheck_enabled and "shell" in config.languages:
         rows.append(Row("shellcheck:*", "shellcheck", tr("Minimum severity: {0}").format(config.shellcheck_severity), tr("See the ShellCheck wiki.")))
     if config.mypy.enabled:
-        rows.append(Row("mypy:*", "Mypy", tr("Check Python type contracts ({0}).").format('、'.join(config.mypy.gates)), tr("See Mypy error codes."), gates=config.mypy.gates))
+        rows.append(Row("mypy:*", "Mypy", tr("Check Python type contracts ({0}).").format(tr(', ').join(config.mypy.gates)), tr("See Mypy error codes."), gates=config.mypy.gates))
     if config.tsc.enabled:
-        rows.append(Row("tsc:*", "TypeScript", tr("Check TypeScript contracts ({0}).").format('、'.join(config.tsc.gates)), tr("Follow the compiler diagnostic."), gates=config.tsc.gates))
+        rows.append(Row("tsc:*", "TypeScript", tr("Check TypeScript contracts ({0}).").format(tr(', ').join(config.tsc.gates)), tr("Follow the compiler diagnostic."), gates=config.tsc.gates))
     if config.docs.enabled:
         rows.append(Row(doclinks.LINK, tr("Engine"), tr("Link targets must exist."), tr("Update the link or restore its target."), gates=doclinks.GATES))
         rows.append(Row(doclinks.ABSOLUTE, tr("Engine"), tr("Root links vary by renderer."), tr("Use a relative path after verifying the target."), gates=doclinks.GATES))
@@ -65,7 +65,7 @@ def _declared(config: Config) -> list[Row]:
     for frozen in freeze.active(config):
         rows.extend(Row(f"frozen:{path}", tr("Engine (stop and guard)"), frozen.why, frozen.instead, gates=("hook", "ci")) for path in frozen.paths)
     for command in config.commands:
-        rows.append(Row(f"command:{command.name}", tr("Command ({0})").format('、'.join(command.gates)), tr("Nonzero exit means failure: {0}").format(command.run), "-", gates=command.gates))
+        rows.append(Row(f"command:{command.name}", tr("Command ({0})").format(tr(', ').join(command.gates)), tr("Nonzero exit means failure: {0}").format(command.run), "-", gates=command.gates))
     return rows
 
 

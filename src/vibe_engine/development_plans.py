@@ -16,11 +16,11 @@ MANAGED_IGNORE = "# vibe-engine development_plans\n"
 
 
 def instructions(plans: DevelopmentPlans) -> str:
-    tracking = "可以纳入 Git" if plans.git_tracked else "不得加入 Git"
+    tracking = "may be tracked in Git" if plans.git_tracked else "must not be tracked in Git"
     return (
-        f"开发计划：根据内容判断文件是否为开发计划（例如待实施的设计、任务拆分和交付步骤）。"
-        f"若是，把文件写到仓库的 {plans.directory}/，{tracking}；在文件第一行写入 {MARKER}。"
-        "编辑已有开发计划时保留标记。只有在需要把计划保存为文件时才适用。"
+        f"Development plans: classify by content (designs, task breakdowns, delivery steps). "
+        f"Write them to {plans.directory}/ ({tracking}) with {MARKER} on line 1. "
+        "Keep the marker when editing existing plans. Only applies when saving a plan to a file."
     )
 
 

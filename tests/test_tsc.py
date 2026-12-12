@@ -153,9 +153,9 @@ def test_guard_flags_tsc_loosening_and_tsconfig_changes(repo: Repo) -> None:
     assert cli(repo, "baseline", "--rule", "tsc:") == 0
     repo.commit_all()
     for options, expected in (
-        ("enabled = false", ["tsc.enabled 关闭"]),
+        ("enabled = false", ["tsc.enabled off"]),
         ('enabled = true\ngates = ["ci"]\nproject = "app.json"\ncommand = ["other-tsc"]\ntimeout = 30',
-         ["tsc.gates 关卡减少", "tsc.project 更换项目", "tsc.command 更换命令", "tsc.timeout 缩短"]),
+         ["tsc.gates reduced", "tsc.project changed project", "tsc.command changed command", "tsc.timeout reduced"]),
     ):
         repo.configure("[tsc]\n" + options + "\n")
         repo.write("tsconfig.json", '{"compilerOptions": {"strict": false}}\n')
