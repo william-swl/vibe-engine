@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,9 +57,13 @@ class FixReport:
     attempted: int
 
 
-def _apply_diff(config: Config, diff: str) -> bool:
+def _patch_command(config: Config) -> list[str]:
     inside = git(config.root, "rev-parse", "--is-inside-work-tree")
-    command = ["git", "apply", "-"] if inside.stdout.strip() == "true" else ["patch", "-p1", "-s"]
+    return ["git", "apply", "-"] if inside.stdout.strip() == "true" else ["patch", "-p1", "-s"]
+
+
+def _apply_diff(config: Config, diff: str) -> bool:
+    command = _patch_command(config)
     try:
         finished = subprocess.run(command, cwd=config.root, input=diff, capture_output=True, encoding="utf-8", errors="replace", check=False)
     except OSError:
@@ -66,19 +71,27 @@ def _apply_diff(config: Config, diff: str) -> bool:
     return finished.returncode == 0
 
 
-def _fix_ruff(config: Config, codes: set[str], files: list[str]) -> str | None:
+def ruff_batches(config: Config, codes: set[str], files: list[str]) -> Iterator[list[str]]:
     command = [sys.executable, "-m", "ruff", "check", "--fix", "--select", ",".join(sorted(codes)), "--force-exclude", "--no-unsafe-fixes", "--exit-zero"]
     if (admin := engine_dir.managed_admin(config.root)) is not None:
         command.extend(["--cache-dir", str(admin / "vibe-engine-ruff-cache")])
     for start in range(0, len(files), CHUNK):
-        batch = files[start : start + CHUNK]
+        yield [*command, "--", *files[start : start + CHUNK]]
+
+
+def _fix_ruff(config: Config, codes: set[str], files: list[str]) -> str | None:
+    for batch in ruff_batches(config, codes, files):
         try:
-            finished = subprocess.run([*command, "--", *batch], cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
+            finished = subprocess.run(batch, cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
         except OSError as error:
             return f"ruff 无法启动：{error}"
         if finished.returncode != 0:
             return f"ruff 运行失败：{finished.stderr.strip()[-STDERR_TAIL:]}"
     return None
+
+
+def _shell_command(config: Config, executable: str, name: str, codes: set[str]) -> list[str]:
+    return [executable, "-f", "diff", "-S", config.shellcheck_severity, *optional_args(config), f"--include={','.join(sorted(codes))}", "--", name]
 
 
 def _fix_shell(config: Config, files: list[str], codes: set[str]) -> list[str]:
@@ -87,7 +100,7 @@ def _fix_shell(config: Config, files: list[str], codes: set[str]) -> list[str]:
         return [astgrep.missing("shellcheck", "shellcheck-py", "shellcheck 自动修复")]
     notes = []
     for name in files:
-        command = [executable, "-f", "diff", "-S", config.shellcheck_severity, *optional_args(config), f"--include={','.join(sorted(codes))}", "--", name]
+        command = _shell_command(config, executable, name, codes)
         try:
             finished = subprocess.run(command, cwd=config.root, capture_output=True, encoding="utf-8", errors="replace", check=False)
         except OSError as error:

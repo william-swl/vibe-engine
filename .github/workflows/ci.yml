@@ -46,6 +46,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e ".[docs]"
+      - run: python scripts/check-cli-docs.py
       - run: mkdocs build --strict
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v4

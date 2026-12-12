@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import time
 from pathlib import Path
@@ -9,7 +8,7 @@ from pathlib import Path
 from . import evidence, touch
 from .config import CONFIG_NAME, Command, Config, ConfigError, load_config, parse_config
 from .detect import FAST_SECONDS, VALIDATE_TIMEOUT
-from .files import write_atomic
+from .files import project_path, write_atomic
 from .runner import OUTPUT_TAIL, _run_shell
 
 COMPACT_TAIL = 20
@@ -102,19 +101,7 @@ def _query_paths(root: Path, paths: list[str] | None) -> set[str] | None:
     if paths is None:
         dirty = touch.dirty(root)
         return None if dirty is None else set(dirty)
-    base = Path(os.path.abspath(root))
-    found: set[str] = set()
-    for path in paths:
-        target = base / path
-        try:
-            relative = Path(os.path.abspath(target)).relative_to(base)
-        except ValueError:
-            try:
-                relative = target.resolve().relative_to(base.resolve())
-            except (OSError, RuntimeError, ValueError) as error:
-                raise ConfigError(f"--path 必须指向仓库内的文件：{path}") from error
-        found.add(relative.as_posix())
-    return found
+    return {project_path(root, value) for value in paths}
 
 
 def needed(config: Config, paths: list[str] | None = None, *, verbose: bool = False) -> list[str]:

@@ -7,7 +7,7 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 
-from .config import GENERATED_SUFFIXES, JS_BUILD_DIRS, LANGUAGE_EXTENSIONS, SKIP_DIRS, Config, language_of
+from .config import CONFIG_NAME, GENERATED_SUFFIXES, JS_BUILD_DIRS, LANGUAGE_EXTENSIONS, SKIP_DIRS, Config, ConfigError, language_of
 
 
 def _skipped(name: str, *, js: bool = False) -> bool:
@@ -23,6 +23,36 @@ def git(
                               encoding="utf-8", errors="surrogateescape", check=False)
     except OSError as error:
         return subprocess.CompletedProcess(command, 127, "", f"Git 无法启动：{error}")
+
+
+def git_root(folder: Path) -> Path | None:
+    result = git(folder, "rev-parse", "--show-toplevel")
+    return Path(result.stdout.removesuffix("\n")).resolve() if result.returncode == 0 and result.stdout else None
+
+
+def init_root(folder: Path) -> Path:
+    top = git_root(folder)
+    for candidate in (folder, *folder.parents):
+        if candidate == top or (candidate / CONFIG_NAME).is_file() or (candidate / ".git").exists():
+            return candidate
+    return folder
+
+
+def project_path(root: Path, value: str) -> str:
+    if not value.strip():
+        raise ConfigError("--path 不能为空")
+    cwd = Path.cwd()
+    explicit = value in {".", ".."} or value.startswith(("./", "../"))
+    target = (cwd if explicit else root) / value
+    try:
+        relative = target.resolve().relative_to(root)
+        if not explicit and not Path(value).is_absolute() and cwd != root and cwd.is_relative_to(root):
+            local = cwd / value
+            if local.exists() and target.exists() and local.resolve() != target.resolve():
+                raise ConfigError(f"路径有歧义：{value}\n  ./{value}\n  {target}")
+    except (OSError, RuntimeError, ValueError) as error:
+        raise ConfigError(f"--path 必须指向仓库内的文件：{value}") from error
+    return relative.as_posix()
 
 
 def in_work_tree(root: Path) -> bool:

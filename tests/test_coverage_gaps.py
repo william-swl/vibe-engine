@@ -171,10 +171,11 @@ const items = D.violations.filter((v) => {json.dumps(names)}.includes(v.path));
 process.stdout.write(JSON.stringify(autoFixCommand("docs:absolute-link", [...items, items[0]])));
 """
     command = json.loads(subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True).stdout)
-    expected = "vibe-engine fix --rule docs:absolute-link --path ./-option.md --path 'a b.md' --path 'it'\\''s.md'"
-    assert command == expected
-    assert shlex.split(fixing.auto_fix_command("docs:absolute-link", names)) == shlex.split(expected)
-    assert cli(repo, *shlex.split(command)[1:]) == 1
+    expected = ["vibe-engine", "fix", "--rule", "docs:absolute-link", "--root", str(repo.root)]
+    for name in names:
+        expected.extend(["--path", str(repo.root / name)])
+    assert shlex.split(command) == expected
+    assert main(shlex.split(command)[1:]) == 1
     assert [(repo.root / name).read_text() for name in names] == ["[target](target.md)\n"] * len(names)
     assert (repo.root / "unselected.md").read_text() == target
 
@@ -276,3 +277,19 @@ def test_report_routes_render_with_and_without_local_history(repo: Repo, tmp_pat
     assert overview[1] and "不是暂存区提交检查" in overview[0]
     assert not issues[1] and "engine:comment-ban" in issues[0]
     assert "a.py" in detail[0] and "修复" in detail[1]
+
+
+@pytest.mark.parametrize("ledger", ["local", "staged", "missing"])
+def test_snapshot_records_local_baseline_source(repo: Repo, ledger: str) -> None:
+    repo.configure()
+    repo.commit_all()
+    if ledger != "missing":
+        assert cli(repo, "baseline") == 0
+    if ledger == "staged":
+        repo.git("add", ".engine/baseline.json")
+    repo.write("untracked.txt", "local")
+    original = repo.git("write-tree")
+    with staged.snapshot(repo.root, load_config(repo.root)) as exported:
+        assert exported.config is not None
+        assert exported.local_baseline == (ledger == "local")
+    assert repo.git("write-tree") == original

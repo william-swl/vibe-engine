@@ -367,3 +367,29 @@ def test_touched_detects_a_commit_change_in_an_already_dirty_submodule(repo: Rep
     touch.save(repo.root, "submodule")
     module.write("another.txt", "more untracked files\n")
     assert touch.touched(repo.root, "submodule") == {"module"}
+
+
+def test_dirty_submodule_reedit_blocks_stop(repo: Repo) -> None:
+    from vibe_engine import touch
+
+    source = Repo(repo.root.parent / "source")
+    source.write("file.txt", "base\n")
+    source.commit_all()
+    repo.configure(NO_RUFF + '[[command]]\nname="module"\nrun="grep -q good module/file.txt"\ngates=["hook"]\n')
+    repo.commit_all()
+    repo.git("-c", "protocol.file.allow=always", "submodule", "add", str(source.root), "module")
+    repo.commit_all("module")
+    module = Repo(repo.root / "module")
+    module.write("file.txt", "good\n")
+    touch.save(repo.root, "edit")
+    assert touch.touched(repo.root, "edit") == set()
+    module.write("file.txt", "oops\n")
+    assert touch.touched(repo.root, "edit") == {"module"}
+    assert hook.stop(json.dumps({"cwd": str(repo.root), "session_id": "edit"})) == hook.BLOCK
+    module.write("new.txt", "a")
+    touch.save(repo.root, "edit")
+    extra = module.write("new.txt", "b")
+    assert touch.touched(repo.root, "edit") == {"module"}
+    touch.save(repo.root, "edit")
+    extra.unlink()
+    assert touch.touched(repo.root, "edit") == {"module"}

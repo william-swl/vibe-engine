@@ -1,10 +1,10 @@
 # 命令
 
-每条命令都可以用 `--help` 查看完整参数。支持 `--root` 的子命令可显式指定项目根目录，例如 `vibe-engine check --root ./project`。省略时从当前目录向上查找 `engine.toml`。
+每条命令都可以用 `--help` 查看完整参数。支持 `--root` 的子命令可显式指定项目根目录，例如 `vibe-engine check --root ./project`。检查命令默认向上查找最近的 `engine.toml`。`init` 在当前 Git 工作树内查找已有配置，首次接入默认使用 Git 根目录；无 Git 且无配置时使用当前目录。指定 `--root` 可以独立接入子项目。
 
 ```mermaid
 flowchart TD
-    CE(["vibe-engine"]) --> S["接入与环境<br/>init · uninstall · install-hooks · doctor · commands"]
+    CE(["vibe-engine"]) --> S["接入与环境<br/>init · uninstall · install-hooks · doctor · commands · ignore"]
     CE --> C["检查<br/>check · fix"]
     CE --> B["基线<br/>baseline · guard"]
     CE --> R["规则<br/>rule · rules"]
@@ -22,6 +22,8 @@ flowchart TD
 | 选项 | 作用 |
 | --- | --- |
 | `--baseline` / `--no-baseline` | 默认记录首次存量和新启用规则的存量，用 `--no-baseline` 跳过 |
+| `--advanced` | 展开项目工作流、Agent 检查和安装范围。默认向导最多两页 |
+| `--no-gitignore` | 首次接入时跳过通用忽略规则 |
 | `--yes` | 跳过交互，使用新配置的推荐值或现有配置值 |
 | `--probe-timeout SECONDS` | 每条候选命令首次试跑的等待时限，默认 180 秒 |
 | `--no-commands` | 跳过探测和执行仓库的 `[[command]]` 命令 |
@@ -63,6 +65,10 @@ flowchart TD
 运行 `vibe-engine init`，在「通用约束」页勾选「校验 Git 提交标题」即可启用检查。选项默认不勾选，确认后保存到 `engine.toml`。格式为 `type(scope): 摘要`，`(scope)` 可省略。类型可以是 `feat`、`fix`、`docs`、`refactor`、`test`、`chore`、`revert`。例如 `fix(cli): 修复空配置导致的启动失败`。Git 自动生成的标题也要符合此格式，例如回滚时可以用 `git revert -e` 将标题改为 `revert: 撤销某项改动`。
 
 检查失败时，Git 会拒绝提交，并在错误输出中显示格式和示例。已有 `commit-msg` 会保留。使用自定义钩子目录或 pre-commit 框架时，按 `init` 输出的提示接入生成的脚本。
+
+### ignore
+
+`vibe-engine ignore` 从当前目录或 `--root` 指定的目录定位 Git 根，列出仍可见的未跟踪文件及建议规则。交互模式下输入 `y` 写入，非交互模式默认预览。`--apply` 直接写入根目录的 `.gitignore`。目录内已有例外时保留例外，例如依赖目录内部的 `!README.md`。详见[快速开始](../getting-started.md)。
 
 ### uninstall
 
@@ -186,6 +192,8 @@ vibe-engine graph --depth 2 --focus app.orders
 
 ### fix
 
+`fix --path` 和 `verify --needed --path` 接受仓内绝对路径。以 `./` 或 `../` 开头的路径从调用目录计算，其余相对路径从项目根计算。若两个目录下有同名文件，请用 `./a.py` 或绝对路径消除歧义。路径不得越出项目。空白路径和空白规则前缀都会终止整次操作。规则的 `--path` 仍表示项目内的规则范围，`git start --path` 指定新工作树位置。
+
 ```bash
 vibe-engine fix [--rule 规则] [--path 路径] [--dry-run]
 ```
@@ -249,4 +257,45 @@ vibe-engine fix [--rule 规则] [--path 路径] [--dry-run]
 
 ## 供 agent 调用
 
-`vibe-engine hook stop`、`hook prompt`、`hook session`、`hook edit`、`hook skill` 由钩子配置调用。`hook skill` 接收技能调用或斜杠命令展开事件，用于统计。这些命令一般由 agent 自动运行。行为见[接入 Claude Code 和 Codex](../guides/agents.md)。
+`vibe-engine hook stop`、`hook prompt`、`hook session`、`hook edit`、`hook prepare`、`hook skill` 由钩子配置调用。`hook skill` 接收技能调用或斜杠命令展开事件，用于统计。这些命令一般由 agent 自动运行。行为见[接入 Claude Code 和 Codex](../guides/agents.md)。
+
+
+## 命令与选项速查
+
+所有命令均可使用 `--help`。表中列出各层级自己的长选项，内部调用也包含在内。CI 使用 `scripts/check-cli-docs.py` 与实际参数解析器比对。
+
+| 命令 | 选项 |
+|---|---|
+| `vibe-engine baseline` | `--reset` `--root` `--rule` |
+| `vibe-engine check` | `--all` `--context` `--format` `--gate` `--root` `--trend` `--verbose` |
+| `vibe-engine commands` | `--apply` `--probe-timeout` `--root` |
+| `vibe-engine deps migrate` | `--apply` `--expect` `--root` `--to` `--verify` |
+| `vibe-engine deps prepare` | `--root` `--verbose` |
+| `vibe-engine doctor` | `--root` |
+| `vibe-engine feedback` | `--false-positive` `--note` `--root` |
+| `vibe-engine fix` | `--dry-run` `--path` `--root` `--rule` |
+| `vibe-engine git cleanup` | `--root` |
+| `vibe-engine git finish` | `--push` `--retarget` `--root` `--verbose` |
+| `vibe-engine git pre-push` | — |
+| `vibe-engine git start` | `--path` `--root` `--verbose` |
+| `vibe-engine git sync` | `--root` |
+| `vibe-engine graph` | `--depth` `--focus` `--root` |
+| `vibe-engine guard` | `--base` `--root` |
+| `vibe-engine hook edit` | — |
+| `vibe-engine hook prepare` | — |
+| `vibe-engine hook prompt` | — |
+| `vibe-engine hook session` | — |
+| `vibe-engine hook skill` | — |
+| `vibe-engine hook stop` | — |
+| `vibe-engine ignore` | `--apply` `--lang` `--root` |
+| `vibe-engine init` | `--advanced` `--agents` `--baseline` `--dry-run` `--force` `--install-spec` `--no-baseline` `--no-commands` `--no-gitignore` `--package` `--probe-timeout` `--profile` `--root` `--with-mypy` `--yes` |
+| `vibe-engine install-hooks` | `--agents` `--dry-run` |
+| `vibe-engine report` | `--output` `--root` |
+| `vibe-engine rule ban` | `--bad` `--call` `--command` `--except` `--good` `--import` `--instead` `--lang` `--name` `--names` `--path` `--pattern` `--root` `--shared` `--why` |
+| `vibe-engine rule boundary` | `--bad` `--forbid` `--good` `--instead` `--lang` `--root` `--shared` `--why` |
+| `vibe-engine rule guide` | `--instead` `--root` |
+| `vibe-engine rules` | `--format` `--root` |
+| `vibe-engine stats` | `--activity` `--attention` `--by-agent` `--json` `--root` `--trial` |
+| `vibe-engine uninstall` | `--purge` `--root` `--yes` |
+| `vibe-engine verify` | `--add` `--feature` `--files` `--needed` `--path` `--root` `--run` `--verbose` |
+| `vibe-engine` | `--version` |

@@ -51,6 +51,7 @@ from .config import (
     load_config,
     parse_config,
 )
+from .files import init_root, project_path
 from .guard import run_guard
 from .report import render
 from .runner import Result, collect, collect_full, run_check
@@ -106,7 +107,13 @@ def _check(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+def _validate_rules(rules: list[str]) -> None:
+    if any(not rule.strip() for rule in rules):
+        raise ConfigError("--rule 不能为空")
+
+
 def _baseline(args: argparse.Namespace) -> int:
+    _validate_rules(args.rule)
     root = _root(args)
     with install_state.locked(root):
         return _write_baseline(args, root)
@@ -261,12 +268,14 @@ def _report(args: argparse.Namespace) -> int:
 
 
 def _fix(args: argparse.Namespace) -> int:
+    _validate_rules(args.rule)
     config = load_config(_root(args))
+    paths = [project_path(config.root, value) for value in args.path]
     before = run_check(config, "ci", with_commands=False, check_rules=False, with_mypy=False)
     if before.errors:
         print(render(before), file=sys.stderr)
         return 1
-    report = fixing.apply(config, before.violations, args.rule, args.path, args.dry_run)
+    report = fixing.apply(config, before.violations, args.rule, paths, args.dry_run)
     print("\n".join(report.lines))
     if args.dry_run or not report.attempted:
         return 0
@@ -274,8 +283,8 @@ def _fix(args: argparse.Namespace) -> int:
     if after.errors:
         print(render(after), file=sys.stderr)
         return 1
-    before_fixes = baseline.count(fixing.selected_fixes(before.violations, args.rule, args.path))
-    after_fixes = baseline.count(fixing.selected_fixes(after.violations, args.rule, args.path))
+    before_fixes = baseline.count(fixing.selected_fixes(before.violations, args.rule, paths))
+    after_fixes = baseline.count(fixing.selected_fixes(after.violations, args.rule, paths))
     remaining = sum((before_fixes & after_fixes).values())
     fixed = len(before.violations) - len(after.violations)
     print(f"自动修复后：违规 {len(before.violations)} → {len(after.violations)} 处（少了 {max(fixed, 0)} 处），新增违规 {len(after.new)} 处。")
@@ -341,7 +350,7 @@ def _agent_names(args: argparse.Namespace) -> tuple[str, ...] | None:
 
 
 def _init(args: argparse.Namespace) -> int:
-    root = (Path(args.root) if args.root else Path.cwd()).resolve()
+    root = Path(args.root).resolve() if args.root else init_root(Path.cwd())
     names = _agent_names(args)
     scaffold.validate_install_spec(args.install_spec)
     if (args.dry_run or args.package) and not args.with_mypy:

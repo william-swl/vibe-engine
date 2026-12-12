@@ -170,3 +170,24 @@ def test_ignore_requires_git_and_rejects_symlink(repo: Repo, capsys: pytest.Capt
     assert main(["ignore", "--root", str(repo.root), "--apply"]) == 2
     assert "must be a regular file" in capsys.readouterr().err
     assert target.read_text() == "*.bak\n"
+
+
+@pytest.mark.parametrize("setup", [False, True])
+def test_nested_future_basename_exception(repo: Repo, setup: bool) -> None:
+    repo.write("package.json", "{}")
+    repo.write("web/node_modules/.gitignore", "!README.md\n")
+    repo.commit_all()
+    repo.write("web/node_modules/pkg/index.js", "")
+    assert (init(repo) if setup else main(["ignore", "--root", str(repo.root), "--apply"])) == 0
+    name = "web/node_modules/pkg/README.md"
+    repo.write(name, "keep")
+    assert name in repo.git("status", "--porcelain", "-uall")
+    assert "!README.md" in repo.git("check-ignore", "-v", name)
+
+
+def test_unrelated_file_exception_does_not_hide_suggestion(repo: Repo) -> None:
+    repo.git("init", "-q")
+    repo.write(".gitignore", "!web/*.md\n")
+    repo.write("web/node_modules/pkg/index.js", "")
+    assert main(["ignore", "--root", str(repo.root), "--apply"]) == 0
+    assert "/web/node_modules/" in (repo.root / ".gitignore").read_text()

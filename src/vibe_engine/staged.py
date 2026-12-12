@@ -33,6 +33,7 @@ class Exported:
     error: str | None = None
     warnings: list[str] = field(default_factory=list)
     tree: str | None = None
+    local_baseline: bool = False
 
     @property
     def slow(self) -> bool:
@@ -263,6 +264,7 @@ def snapshot(root: Path, config: Config | None) -> Iterator[Exported]:
         if not ledger.is_file() and (root / BASELINE_NAME).is_file():
             ledger.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / BASELINE_NAME, ledger)
+            found.local_baseline = True
 
         found.config = _snapshot_config(root, git_root, folder, inner, config, paths)
         _link_ignored(root, inner)

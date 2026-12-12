@@ -242,7 +242,7 @@ Agent 在会话开始时收到约定，并根据内容判断要写的文件是�
 
 `init` 和 `commands --apply` 新接入的 pytest 命令会写入 `pytest_select = true`。自动接入的命令试跑用时超过 5 秒时，默认只进入提交和 CI。未显式设置 `pytest_select` 的标准命令仍可自动识别，包括独立的 `pytest`、`python -m pytest`、`python3 -m pytest`，允许独立的 `-x`、`-q` 参数，且 `files` 为空或为 `["**/*.py"]`。自定义脚本可写 `pytest_select = true`，脚本须将参数传给同一次 pytest 调用并沿用项目根目录。自定义 `files` 继续控制该命令的触发范围。
 
-收工和提交分别读取本轮改动和暂存快照，提交选测可独立于 Git 工作流启用。pytest 按项目自己的配置收集用例，再按改动文件和反向导入关系筛选。共享 fixture、删除的文件、无法定位到测试的改动、测试配置和依赖文件触发原套件。普通 Markdown/RST 变更跳过标准套件，配置了 doctest 的项目或显式匹配文档的命令仍执行。使用运行时注册、外部服务或自定义数据加载的项目，可以设置 `pytest_select = false` 保留原执行方式。CI、显式 `verify` 和 `verify = true` 的功能命令保持完整验证范围。
+收工和提交分别读取本轮改动和暂存快照，提交选测可独立于 Git 工作流启用。pytest 按项目自己的配置收集用例，再按改动文件和反向导入关系筛选。共享 fixture、删除的文件、无法定位到测试的改动、测试配置和依赖文件触发原套件。普通 Markdown/RST 变更跳过标准套件，在命令参数、PYTEST_ADDOPTS 或 pytest 配置中声明 doctest 的项目仍执行，显式匹配文档的命令也会执行。使用运行时注册、外部服务或自定义数据加载的项目，可以设置 `pytest_select = false` 保留原执行方式。CI、显式 `verify` 和 `verify = true` 的功能命令保持完整验证范围。
 
 本仓的 `tests-fast` 显式设置 `pytest_select = true`，命令形如 `sh scripts/run-tests.sh tests/test_a.py tests/test_b.py`。这些具名测试作为本地回退范围。只改测试模块时，pytest 从实际收集的用例中运行改动文件和静态导入它们的测试。混合改动额外运行具名快检。此模式适用于测试模块之间的依赖可以通过静态导入追踪的项目。测试模块删除、导入图无法建立或改动影响共享 conftest 时，选测插件扩大到完整套件。仅改生产代码时，运行具名快检及可静态定位的关联测试。共享 conftest 存在动态依赖时，只追加名称对应且有导入关系的测试模块，如 `detect.py` 对应 `test_detect.py`。无法定位时运行具名快检。完整 CI 由独立的全量命令承担。
 

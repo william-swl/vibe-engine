@@ -917,7 +917,8 @@ function autoFixCommand(rule, items) {
   const template = R[rule] && R[rule].fix_template;
   if (!template) return null;
   if (template.includes("{paths}")) {
-    const paths = files.map((name) => "--path " + quote(name.startsWith("-") ? "./" + name : name));
+    const paths = files.map((name) => "--path " + quote(D.repo.root + "/" + name));
+    paths.unshift("--root " + quote(D.repo.root));
     return template.replace("{paths}", () => paths.join(" "));
   }
   return template.replace("{files}", () => files.map(quote).join(" "));

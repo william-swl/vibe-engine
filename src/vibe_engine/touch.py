@@ -20,21 +20,35 @@ def head(root: Path) -> str | None:
     return finished.stdout.strip() if finished.returncode == 0 else None
 
 
-def _fingerprint(path: Path) -> str:
+def _submodule(path: Path) -> str:
+    revision = head(path)
+    status = git(path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    if revision is None or status.returncode:
+        return ""
+    digest = hashlib.sha1(status.stdout.encode("utf-8", errors="surrogateescape"))
+    for name, deleted in _status_paths(status.stdout):
+        if not deleted:
+            value = _fingerprint(path / name, content=True)
+            if not value:
+                return ""
+            digest.update(value.encode("utf-8", errors="surrogateescape") + b"\0")
+    return f"submodule:{revision}:{digest.hexdigest()}"
+
+
+def _fingerprint(path: Path, *, content: bool = False) -> str:
     try:
         if path.is_symlink():
             return f"symlink:{os.readlink(path)}"
         if path.is_dir() and (path / ".git").exists():
-            revision = head(path)
-            status = git(path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-            if revision is not None and status.returncode == 0:
-                digest = hashlib.sha1(status.stdout.encode("utf-8", errors="surrogateescape")).hexdigest()
-                return f"submodule:{revision}:{digest}"
-            return ""
+            return _submodule(path)
         stat = path.stat()
-        if stat.st_size > BIG_FILE:
+        if stat.st_size > BIG_FILE and not content:
             return f"{stat.st_size}:{stat.st_mtime_ns}"
-        return hashlib.sha1(path.read_bytes()).hexdigest()
+        digest = hashlib.sha1()
+        with path.open("rb") as stream:
+            while chunk := stream.read(131072):
+                digest.update(chunk)
+        return digest.hexdigest()
     except OSError:
         return ""
 
@@ -57,6 +71,8 @@ def dirty(root: Path) -> dict[str, str] | None:
             found.setdefault(rel, DELETED)
         else:
             found[rel] = _fingerprint(root / rel)
+            if not found[rel]:
+                return None
     return found
 
 

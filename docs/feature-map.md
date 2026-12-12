@@ -6,6 +6,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 检查和基线
 
+- `baseline --rule` 和 `fix --rule` 拒绝空白前缀，避免环境变量为空时扩大修改范围。对应 test_blank_rule_preserves_sources_and_baseline。提交快照优先使用暂存基线，缺失时记录本地基线来源，见 test_snapshot_records_local_baseline_source。
 - 功能：对仓库跑全部检查，只拦基线之外的新增违规；`rule ban` 把一次纠正写成规则，规则带 `--bad` 示例证明它能命中。
 - 使用者怎么到达：`vibe-engine check`、`vibe-engine rule ban`、`vibe-engine rules verify`。
 - 入口：`src/vibe_engine/cli.py`
@@ -25,6 +26,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 收工钩子
 
+- 子模块指纹覆盖 HEAD、Git 状态和已变更文件内容。test_dirty_submodule_reedit_blocks_stop 验证已有修改再次等长编辑会触发 Stop，也覆盖未跟踪文件和删除。临时仓库中一个子模块、一个 6 字节的修改文件，连续 7 次 touch.dirty 的本机中位耗时为 42.6 ms，仅供参考。
 - 功能：agent 每轮结束时按改动选择快检，拦住新增违规、未记录的规则放宽和缺少收工验证记录的功能改动。配置为交由提交和 CI 验证的功能由 Git 提交关卡自动执行。冻结路径、规则与基线保护仍在收工时检查。本仓在提交时运行 `tests-fast`，按改动选测。只改 pytest 测试模块时运行该文件及静态依赖它的测试。只改 README 正文时跳过 pytest，仍检查文档链接。
 - 使用者怎么到达：agent 结束一轮时由 Claude Code 或 Codex 自动运行 `vibe-engine hook stop`。
 - 入口：`src/vibe_engine/hook.py`
@@ -61,6 +63,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 自动修复
 
+- 从 src/ 执行 `vibe-engine fix --path ./a.py` 仅修复当前文件。裸路径与项目根文件重名时要求消除歧义。空路径、越界、符号链接逃逸及混合合法与非法参数均在写入前拒绝。对应 test_file_scopes_from_subdirectory、test_invalid_path_aborts_all_fixes 和 test_the_report_builds_a_scoped_docs_fix_command。
 - 功能：自动修复可以安全修复的违规，改完重新检查。
 - 使用者怎么到达：`vibe-engine fix`。
 - 入口：`src/vibe_engine/fixing.py`
@@ -105,6 +108,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## 仓库接入向导
 
+- 从子目录运行 `vibe-engine init --yes`，优先使用当前 Git 边界内最近的项目配置。test_init_from_subdirectory_respects_git_boundaries 覆盖克隆激活和内嵌仓库首次接入。文档 CI 在构建前运行 `python scripts/check-cli-docs.py`，核对实际命令树和长选项清单。
 - 入口：首次运行 `vibe-engine init`，或用 `vibe-engine init --advanced` 调整完整配置。已有配置的新克隆可运行 `vibe-engine init --yes` 激活本地钩子。
 - 验证命令：`init-wizard-flow`。
 - 什么结果算通过：首次接入最多两页，混合语言合并显示。完整模式能独立接入测试命令，调整文档路径、Git 和开发计划策略、Agent 检查及安装范围。快速激活使当前 Git 钩子生效，保留配置和基线字节，跳过仓库命令与首次检查。会话启动时提示未激活的提交钩子。
@@ -112,6 +116,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## Git 忽略规则
 
+- test_nested_future_basename_exception 在 init 和 ignore 两条入口验证嵌套目录中尚未出现的 README.md 例外。test_unrelated_file_exception_does_not_hide_suggestion 确认 web/*.md 例外不会妨碍 web/node_modules/ 建议。
 - 入口：首次 `vibe-engine init` 自动导入，`--no-gitignore` 跳过。`vibe-engine ignore` 扫描当前 Git 工作树，交互确认或 `--apply` 一次导入。
 - 验证命令：`gitignore-flow`。
 - 自动导入：`.DS_Store` 为通用规则。Python 源码或项目标记启用字节码、虚拟环境和工具缓存规则。`package.json` 启用 `node_modules/`。目录规则遇到明确指向其内部的例外时跳过。对应 `test_first_init_imports_defaults_for_detected_projects`、`test_init_before_git_and_opt_out` 和 `test_init_preserves_scoped_exceptions_for_future_files`。
@@ -209,6 +214,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 ## pytest 本地自动选测
 
+- 命令行含 --doctest-glob 时，纯 Markdown 修改也要跑套件。test_doctest_in_invocation_checks_staged_docs 验证收工、提交和 CI，提交检查读取暂存版本。
 - 入口：Agent 收工钩子和 `vibe-engine check --gate commit`。普通 pytest 套件根据本轮或暂存改动，选择直接和间接依赖的测试。
 - 验证命令：`pytest-selection-flow`。
 - 验收：工作区和暂存区内容不同时，提交关卡只按暂存快照运行。修改公共配置或无法关联的模块时运行原套件。CI 能发现选测范围外的失败，带验证记录的功能命令始终按原范围执行。

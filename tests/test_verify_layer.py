@@ -98,8 +98,11 @@ def test_verify_needed_lists_only_pending_commands_for_git_changes(
     assert capsys.readouterr().out.splitlines() == ["export（report export）：已覆盖且有效", empty]
 
 
-def test_verify_needed_explicit_paths_replace_git_changes(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+def test_verify_needed_explicit_paths_replace_git_changes(
+    repo: Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
     project(repo)
+    monkeypatch.chdir(repo.root)
     repo.write("unrelated.txt", "untracked\n")
     capsys.readouterr()
     assert cli(repo, "verify", "--needed", "--path", "unrelated.txt", "--path", "./src/report/removed.py") == 0

@@ -81,3 +81,59 @@ def test_fix_uses_the_managed_ruff_cache_and_allows_finish(
     feature.commit_all("fix Python file")
     engine(repo, "git", "finish", "feat/ruff-cache")
     assert not feature.root.exists()
+
+
+def test_file_scopes_from_subdirectory(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.configure("")
+    first = repo.write("a.py", "import os\n")
+    second = repo.write("src/a.py", "import os\n")
+    third = repo.write("src/space name.py", "import os\n")
+    assert main(["baseline", "--root", str(repo.root)]) == 0
+    monkeypatch.chdir(second.parent)
+    assert main(["fix", "--path", "a.py"]) == 2
+    assert main(["fix", "--path", "./a.py"]) == 0
+    assert second.read_bytes() == b""
+    assert first.read_bytes() == third.read_bytes() == b"import os\n"
+    assert main(["fix", "--path", str(third)]) == 0
+    assert third.read_bytes() == b""
+    assert main(["fix", "--path", "../a.py"]) == 0
+    assert first.read_bytes() == b""
+
+
+@pytest.mark.parametrize("invalid", ["", "   ", "../outside", "link/file.py"])
+def test_invalid_path_aborts_all_fixes(repo: Repo, invalid: str) -> None:
+    repo.configure("")
+    source = repo.write("a.py", "import os\n")
+    (repo.root / "link").symlink_to(repo.root.parent)
+    for args in (["fix"], ["verify", "--needed"]):
+        assert main([*args, "--root", str(repo.root), "--path", "a.py", "--path", invalid]) == 2
+        assert source.read_bytes() == b"import os\n"
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_blank_rule_preserves_sources_and_baseline(repo: Repo, blank: str) -> None:
+    repo.configure("")
+    root = ["--root", str(repo.root)]
+    assert main(["baseline", *root]) == 0
+    ledger = repo.root / ".engine/baseline.json"
+    previous = ledger.read_bytes()
+    target = repo.write("a.py", "import os\n")
+    for command in ("baseline", "fix"):
+        assert main([command, *root, "--rule", "ruff:", "--rule", blank]) == 2
+        assert ledger.read_bytes() == previous
+        assert target.read_bytes() == b"import os\n"
+
+
+def test_fix_batches_use_the_same_argv_as_execution(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.configure("")
+    repo.write("ruff.toml", "unsafe-fixes = true\n")
+    files = ["a.py", "space name.py"]
+    for name in files:
+        repo.write(name, "import os\n")
+    config = load_config(repo.root)
+    monkeypatch.setattr(fixing, "CHUNK", 1)
+    batches = list(fixing.ruff_batches(config, {"F401"}, files))
+    assert [batch[-1] for batch in batches] == files
+    assert all({"--no-unsafe-fixes", "--force-exclude", "--exit-zero"} <= set(batch) for batch in batches)
+    assert fixing._fix_ruff(config, {"F401"}, files) is None
+    assert all(not (repo.root / name).read_bytes() for name in files)

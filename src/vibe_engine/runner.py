@@ -332,7 +332,7 @@ def _selected(config: Config, command: Command, gate: str | None, touched: set[s
     if gate is not None and gate not in command.gates and not (gate == "ci" and command.verify):
         return False
     if touched is not None and command.selects_pytest and gate in ("hook", "commit") and command.files in ((), ("**/*.py",)):
-        return pytest_selection.suite_inputs(config, touched)
+        return pytest_selection.suite_inputs(config, touched, command.run)
     return touched is None or not command.files or any(evidence.matches(command, path) for path in touched)
 
 

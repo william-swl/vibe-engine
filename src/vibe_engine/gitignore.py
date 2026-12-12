@@ -3,12 +3,13 @@ from __future__ import annotations
 import re
 import sys
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from gettext import NullTranslations
 from pathlib import Path
 
 from . import install_state
 from .config import Config, ConfigError
-from .files import discover, find_named, git, write_atomic
+from .files import discover, find_named, git, git_root, write_atomic
 from .ignore_messages import translations
 
 PYTHON_DIRS = ("__pycache__", ".venv", ".pytest_cache", ".mypy_cache", ".ruff_cache")
@@ -56,11 +57,6 @@ class IgnoreFile:
         newline = b"\r\n" if b"\r\n" in body else b"\n"
         imported = newline.join(rule.encode("utf-8", errors="surrogateescape") for rule in rules)
         write_atomic(self.path, bom + imported + newline + (newline + body if body else b""))
-
-
-def _git_root(folder: Path) -> Path | None:
-    result = git(folder, "rev-parse", "--show-toplevel")
-    return Path(result.stdout.removesuffix("\n")).resolve() if result.returncode == 0 and result.stdout else None
 
 
 def _candidate(path: str) -> Candidate | None:
@@ -116,14 +112,25 @@ def _declared_scopes(root: Path, lang: NullTranslations, *, has_git: bool = True
         for line in lines:
             rule = line.removesuffix("\r").rstrip(" ")
             pattern = rule[1:].strip("/")
-            if rule.startswith("!") and ("/" in pattern or rule.endswith("/") and pattern in CACHE_DIRS):
-                prefix = re.split(r"[\\*?\[]", pattern, maxsplit=1)[0]
-                if prefix != pattern:
-                    prefix = prefix.rpartition("/")[0]
-                scope = "/".join(part for part in (name.rpartition("/")[0], prefix) if part)
-                wildcard_dir = bool(re.search(r"[\\*?\[]", pattern.rpartition("/")[0]))
-                scopes.add((scope, wildcard_dir))
+            if rule.startswith("!"):
+                scopes.update(_exception_scopes(name.rpartition("/")[0], pattern, rule.endswith("/")))
     return scopes
+
+
+def _exception_scopes(folder: str, pattern: str, directory: bool) -> set[tuple[str, bool]]:
+    if CACHE_DIRS.intersection(folder.split("/")):
+        return {(folder, False)}
+    parent, _, leaf = pattern.rpartition("/")
+    prefix = re.split(r"[\\*?\[]", parent, maxsplit=1)[0]
+    wildcard = prefix != parent
+    if wildcard:
+        prefix = prefix.rpartition("/")[0]
+    scope = "/".join(part for part in (folder, prefix) if part)
+    if wildcard or CACHE_DIRS.intersection(scope.split("/")) or "**" in pattern:
+        return {(scope, wildcard or "**" in pattern)}
+    if not parent and not directory:
+        return set()
+    return {("/".join(filter(None, (scope, cache))), False) for cache in CACHE_DIRS if fnmatchcase(cache, leaf)}
 
 
 def _directory_conflict(target: str, scopes: set[tuple[str, bool]]) -> bool:
@@ -144,7 +151,7 @@ def _init_rules(config: Config) -> list[str]:
 
 def import_defaults(config: Config) -> list[str]:
     root = config.root
-    located = _git_root(root)
+    located = git_root(root)
     lang = translations(root)
     try:
         target = IgnoreFile.read(root, lang)
@@ -188,7 +195,7 @@ def _display(value: str) -> str:
 
 
 def run(folder: Path, *, apply: bool, preference: str | None) -> int:
-    root = _git_root(folder)
+    root = git_root(folder)
     lang = translations(root or folder, preference)
     if root is None:
         raise ConfigError(lang.gettext("Run this command in a Git worktree or pass --root PATH."))

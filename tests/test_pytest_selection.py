@@ -116,3 +116,18 @@ def test_scoped_quick_check_runs_changed_test_outside_fallback(repo: Repo, monke
     assert "tests/test_price.py::test_price" in result.output
     result, = run_commands(config, "hook", {"tests/conftest.py"})
     assert result.ok and not result.selection
+
+
+def test_doctest_in_invocation_checks_staged_docs(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent), prepend=":")
+    repo.configure(NO_RUFF + SUITE.replace("-x -q", "-q --doctest-glob='*.md'").replace('files = ["**/*.py"]', 'pytest_select = true'))
+    repo.write("example.md", ">>> 1 + 1\n2\n")
+    repo.commit_all()
+    repo.write("example.md", ">>> 1 + 1\n3\n")
+    config = load_config(repo.root)
+    for gate in ("hook", "ci"):
+        result, = run_commands(config, gate, {"example.md"})
+        assert not result.ok and "example.md" in result.output
+    repo.git("add", "example.md")
+    repo.write("example.md", ">>> 1 + 1\n2\n")
+    assert main(["check", "--root", str(repo.root), "--gate", "commit"]) == 1

@@ -459,3 +459,23 @@ def test_conflicting_plan_tracking_leaves_the_existing_choices_in_place(
         assert _init(repo, "--no-commands") == 2
     assert "Git 忽略规则与 git_tracked 冲突" in capsys.readouterr().err
     assert config.read_bytes() == original_config and ignore.read_bytes() == original_ignore
+
+
+def test_init_from_subdirectory_respects_git_boundaries(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.configure()
+    repo.commit_all()
+    sub = repo.root / "sub"
+    sub.mkdir()
+    monkeypatch.chdir(sub)
+    flags = ["init", "--yes", "--no-commands", "--agents", "claude"]
+    assert main(flags) == 0
+    assert not list(sub.iterdir())
+    assert (repo.root / ".git/hooks/pre-commit").exists()
+    nested = Repo(sub)
+    nested.git("init", "-q")
+    inner = sub / "inner"
+    inner.mkdir()
+    monkeypatch.chdir(inner)
+    assert main(flags) == 0
+    assert (sub / "engine.toml").is_file()
+    assert not list(inner.iterdir())

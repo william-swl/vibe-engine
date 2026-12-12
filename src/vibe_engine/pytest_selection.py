@@ -22,10 +22,10 @@ class SelectionPlan:
     known: list[str]
 
 
-def suite_inputs(config: Config, touched: set[str]) -> bool:
+def suite_inputs(config: Config, touched: set[str], run: str) -> bool:
     if any(Path(path).suffix.lower() not in DOC_SUFFIXES for path in touched):
         return True
-    if "doctest" in os.environ.get("PYTEST_ADDOPTS", ""):
+    if "doctest" in run or "doctest" in os.environ.get("PYTEST_ADDOPTS", ""):
         return True
     try:
         return any("doctest" in path.read_text(encoding="utf-8") for name in PYTEST_CONFIGS if (path := config.root / name).is_file())
