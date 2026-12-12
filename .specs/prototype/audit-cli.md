@@ -2,7 +2,7 @@
 
 沿用终端主题、字号和行高。每个字段单独一行，明细缩进两格。窄屏自然换行，长路径与命令不截断。错误带文字，深浅色均无需依赖颜色判断。JSON 字段、规则 ID 和外部工具输出保持原样。
 
-界面语言优先级：`--ui-lang en|zh` > 环境变量 `VIBE_ENGINE_UI_LANG` > `git config vibe-engine.language`（先 local 后 global）> 英文。不读系统 `LANG`。ignore 的临时语言选项也统一为 `--ui-lang`；`rule --lang` 仍表示编程语言。
+界面语言优先级：`--ui-lang en|zh` > 环境变量 `VIBE_ENGINE_UI_LANG` > `git config vibe-engine.language`（一次合并查询，local 覆盖 global）> `LC_ALL` > `LC_MESSAGES` > `LANG` > 英文。`zh*` 的 Locale 视为中文。`--version` 不查 git；仓库外且没有全局 git 配置时也不查 git。ignore 的临时语言选项也统一为 `--ui-lang`；`rule --lang` 仍表示编程语言。
 
 英文界面只用半角标点，中文界面使用全角标点。列表分隔、冒号和括号都随界面语言切换。写入文件或 Git 的内容（`[[loosened]] what`、`[[guidance]]`、Agent 配置文案、提交信息）固定使用英文，不随界面语言变化。
 
@@ -125,7 +125,39 @@ Internal
 Run vibe-engine <command> --help for usage.
 ```
 
-中文模式下，分组标题和说明用中文，命令名不变。说明列按显示宽度对齐。
+中文模式下，分组标题和说明用中文，命令名不变。说明列按显示宽度对齐；`usage:`、`options:`、`positional arguments:`、`-h` 和 `--version` 的说明也随界面语言切换，换行续行按显示宽度对齐。
+
+```text
+$ vibe-engine --help --ui-lang zh
+用法: vibe-engine [-h] [--version] [--ui-lang {en,zh}] COMMAND ...
+
+让每个仓都过同一套确定性检查
+
+选项:
+  -h, --help         显示帮助并退出
+  --version          显示版本号并退出
+  --ui-lang {en,zh}  界面语言
+
+日常使用
+  init           在一个仓里接入配置和三个关卡，可重复运行
+  check          运行检查，只拦基线之外的新增违规
+  ...
+```
+
+```text
+$ vibe-engine check --help --ui-lang zh
+用法: vibe-engine check [-h] [--root ROOT] [--verbose]
+                        [--gate {hook,commit,ci}] [--all] [--no-limit]
+                        [--format {text,json}] [--context CONTEXT] [--trend]
+                        [--ui-lang {en,zh}]
+
+选项:
+  -h, --help            显示帮助并退出
+  ...
+```
+
+续行缩进按 `用法: ` 的显示宽度（6 列）计算，而不是按字符数 4。
+
 
 ## 接入向导
 
@@ -145,8 +177,8 @@ Project setup  2/4  Project workflow
 Enter Next · Esc back · Ctrl+C cancel
 ```
 
-- 编辑项用 `[✎]` 标记，右侧显示当前值。光标停在编辑项上时，Space 或 Enter 打开下面的行内输入框。在输入框里按 Enter 保存，按 Esc 放弃。
-- 编辑项依赖的开关没有打开时，该行显示为灰色，并在行尾说明原因（如 `turn on "Check Markdown links" first`）；Git 或开发计划为 Off 时同理。
+- 编辑项用 `[✎]` 标记，右侧显示当前值。光标停在编辑项上时，Space 或 Enter 打开下面的行内输入框。在输入框里按 Enter 保存；多字段编辑时按 Esc 回到上一个字段并保留已填内容，在第 1 个字段按 Esc 才放弃整次编辑。
+- 编辑项依赖的开关没有打开时，该行显示为灰色，并在行尾说明原因（如 `turn on "Check Markdown links" first`）；Git 或开发计划为 Off 时同理。光标停在这类不可编辑的行上时，底栏只显示 `↑↓ move`，不提示 `Space edit`。
 - 行尾标注来源：`current` 表示已有配置，`recommended` 表示工具新推荐；两者一致时不标。
 - 在第 1 页按 Esc，底栏改为 `Already on the first page · Ctrl+C cancel`。
 
@@ -154,9 +186,8 @@ Enter Next · Esc back · Ctrl+C cancel
 
 ```text
   [✎] Remote and base branch     origin / main
-      Git remote   ▏origin
-      Base branch   main
-      Enter save · Esc discard
+      Base branch   ▏main
+      Enter save · Esc back
 ```
 
 最后一页 Review 汇总全部变更、放宽理由和命令试跑：
@@ -173,14 +204,18 @@ Checks to be relaxed
   rules.no_suppression off
   Reason ▏_______________________________  (required)
 Commands
-  [x] Run project commands in this trusted project
+› [x] Run project commands in this trusted project
       python -m pytest
 
+↑↓ move · Space toggle · PgUp/PgDn · Home/End scroll
 Enter Apply · Esc back · Ctrl+C cancel
 ```
 
+- 进入 Review 时默认聚焦 Reason；此时底栏第一行是 `↑↓ move · PgUp/PgDn · Home/End scroll`，按空格输入理由，不会误切换命令。
+- 按 `↓` 切到命令勾选行时，Reason 行仍显示并保留已填内容；空格切换勾选，底栏显示 `↑↓ move · Space toggle · PgUp/PgDn · Home/End scroll`。
+- `PgUp`/`PgDn` 按窗口高度翻页，`Home`/`End` 到顶/底；Review 默认从顶部开始显示，变更很多时也能滚回 `Changes` 和 `Installation`。
 - 有放宽项而理由为空时按 Enter，理由框下方提示 `Enter a reason or press Esc to go back.`，不退出。
-- 没有安装变更、放宽项或命令时，对应分组不显示。
+- 没有安装变更、放宽项或命令时，对应分组不显示；全空时显示 `No changes needed.`。
 
 | 状态 | English | 中文 |
 |---|---|---|
@@ -190,7 +225,12 @@ Enter Apply · Esc back · Ctrl+C cancel
 | 首页 Esc | Already on the first page · Ctrl+C cancel | 已在第一页 · Ctrl+C 取消 |
 | 理由必填 | Enter a reason or press Esc to go back. | 请填写理由，或按 Esc 返回。 |
 | 应用 | Enter Apply | Enter 应用 |
-| 激活克隆 | Existing project. Activate local Git and agent hooks and check the environment? (Y/n) | 已接入的项目。激活本地 Git 与 Agent 钩子并检查环境？(Y/n) |
+| 编辑保存 | Enter save · Esc cancel | Enter 保存 · Esc 取消 |
+| 编辑回退 | Enter save · Esc back | Enter 保存 · Esc 返回 |
+| 滚动 | ↑↓ move · PgUp/PgDn · Home/End scroll | ↑↓ 移动 · PgUp/PgDn · Home/End 滚动 |
+| 激活克隆 | Existing project. Activate local Git and agent hooks and check the environment? [y/N] | 已接入的项目。激活本地 Git 与 Agent 钩子并检查环境？[y/N] |
+| 暂不激活 | Nothing changed. Run vibe-engine init --advanced to reconfigure. | 未做任何变更。要重新配置请运行 vibe-engine init --advanced。 |
+
 
 ## 检查结果
 
@@ -206,13 +246,14 @@ src/app/api.py:40 [engine:comment-ban] Ordinary comments are banned
 tests/test_api.py:8 [banned:time.sleep] time.sleep slows tests
     time.sleep(1)
 
-… 57 more findings not shown. Use --all to list everything, --format json for tooling, or vibe-engine report for an HTML page.
+… 57 more findings not shown. Use --no-limit to list every new finding, --all to include baseline entries, --format json for tooling, or vibe-engine report for an HTML page.
 By rule: ruff:BLE001 ×31, engine:comment-ban ×20, banned:time.sleep ×9
 Failed checks: 60 new findings, 0 in baseline
 ```
 
-- 默认最多显示 60 条，截断时给出上面的指路提示。`--all` 不设上限。
-- 中文：`… 另有 57 条未显示。用 --all 查看全部，--format json 供工具读取，或用 vibe-engine report 生成 HTML 页面。`
+- 默认最多显示 60 条新增。`--no-limit` 只取消上限，仍只列新增；`--all` 才把基线存量一起列出，两者都不设上限。
+- 中文：`… 另有 57 条未显示。用 --no-limit 查看全部新增违规，--all 连同基线存量一起列出，--format json 供工具读取，或用 vibe-engine report 生成 HTML 页面。`
+- 老仓清理旧债时用 `--all`；只想看完这轮新增时用 `--no-limit`。
 
 ## 环境诊断表格
 
@@ -226,7 +267,7 @@ Tools
 
 Codex hook review
   Hooks: Enabled. Project trust: Trusted
-  Scope    Event             Review
+  Scope    Event             Review state
   project  Stop              Unreviewed
   user     SessionStart      Unreviewed
 ```

@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+from pathlib import Path
 
 import pytest
 from conftest import Repo
@@ -35,9 +36,31 @@ def test_main_help_groups_all_commands_with_summaries(capsys: pytest.CaptureFixt
     stdout = capsys.readouterr().out
     heading = {"en": "Daily use\n  init           Set up or update project checks", "zh": "日常使用\n  init           在一个仓里接入配置"}
     assert heading[language] in stdout
+    labels = {"en": ("usage: ", "\noptions:\n", "show this help message and exit"),
+              "zh": ("用法: ", "\n选项:\n", "显示帮助并退出")}
+    assert stdout.startswith(labels[language][0])
+    assert labels[language][1] in stdout and labels[language][2] in stdout
     subcommands = next(action for action in build_parser()._actions if action.dest == "command")
     for name in subcommands.choices:
         assert f"\n  {name} " in stdout
+
+
+def test_zh_help_aligns_wrapped_usage_by_display_width(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["--ui-lang", "zh", "check", "--help"])
+    lines = capsys.readouterr().out.splitlines()
+    usage = []
+    for line in lines:
+        if not line.strip():
+            break
+        usage.append(line)
+    assert usage[0].startswith("用法: vibe-engine check ")
+    from vibe_engine import term
+
+    indent = term.display_width("用法: ") + len("vibe-engine check") + 1
+    assert len(usage) > 1
+    for line in usage[1:]:
+        assert len(line) - len(line.lstrip(" ")) == indent
 
 
 def test_wizard_empty_selection_survives_check_and_can_be_reenabled(
@@ -256,6 +279,9 @@ def test_preview_is_read_only_in_all_modes(repo: Repo, capsys: pytest.CaptureFix
 
 def test_ui_preference_and_overrides(repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.delenv("VIBE_ENGINE_UI_LANG", raising=False)
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
     repo.git("init", "-q")
     repo.write("a.py", "x = 1\n")
     assert cli(repo, "init", "--yes", "--no-commands") == 0
@@ -406,11 +432,121 @@ def test_language_resolution_priority(repo: Repo, monkeypatch: pytest.MonkeyPatc
     from vibe_engine.cli import _language
 
     repo.git("init", "-q")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(repo.root / ".missing-global"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("LANG", "zh_CN.UTF-8")
+    monkeypatch.setenv("LC_MESSAGES", "zh_CN.UTF-8")
+    monkeypatch.delenv("LC_ALL", raising=False)
     monkeypatch.delenv("VIBE_ENGINE_UI_LANG", raising=False)
+    assert _language(["--root", str(repo.root)]) == "zh"
+    monkeypatch.setenv("LC_MESSAGES", "en_US.UTF-8")
+    assert _language(["--root", str(repo.root)]) == "en"
+    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
+    monkeypatch.setenv("LC_MESSAGES", "zh_CN.UTF-8")
+    assert _language(["--root", str(repo.root)]) == "en"
+    monkeypatch.delenv("LC_ALL")
+    monkeypatch.delenv("LC_MESSAGES")
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
     assert _language(["--root", str(repo.root)]) == "en"
     repo.git("config", "--local", "vibe-engine.language", "zh")
     assert _language(["--root", str(repo.root)]) == "zh"
     monkeypatch.setenv("VIBE_ENGINE_UI_LANG", "en")
     assert _language(["--root", str(repo.root)]) == "en"
     assert _language(["--root", str(repo.root), "--ui-lang", "zh"]) == "zh"
+
+
+def test_language_lookup_skips_git_without_a_repository_or_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vibe_engine import cli
+
+    calls: list[tuple[str, ...]] = []
+
+    def counted(*args: str, **kwargs: object) -> object:
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    original = cli.git
+    monkeypatch.setattr(cli, "git", counted)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "missing-gitconfig"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("VIBE_ENGINE_UI_LANG", raising=False)
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    assert cli._language(["--version"]) == "en"
+    assert cli._language(["--root", str(tmp_path)]) == "en"
+    assert calls == []
+
+
+def test_language_lookup_uses_a_single_git_call(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vibe_engine import cli
+
+    repo.git("init", "-q")
+    calls: list[tuple[str, ...]] = []
+
+    def counted(*args: str, **kwargs: object) -> object:
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    original = cli.git
+    monkeypatch.setattr(cli, "git", counted)
+    monkeypatch.delenv("VIBE_ENGINE_UI_LANG", raising=False)
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    assert cli._language(["--root", str(repo.root)]) == "en"
+    assert len(calls) == 1
+    assert calls[0][-2:] == ("--get", "vibe-engine.language")
+
+
+@pytest.mark.parametrize(("keys", "default", "expected"), [
+    ("y", False, True),
+    ("Y", False, True),
+    ("n", False, False),
+    ("N", False, False),
+    ("\r", False, False),
+    ("\r", True, True),
+    ("q\r", False, False),
+])
+def test_confirm_accepts_only_expected_keys(keys: str, default: bool, expected: bool) -> None:
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    from vibe_engine.ui import confirm
+
+    with create_pipe_input() as terminal, create_app_session(input=terminal, output=DummyOutput()):
+        terminal.send_text(keys)
+        assert confirm("Continue?", default=default) is expected
+
+
+def test_confirm_ctrl_c_raises_keyboard_interrupt() -> None:
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    from vibe_engine.ui import confirm
+
+    with create_pipe_input() as terminal, create_app_session(input=terminal, output=DummyOutput()):
+        terminal.send_text("\x03")
+        with pytest.raises(KeyboardInterrupt):
+            confirm("Continue?")
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("import time\ntime.sleep(1)\n", "这条规则现在命中 1 处："),
+    ("value = 1\n", "这条规则目前没有命中。"),
+])
+def test_rule_ban_note_has_no_trailing_punctuation_space(
+    repo: Repo, capsys: pytest.CaptureFixture[str], source: str, expected: str,
+) -> None:
+    from conftest import NO_RUFF
+
+    repo.configure(NO_RUFF)
+    repo.write("app.py", source)
+    assert main(["rule", "ban", "time.sleep", "--why", "slows tests", "--instead", "a fake clock",
+                 "--root", str(repo.root)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert expected in lines
+    assert f"{expected} " not in lines

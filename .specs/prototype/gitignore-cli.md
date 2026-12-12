@@ -2,6 +2,8 @@
 
 `vibe-engine init` 首次接入时，在现有结果列表中显示导入结果。`--no-gitignore` 跳过导入。`vibe-engine ignore` 在仓库任意目录运行，可加 `--root PATH`。英文为新增命令的默认语言。`--ui-lang zh` 临时切换为中文，`git config --local vibe-engine.language zh` 持久保存仓库偏好。终端输出使用现有字体和配色，建议的规则及命中路径分两行，以适应窄窗口。
 
+确认框与 `init` 一样使用 prompt_toolkit：按 `y` 写入，按 `n`、Esc 或 Ctrl+C 取消，直接按 Enter 采用默认的“不写入”；提示行保持 `[y/N]` 形式。
+
 ## English
 
 ```text

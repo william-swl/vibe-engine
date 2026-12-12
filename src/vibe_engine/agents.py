@@ -33,7 +33,6 @@ HOOK_WORDS = {
 PROMPT_TIMEOUT = 30
 PREPARE_TIMEOUT = 45
 TIMEOUT = 120
-STATUS = "vibe-engine check"
 MINIMAL_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 SKILL_DIRS = {CLAUDE: ".claude/skills", CODEX: ".agents/skills"}
 CORE_SKILLS = ("correction-to-rule", "verify-feature")
@@ -152,7 +151,7 @@ def hook_group(agent: str, command: str, event: str, matcher: str | None) -> dic
         timeout = PREPARE_TIMEOUT
     entry: dict = {"type": "command", "command": command, "timeout": timeout}
     if agent == CODEX and event == "Stop":
-        entry["statusMessage"] = STATUS
+        entry["statusMessage"] = tr("vibe-engine check")
     return {"matcher": matcher, "hooks": [entry]} if matcher else {"hooks": [entry]}
 
 

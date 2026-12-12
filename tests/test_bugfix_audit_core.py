@@ -110,15 +110,15 @@ def test_loosening_detects_narrower_commands_and_source_roots(repo: Repo) -> Non
     empty = parse_config('source_roots = []\n' + command, repo.root)
     reversed_roots = parse_config('source_roots = [".", "src"]\n' + command, repo.root)
     added = parse_config('source_roots = ["lib", "src", "."]\n' + command, repo.root)
-    assert loosening.diff(original, narrower) == ["source_roots 去掉 src", "command:test 限定了文件"]
-    assert loosening.diff(original, empty) == ["source_roots 去掉 src", "source_roots 去掉 ."]
-    assert loosening.diff(original, reversed_roots) == ["source_roots 调整搜索根"]
+    assert loosening.diff(original, narrower) == ["source_roots dropped src", "command:test restricted files"]
+    assert loosening.diff(original, empty) == ["source_roots dropped src", "source_roots dropped ."]
+    assert loosening.diff(original, reversed_roots) == ["source_roots changed"]
     assert loosening.diff(original, added) == []
     scoped = parse_config(command + 'files = ["src/**", "tests/**"]\n', repo.root)
     reduced = parse_config(command + 'files = ["src/**"]\n', repo.root)
-    assert loosening.diff(scoped, reduced) == ["command:test 限定了文件"]
+    assert loosening.diff(scoped, reduced) == ["command:test restricted files"]
     recorded = parse_config(
-        'source_roots = ["."]\n' + command + '[[loosened]]\nwhat = "source_roots 去掉 src"\n'
+        'source_roots = ["."]\n' + command + '[[loosened]]\nwhat = "source_roots dropped src"\n'
         'why = "moved the application"\ndate = 2026-12-03\n', repo.root
     )
     assert not loosening.unrecorded(loosening.diff(original, recorded), original, recorded)

@@ -299,7 +299,7 @@ def _agent_lines(hooks: list[dict], notes: list[dict[str, str]]) -> list[str]:
         if not where and any(row["present"] is None for row in stops):
             lines.append(tr("  Unknown  {0}: cannot verify setup").format(agent))
         else:
-            lines.append(_line(bool(where), tr("{0}: {1}").format(agent, tr(", ").join(where) + tr(" scope active") if where else tr("not configured"))))
+            lines.append(_line(bool(where), tr("{0}: {1}").format(agent, tr(" and ").join(where) + tr(" scope active") if where else tr("not configured"))))
     return [*lines, *("        " + _item_text(item) for item in notes)]
 
 
@@ -438,7 +438,7 @@ def _codex_lines(codex: dict, notes: list[dict[str, str]]) -> list[str]:
                 for row in codex["hooks"]]
         lines += [
             tr("  Hooks: {0}. Project trust: {1}").format(flag, labels[codex["project"]]),
-            *_table((tr("Scope"), tr("Event"), tr("Review")), rows),
+            *_table((tr("Scope"), tr("Event"), tr("Review state")), rows),
         ]
     lines.extend(f"  - {_item_text(item)}" for item in notes)
     return [tr("Codex hook review"), *lines] if lines else []

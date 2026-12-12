@@ -143,15 +143,15 @@ def test_report_data_carries_verification_and_loosening_records(repo: Repo) -> N
     repo.configure(
         OFF
         + '[[command]]\nname = "flow"\nfeature = "the flow"\nrun = "true"\nfiles = ["a.py"]\nverify = true\n'
-        + '[[loosened]]\nwhat = "rules.comment_ban 关闭"\nwhy = "docs"\ndate = "2026-12-01"\n'
+        + '[[loosened]]\nwhat = "rules.comment_ban off"\nwhy = "docs"\ndate = "2026-12-01"\n'
     )
     repo.write("a.py", "x = 1\n")
     config = load_config(repo.root)
     data = export.build(config, run_check(config, "ci"))
     assert data["verification"][0]["name"] == "flow" and data["verification"][0]["files"] == 1
-    assert data["loosened"][0]["what"] == "rules.comment_ban 关闭"
+    assert data["loosened"][0]["what"] == "rules.comment_ban off"
     html, _ = webreport.build(config)
-    assert "the flow" in html and "rules.comment_ban 关闭" in html
+    assert "the flow" in html and "rules.comment_ban off" in html
 
 
 

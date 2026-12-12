@@ -28,10 +28,10 @@ def _compact_violations(violations: list[Violation]) -> list[str]:
     return lines
 
 
-def _violation_lines(result: Result, show_all: bool, *, color: bool) -> list[str]:
+def _violation_lines(result: Result, show_all: bool, no_limit: bool, *, color: bool) -> list[str]:
     lines = []
     shown = result.violations if show_all else result.new
-    visible = shown if show_all else shown[:LIMIT]
+    visible = shown if show_all or no_limit else shown[:LIMIT]
     previous_path = ""
     for violation in visible:
         if previous_path and violation.path != previous_path:
@@ -45,8 +45,11 @@ def _violation_lines(result: Result, show_all: bool, *, color: bool) -> list[str
         allowed = result.allowed.get(violation.key, 0)
         if allowed and not show_all:
             lines.append(tr("    (Baseline allows {0} identical lines. Limit exceeded.)").format(allowed))
-    if not show_all and len(shown) > LIMIT:
-        lines.append(tr("… {0} more findings not shown. Use --all to list everything, --format json for tooling, or vibe-engine report for an HTML page.").format(len(shown) - LIMIT))
+    if not show_all and not no_limit and len(shown) > LIMIT:
+        lines.append(
+            tr("… {0} more findings not shown. Use --no-limit to list every new finding, --all to include baseline entries, "
+               "--format json for tooling, or vibe-engine report for an HTML page.").format(len(shown) - LIMIT)
+        )
     if shown:
         by_rule = Counter(violation.rule for violation in shown).most_common(RULE_LIMIT)
         lines.append(tr("By rule: ") + tr(", ").join(f"{rule} ×{amount}" for rule, amount in by_rule))
@@ -81,10 +84,10 @@ def _command_lines(result: Result, *, compact: bool, color: bool) -> list[str]:
     return lines
 
 
-def render(result: Result, show_all: bool = False, *, compact: bool = False) -> str:
+def render(result: Result, show_all: bool = False, *, compact: bool = False, no_limit: bool = False) -> str:
     color = False if compact else term.use_color()
     lines = [term.style(tr("Warning: {0}").format(warning), "yellow", color=color) for warning in result.warnings]
-    lines.extend(_compact_violations(result.new) if compact and not show_all else _violation_lines(result, show_all, color=color))
+    lines.extend(_compact_violations(result.new) if compact and not show_all else _violation_lines(result, show_all, no_limit, color=color))
     for error in result.errors:
         lines.append(term.style(tr("Checker error: {0}").format(error), "red", color=color))
     for notice in result.notices[:NOTICE_LIMIT]:

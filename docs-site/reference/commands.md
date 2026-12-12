@@ -1,6 +1,6 @@
 # 命令
 
-界面默认使用英文。`vibe-engine --ui-lang zh init` 和 `vibe-engine init --ui-lang zh` 都只切换本次界面。用 `git config --local vibe-engine.language zh` 保存仓库偏好。优先级从高到低依次为命令行、仓库设置、环境变量 `VIBE_ENGINE_UI_LANG`、英文默认值。规则中的 `--lang` 仍传入编程语言。
+界面默认使用英文。`vibe-engine --ui-lang zh init` 和 `vibe-engine init --ui-lang zh` 都只切换本次界面。用 `git config --local vibe-engine.language zh` 保存仓库偏好。优先级从高到低依次为命令行 `--ui-lang`、环境变量 `VIBE_ENGINE_UI_LANG`、`git config vibe-engine.language`、系统 `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh*` 视为中文）、英文默认值。语言探测只执行一次 `git config --get`；`--version` 和仓库外没有全局 git 配置时不启动 git。规则中的 `--lang` 仍传入编程语言。
 
 每条命令都可以用 `--help` 查看完整参数。支持 `--root` 的子命令可显式指定项目根目录，例如 `vibe-engine check --root ./project`。检查命令默认向上查找最近的 `engine.toml`。`init` 在当前 Git 工作树内查找已有配置，首次接入默认使用 Git 根目录；无 Git 且无配置时使用当前目录。指定 `--root` 可以独立接入子项目。
 
@@ -165,14 +165,15 @@ Claude Code 的 `Edit`、`Write`、`MultiEdit` 和 `NotebookEdit` 在启用钩�
 ### check
 
 ```bash
-vibe-engine check [--gate hook|commit|ci] [--all] [--format json] [--verbose]
+vibe-engine check [--gate hook|commit|ci] [--all] [--no-limit] [--format json] [--verbose]
 ```
 
 | 选项 | 作用 |
 | --- | --- |
 | （无） | 运行静态检查和所有已配置的 `[[command]]`，包括只配置给某一关卡的命令。新增违规、失败的命令或检查器错误会导致检查失败 |
 | `--gate hook\|commit\|ci` | 按关卡运行，见[三道关卡](../concepts/gates.md)。`commit` 和 `ci` 均只读检查基线。基线有多余条目时，先运行 `vibe-engine check` 收紧，再暂存基线更新 |
-| `--all` | 连基线内的存量一起列出，清理旧代码时用 |
+| `--all` | 连基线内的存量一起列出，清理旧代码时用；不设 60 条上限 |
+| `--no-limit` | 取消 60 条上限，但仍只列新增违规，不含基线存量 |
 | `--verbose` | 恢复逐条命令与违规详情。Claude Code 和 Codex 环境默认合并通过的命令并按规则汇总违规；不影响检查结果或 JSON 输出 |
 | `--format json` | 把完整结果输出成 JSON：每条违规的状态、语言、代码上下文，每条规则的原因和官方说明，可自动修复的标记；`--context N` 控制附几行代码，`--trend` 附基线历史 |
 
@@ -273,7 +274,7 @@ vibe-engine fix [--rule 规则] [--path 路径] [--dry-run]
 | 命令 | 选项 |
 |---|---|
 | `vibe-engine baseline` | `--reset` `--root` `--rule` `--ui-lang` |
-| `vibe-engine check` | `--all` `--context` `--format` `--gate` `--root` `--trend` `--ui-lang` `--verbose` |
+| `vibe-engine check` | `--all` `--context` `--format` `--gate` `--no-limit` `--root` `--trend` `--ui-lang` `--verbose` |
 | `vibe-engine commands` | `--apply` `--probe-timeout` `--root` `--ui-lang` |
 | `vibe-engine deps migrate` | `--apply` `--expect` `--root` `--to` `--ui-lang` `--verify` |
 | `vibe-engine deps prepare` | `--root` `--ui-lang` `--verbose` |

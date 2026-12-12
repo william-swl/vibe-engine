@@ -135,11 +135,11 @@ def test_real_type_contracts_guard_and_moving_baselined_lines(repo: Repo) -> Non
     assert run_check(config, "hook", only={"README.md"}).ok
     configure(repo, shlex.quote(exe), 'targets = ["src/contracts.py"]\ngates = ["commit", "ci"]')
     assert set(loosening.diff(config, load_config(repo.root))) == {
-        "mypy.targets 不再覆盖 src", "mypy.gates 关卡减少",
+        "mypy.targets no longer covers src", "mypy.gates reduced",
     }
     repo.configure()
     ok, lines = run_guard(repo.root, "HEAD")
-    assert not ok and any("mypy.enabled 关闭" in line for line in lines)
+    assert not ok and any("mypy.enabled off" in line for line in lines)
 
 
 def test_commit_checks_staged_import_with_project_virtualenv(repo: Repo) -> None:

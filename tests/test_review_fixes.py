@@ -235,18 +235,18 @@ def test_a_config_with_two_scopes_for_one_api_does_not_loosen_against_itself() -
 
 
 def test_dropping_one_of_two_scopes_is_loosening() -> None:
-    assert differences(TWO_SCOPES, TWO_SCOPES.split("[[banned]]")[1].join(["[[banned]]", ""])) == ["banned:os.system 作用范围收窄"]
+    assert differences(TWO_SCOPES, TWO_SCOPES.split("[[banned]]")[1].join(["[[banned]]", ""])) == ["banned:os.system narrowed scope"]
 
 
 def test_narrowing_a_whole_module_ban_to_one_name_is_loosening() -> None:
-    assert differences(WHOLE_MODULE, WHOLE_MODULE + 'names = ["useEffect"]\n') == ["banned:react 禁止的名字减少"]
+    assert differences(WHOLE_MODULE, WHOLE_MODULE + 'names = ["useEffect"]\n') == ["banned:react dropped names"]
 
 
 def test_widening_a_name_ban_to_the_whole_module_is_not_loosening() -> None:
     assert differences(WHOLE_MODULE + 'names = ["useEffect"]\n', WHOLE_MODULE) == []
     more = WHOLE_MODULE + 'names = ["useEffect", "useMemo"]\n'
     assert differences(WHOLE_MODULE + 'names = ["useEffect"]\n', more) == []
-    assert differences(more, WHOLE_MODULE + 'names = ["useEffect"]\n') == ["banned:react 禁止的名字减少"]
+    assert differences(more, WHOLE_MODULE + 'names = ["useEffect"]\n') == ["banned:react dropped names"]
 
 
 def test_removing_the_path_limit_of_a_rule_is_not_loosening() -> None:
@@ -286,9 +286,9 @@ def test_shell_fix_without_a_selection_fixes_every_safe_rule_at_the_configured_s
 def test_adding_a_hook_gate_does_not_hide_a_narrower_file_scope() -> None:
     before = '[[command]]\nname = "tests"\nrun = "pytest"\n'
     after = before + 'gates = ["hook", "commit", "ci"]\nfiles = ["src/*"]\n'
-    assert differences(before, after) == ["command:tests 限定了文件"]
+    assert differences(before, after) == ["command:tests restricted files"]
     in_hook = before + 'gates = ["hook", "commit", "ci"]\n'
-    assert differences(in_hook, in_hook + 'files = ["src/*"]\n') == ["command:tests 限定了文件"]
+    assert differences(in_hook, in_hook + 'files = ["src/*"]\n') == ["command:tests restricted files"]
 
 
 def test_files_whose_names_start_with_a_dash_are_checked_by_ruff(repo: Repo) -> None:

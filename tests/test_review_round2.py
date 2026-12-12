@@ -154,7 +154,7 @@ def test_guard_sees_a_rule_removed_from_a_shared_file(repo: Repo) -> None:
     repo.write("rules/shared.toml", "")
     repo.commit_all("drop shared rule")
     ok, lines = run_guard(repo.root, "main")
-    assert not ok and any("banned:os.system 删除" in line for line in lines)
+    assert not ok and any("banned:os.system removed" in line for line in lines)
 
 
 def test_guard_sees_a_shared_file_being_unlinked_from_the_config(repo: Repo) -> None:
@@ -164,7 +164,7 @@ def test_guard_sees_a_shared_file_being_unlinked_from_the_config(repo: Repo) -> 
     repo.git("rm", "-q", "rules/shared.toml")
     repo.commit_all("unlink")
     ok, lines = run_guard(repo.root, "main")
-    assert not ok and any("banned:os.system 删除" in line for line in lines)
+    assert not ok and any("banned:os.system removed" in line for line in lines)
 
 
 def test_stop_hook_sees_a_shared_rule_weakened_during_the_turn(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
@@ -173,7 +173,7 @@ def test_stop_hook_sees_a_shared_rule_weakened_during_the_turn(repo: Repo, capsy
     hook.prompt(start)
     repo.write("rules/shared.toml", "")
     assert hook.stop(start.replace("UserPromptSubmit", "Stop")) == hook.BLOCK
-    assert "banned:os.system 删除" in capsys.readouterr().err
+    assert "banned:os.system removed" in capsys.readouterr().err
 
 
 VERIFIED = '[[command]]\nname = "flow"\nrun = "true"\ngates = ["commit"]\nfiles = ["src/*"]\nverify = true\n'
@@ -184,12 +184,12 @@ def differences(old: str, new: str) -> list[str]:
 
 
 def test_turning_verification_off_is_loosening() -> None:
-    assert differences(VERIFIED, VERIFIED.replace("verify = true", "verify = false")) == ["command:flow 关闭验证"]
+    assert differences(VERIFIED, VERIFIED.replace("verify = true", "verify = false")) == ["command:flow disabled verify"]
     assert differences(VERIFIED.replace("verify = true", "verify = false"), VERIFIED) == []
 
 
 def test_narrowing_the_files_of_a_verified_command_is_loosening_even_outside_the_hook_gate() -> None:
-    assert differences(VERIFIED, VERIFIED.replace('files = ["src/*"]', 'files = ["src/a.py"]')) == ["command:flow 限定了文件"]
+    assert differences(VERIFIED, VERIFIED.replace('files = ["src/*"]', 'files = ["src/a.py"]')) == ["command:flow restricted files"]
 
 
 def test_verification_records_follow_content_for_large_files(repo: Repo) -> None:
@@ -298,7 +298,7 @@ def test_guard_sees_a_rule_removed_from_a_shared_file_outside_the_repo(
     cli(repo, "baseline", "--reset")
     repo.commit_all("shared rule gone")
     ok, lines = run_guard(repo.root, "main")
-    assert not ok and any("banned:os.system 删除" in line for line in lines)
+    assert not ok and any("banned:os.system removed" in line for line in lines)
 
 
 def test_a_shared_rule_copied_into_the_local_config_is_not_a_removal(repo: Repo) -> None:

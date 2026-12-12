@@ -237,7 +237,9 @@ def _review(root: Path, apply: bool, lang: NullTranslations) -> int:
 
 
 def _confirmed(lang: NullTranslations) -> bool:
+    from .ui import confirm
+
     try:
-        return input(lang.gettext("Add these rules to .gitignore? [y/N] ")).strip().lower() in {"y", "yes"}
+        return confirm(lang.gettext("Add these rules to .gitignore?"), default=False)
     except (EOFError, KeyboardInterrupt):
         return False

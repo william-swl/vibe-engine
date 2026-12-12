@@ -310,7 +310,7 @@ def differences(old: str, new: str) -> list[str]:
 def test_switching_ruff_between_the_repos_own_selection_and_a_list_needs_a_record() -> None:
     listed = '[ruff]\nselect = ["F", "E9"]\n'
     repo_own = '[ruff]\nselect = "repo"\n'
-    expected = ["ruff.select 在“用仓内配置”和显式列表之间切换"]
+    expected = ["ruff.select switched between project config and explicit list"]
     assert differences(repo_own, listed) == expected and differences(listed, repo_own) == expected
     assert differences(repo_own, repo_own) == []
 
@@ -348,7 +348,7 @@ def test_guard_accepts_new_ruff_select_prefixes(repo: Repo) -> None:
 
 
 def test_switching_ruff_to_the_repos_own_config_passes_the_guard_only_with_a_record(repo: Repo) -> None:
-    record = '\n[[loosened]]\nwhat = "ruff.select 在“用仓内配置”和显式列表之间切换"\nwhy = "adopt repo config"\ndate = "2026-12-01"\n'
+    record = '\n[[loosened]]\nwhat = "ruff.select switched between project config and explicit list"\nwhy = "adopt repo config"\ndate = "2026-12-01"\n'
     ok, lines = guard_with(repo, '[ruff]\nselect = ["E9"]\n', '[ruff]\nselect = "repo"\n' + record)
     assert ok, lines
 

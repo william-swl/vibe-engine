@@ -14,6 +14,9 @@ INIT_FLAGS = ("--yes", "--no-commands", "--no-baseline", "--agents", "claude")
 @pytest.fixture(autouse=True)
 def english_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("VIBE_ENGINE_UI_LANG", raising=False)
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
 
 
 def init(repo: Repo, *args: str) -> int:
@@ -107,12 +110,12 @@ def test_ignore_confirmation_and_language_preference(
     repo.git("config", "--local", "vibe-engine.language", "zh")
     repo.write(".env", "placeholder\n")
     terminal(monkeypatch)
-    monkeypatch.setattr("builtins.input", lambda prompt: "")
+    monkeypatch.setattr("vibe_engine.ui.confirm", lambda message, *, default=False: False)
     assert main(["ignore", "--root", str(repo.root)]) == 0
     assert "已取消，未写入规则。" in capsys.readouterr().out
     ignored = repo.root / ".gitignore"
     assert not ignored.exists()
-    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    monkeypatch.setattr("vibe_engine.ui.confirm", lambda message, *, default=False: True)
     assert main(["ignore", "--root", str(repo.root)]) == 0
     assert "已向 .gitignore 添加 1 条规则。" in capsys.readouterr().out
     assert repo.git("check-ignore", ".env") == ".env"
@@ -155,12 +158,13 @@ def test_ignore_detects_changes_during_confirmation(
     repo.write(".env", "placeholder\n")
     terminal(monkeypatch)
 
-    def confirm(prompt: str) -> str:
-        assert "[y/N]" in prompt
+    def confirm(message: str, *, default: bool = False) -> bool:
+        assert "[y/N]" not in message and ".gitignore" in message
+        assert default is False
         repo.write(".gitignore", "*.bak\n")
-        return "y"
+        return True
 
-    monkeypatch.setattr("builtins.input", confirm)
+    monkeypatch.setattr("vibe_engine.ui.confirm", confirm)
     assert main(["ignore", "--root", str(repo.root)]) == 2
     assert ".gitignore changed during confirmation" in capsys.readouterr().err
     assert (repo.root / ".gitignore").read_text() == "*.bak\n"

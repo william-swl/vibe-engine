@@ -9,6 +9,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - test_baseline_notice_only_on_local_fallback 核对本地基线回退提示，覆盖提交时的文本和 JSON。若需要 CI 使用同一基线，运行 `git add .engine/baseline.json`。
 - `baseline --rule` 和 `fix --rule` 拒绝空白前缀，避免环境变量为空时扩大修改范围。对应 test_blank_rule_preserves_sources_and_baseline。提交快照优先使用暂存基线，缺失时记录本地基线来源，见 test_snapshot_records_local_baseline_source。
 - 功能：对仓库跑全部检查，只拦基线之外的新增违规；`rule ban` 把一次纠正写成规则，规则带 `--bad` 示例证明它能命中。
+- 默认最多显示 60 条新增违规；`--no-limit` 只取消上限、仍只列新增，`--all` 才连同基线存量一起列出。对应 test_check_no_limit_lists_every_new_finding_without_baseline 和 test_check_all_includes_baseline_entries_while_no_limit_does_not。
 - 使用者怎么到达：`vibe-engine check`、`vibe-engine rule ban`、`vibe-engine rules verify`。
 - 入口：`src/vibe_engine/cli.py`
 - 前置条件：仓库里有 `engine.toml`。
@@ -111,6 +112,10 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 ## 仓库接入向导
 
 - `vibe-engine init --dry-run --ui-lang zh` 可预览首次接入、快速激活或重新配置。test_preview_is_read_only_in_all_modes 检查文件、Git 索引、配置和仓库命令副作用。test_ui_preference_and_overrides 检查默认英文、Git 偏好和临时覆盖，test_translation_keys_and_placeholders 核对语言资源。
+- Review 页按原型顺序显示 Changes、Installation、Checks to be relaxed 和 Commands；Reason 在切到命令时保持可见，`PgUp`/`PgDn`/`Home`/`End` 可滚动，多字段编辑 Esc 逐字段回退。test_tui_review_keeps_the_reason_visible_and_uses_row_hints、test_tui_review_keeps_the_reason_while_moving_to_commands 和 test_tui_escape_walks_back_through_fields_and_keeps_the_draft 覆盖。
+- 已有接入仓的激活确认选 `n` 或直接回车时直接退出并提示 `--advanced`，不再进入完整重配向导。test_clone_prompt_declines_without_opening_the_full_wizard 覆盖。
+- Codex 停止钩子的状态文案随界面语言切换；`doctor` 的 Codex 审查表头为“审查状态”；编辑钩子摘要固定为 `[规则] L行号：说明`。对应 test_init_for_codex_only_writes_codex_files、test_doctor_separates_codex_review_and_config_warnings 和 test_edit_brief_caps_message_and_locations。
+- 语言探测按 `--ui-lang`、`VIBE_ENGINE_UI_LANG`、一次 `git config --get`、`LC_ALL`/`LC_MESSAGES`/`LANG`、英文的顺序；`--version` 和仓库外没有全局 Git 配置时不启动 git。test_language_resolution_priority、test_language_lookup_skips_git_without_a_repository_or_version 和 test_language_lookup_uses_a_single_git_call 覆盖。
 - 从子目录运行 `vibe-engine init --yes`，优先使用当前 Git 边界内最近的项目配置。test_init_from_subdirectory_respects_git_boundaries 覆盖克隆激活和内嵌仓库首次接入。文档 CI 在构建前运行 `python scripts/check-cli-docs.py`，核对实际命令树和长选项清单。
 - 入口：首次运行 `vibe-engine init`，或用 `vibe-engine init --advanced` 调整完整配置。已有配置的新克隆可运行 `vibe-engine init --yes` 激活本地钩子。
 - 验证命令：`init-wizard-flow`。
@@ -125,7 +130,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 验证命令：`gitignore-flow`。
 - 自动导入：`.DS_Store` 为通用规则。Python 源码或项目标记启用字节码、虚拟环境和工具缓存规则。`package.json` 启用 `node_modules/`。目录规则遇到明确指向其内部的例外时跳过。对应 `test_first_init_imports_defaults_for_detected_projects`、`test_init_before_git_and_opt_out` 和 `test_init_preserves_scoped_exceptions_for_future_files`。
 - 扫描：使用 Git 当前未跟踪且可见的路径，按实际位置建议规则。建议涵盖已知缓存、依赖目录、Python 字节码、`.DS_Store`、`.env` 和 `.env.local`。建议显示一条命中路径，不读取文件内容。对应 `test_ignore_previews_from_subdir_and_apply_preserves_index`。
-- 确认与写入：非交互下默认预览，回车取消交互导入。已有规则保持原顺序和内容，Git 标记为显式例外的命中路径保留。再次扫描已导入的路径得到空结果。仓库索引保留。对应 `test_ignore_confirmation_and_language_preference`、`test_ignore_respects_explicit_exceptions_and_other_ignore_sources`、`test_ignore_detects_changes_during_confirmation` 和 `test_ignore_requires_git_and_rejects_symlink`。
+- 确认与写入：非交互下默认预览；交互确认使用与 `init` 相同的 prompt_toolkit 按键，直接回车或 `n` 取消，`y` 写入。已有规则保持原顺序和内容，Git 标记为显式例外的命中路径保留。再次扫描已导入的路径得到空结果。仓库索引保留。对应 `test_ignore_confirmation_and_language_preference`、`test_ignore_respects_explicit_exceptions_and_other_ignore_sources`、`test_ignore_detects_changes_during_confirmation` 和 `test_ignore_requires_git_and_rejects_symlink`。
 - 验收：`vibe-engine verify gitignore-flow` 运行临时 Git 仓库用例，检查 CLI 输出、文件内容和 `git status`。证据由该命令写入 `.engine/evidence/`。
 
 ## 提交时功能验证

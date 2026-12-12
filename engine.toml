@@ -61,7 +61,7 @@ run = "sh scripts/run-tests.sh tests/test_init_wizard.py"
 gates = ["commit", "ci"]
 pytest_batch = "tests-ci"
 timeout = 60
-files = ["src/vibe_engine/messages.py", "scripts/run-tests.sh", "src/vibe_engine/init_*.py", "src/vibe_engine/cli.py", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/templates/**", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/install_state.py", "src/vibe_engine/presets/*.toml", "scripts/verify-engine.sh", "tests/test_init_wizard.py"]
+files = ["src/vibe_engine/messages.py", "scripts/run-tests.sh", "src/vibe_engine/init_*.py", "src/vibe_engine/ui.py", "src/vibe_engine/cli.py", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/templates/**", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/install_state.py", "src/vibe_engine/presets/*.toml", "scripts/verify-engine.sh", "tests/test_init_wizard.py"]
 verify = true
 
 [[command]]
@@ -146,7 +146,7 @@ run = "sh scripts/verify-engine.sh check"
 gates = ["commit", "ci"]
 defer_to_commit = true
 timeout = 60
-files = ["src/vibe_engine/messages.py", "scripts/verify-engine.sh", "src/vibe_engine/cli.py", "src/vibe_engine/runner.py", "src/vibe_engine/baseline.py", "src/vibe_engine/config.py", "src/vibe_engine/files.py", "src/vibe_engine/rules_edit.py", "src/vibe_engine/rules_verify.py", "src/vibe_engine/checks/**", "src/vibe_engine/languages/**", "src/vibe_engine/astgrep.py", "src/vibe_engine/jsresolve.py", "src/vibe_engine/modules.py", "src/vibe_engine/staged.py", "src/vibe_engine/candidate_snapshot.py", "src/vibe_engine/report.py", "src/vibe_engine/rules_table.py", "src/vibe_engine/detect.py", "src/vibe_engine/pytest_batch.py", "tests/test_pytest_batch.py"]
+files = ["src/vibe_engine/messages.py", "scripts/verify-engine.sh", "src/vibe_engine/cli.py", "src/vibe_engine/runner.py", "src/vibe_engine/baseline.py", "src/vibe_engine/config.py", "src/vibe_engine/files.py", "src/vibe_engine/rules_edit.py", "src/vibe_engine/rules_verify.py", "src/vibe_engine/checks/**", "src/vibe_engine/languages/**", "src/vibe_engine/astgrep.py", "src/vibe_engine/jsresolve.py", "src/vibe_engine/modules.py", "src/vibe_engine/staged.py", "src/vibe_engine/candidate_snapshot.py", "src/vibe_engine/report.py", "src/vibe_engine/term.py", "src/vibe_engine/rules_table.py", "src/vibe_engine/detect.py", "src/vibe_engine/pytest_batch.py", "tests/test_pytest_batch.py"]
 verify = true
 
 [[command]]
@@ -174,7 +174,7 @@ run = "sh scripts/verify-engine.sh report"
 gates = ["commit", "ci"]
 defer_to_commit = true
 timeout = 60
-files = ["scripts/verify-engine.sh", "src/vibe_engine/webreport.py", "src/vibe_engine/export.py", "src/vibe_engine/templates/report.html", "src/vibe_engine/doctor.py", "src/vibe_engine/codex_status.py", "src/vibe_engine/agents.py", "src/vibe_engine/hook.py", "src/vibe_engine/events.py", "src/vibe_engine/stats.py", "src/vibe_engine/rules_table.py"]
+files = ["scripts/verify-engine.sh", "src/vibe_engine/webreport.py", "src/vibe_engine/export.py", "src/vibe_engine/templates/report.html", "src/vibe_engine/doctor.py", "src/vibe_engine/codex_status.py", "src/vibe_engine/agents.py", "src/vibe_engine/hook.py", "src/vibe_engine/events.py", "src/vibe_engine/stats.py", "src/vibe_engine/term.py", "src/vibe_engine/rules_table.py"]
 verify = true
 
 [[command]]
@@ -202,7 +202,7 @@ run = "sh scripts/verify-engine.sh init-shell"
 gates = ["commit", "ci"]
 defer_to_commit = true
 timeout = 60
-files = ["src/vibe_engine/messages.py", "scripts/verify-engine.sh", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/cli.py", "src/vibe_engine/config.py", "src/vibe_engine/templates/engine.toml", "src/vibe_engine/install_state.py", "src/vibe_engine/templates/workflow.yml", "src/vibe_engine/init_*.py", "src/vibe_engine/presets/*.toml"]
+files = ["src/vibe_engine/messages.py", "scripts/verify-engine.sh", "src/vibe_engine/onboarding.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/detect.py", "src/vibe_engine/doctor.py", "src/vibe_engine/cli.py", "src/vibe_engine/config.py", "src/vibe_engine/templates/engine.toml", "src/vibe_engine/install_state.py", "src/vibe_engine/templates/workflow.yml", "src/vibe_engine/init_*.py", "src/vibe_engine/ui.py", "src/vibe_engine/presets/*.toml"]
 verify = true
 
 [[command]]
@@ -398,7 +398,7 @@ run = "sh scripts/run-tests.sh tests/test_gitignore.py"
 gates = ["commit", "ci"]
 pytest_batch = "tests-ci"
 timeout = 60
-files = ["scripts/run-tests.sh", "src/vibe_engine/cli.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/files.py", "src/vibe_engine/gitignore.py", "src/vibe_engine/messages.py", ".specs/prototype/audit-cli.md", "tests/test_gitignore.py", "docs-site/getting-started.md", "docs/feature-map.md", ".specs/prototype/gitignore-cli.md"]
+files = ["scripts/run-tests.sh", "src/vibe_engine/cli.py", "src/vibe_engine/scaffold.py", "src/vibe_engine/files.py", "src/vibe_engine/gitignore.py", "src/vibe_engine/ui.py", "src/vibe_engine/messages.py", ".specs/prototype/audit-cli.md", "tests/test_gitignore.py", "docs-site/getting-started.md", "docs/feature-map.md", ".specs/prototype/gitignore-cli.md"]
 verify = true
 
 

@@ -9,6 +9,7 @@ from collections import Counter
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from . import (
     __version__,
@@ -34,6 +35,7 @@ from . import (
     scaffold,
     staged,
     stats,
+    ui,
     uninstall,
     verifying,
     webreport,
@@ -56,6 +58,7 @@ from .files import git, init_root, project_path
 from .guard import run_guard
 from .messages import LANGUAGE, tr
 from .report import render
+from .term import display_width
 from .runner import Result, collect, collect_full, run_check
 
 
@@ -105,7 +108,7 @@ def _check(args: argparse.Namespace) -> int:
     if args.format == "json":
         print(json.dumps(data, ensure_ascii=False, indent=2))
     else:
-        print(render(result, show_all=args.all, compact=agents.compact_output(args.verbose)))
+        print(render(result, show_all=args.all, no_limit=args.no_limit, compact=agents.compact_output(args.verbose)))
     return 0 if result.ok else 1
 
 
@@ -183,10 +186,11 @@ def _unproven_note(root: Path, name: str, has_example: bool) -> str:
     config = load_config(root)
     violations, _, _ = collect(config)
     found = [violation for violation in violations if violation.rule == name or violation.rule.startswith(name + ".")]
-    lines = [tr("This rule matches {0} locations").format(len(found)) + (tr(": ") if found else tr("{0}.").format(""))]
-    lines += [f"    {violation.path}:{violation.line}" for violation in found[:3]]
     if not found:
-        lines.append(tr("Add a --bad example or run vibe-engine rules verify."))
+        lines = [tr("This rule matches no locations."), tr("Add a --bad example or run vibe-engine rules verify.")]
+    else:
+        lines = [tr("This rule matches {0} locations:").format(len(found))]
+        lines += [f"    {violation.path}:{violation.line}" for violation in found[:3]]
     return "\n".join(lines)
 
 
@@ -477,11 +481,11 @@ def _activate_clone(args: argparse.Namespace, root: Path, names: tuple[str, ...]
         return None
     if (root / install_state.STATE).is_file() and doctor.commit_gate(root)["active"]:
         return None
-    if interactive:
-        from prompt_toolkit.shortcuts import confirm
-
-        if not confirm(tr("Existing project. Activate local Git and agent hooks and check the environment?")):
-            return None
+    if interactive and not ui.confirm(
+        tr("Existing project. Activate local Git and agent hooks and check the environment?"), default=False,
+    ):
+        print(tr("Nothing changed. Run vibe-engine init --advanced to reconfigure."))
+        return 0
     config = load_config(root)
     _setup_summary(args, config, names, activate=True)
     if args.dry_run:
@@ -618,6 +622,39 @@ class _MainHelp(argparse.RawDescriptionHelpFormatter):
             super().add_argument(action)
 
 
+def _localize_help(text: str) -> str:
+    prefix = tr("usage: ")
+    if text.startswith("usage: "):
+        text = prefix + text[len("usage: "):]
+        remove = len("usage: ") - display_width(prefix)
+        if remove > 0:
+            usage, separator, rest = text.partition("\n\n")
+            lines = usage.split("\n")
+            for index in range(1, len(lines)):
+                spaces = len(lines[index]) - len(lines[index].lstrip(" "))
+                if spaces:
+                    lines[index] = lines[index][min(remove, spaces):]
+            text = "\n".join(lines) + separator + rest
+    text = text.replace("\noptions:\n", "\n" + tr("options") + ":\n")
+    text = text.replace("\npositional arguments:\n", "\n" + tr("positional arguments") + ":\n")
+    return text
+
+
+class _LocalizedParser(argparse.ArgumentParser):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("formatter_class", _MainHelp)
+        super().__init__(*args, **kwargs)
+        for action in self._actions:
+            if action.dest == "help":
+                action.help = tr("show this help message and exit")
+
+    def format_help(self) -> str:
+        return _localize_help(super().format_help())
+
+    def format_usage(self) -> str:
+        return _localize_help(super().format_usage())
+
+
 def _command_groups() -> tuple[tuple[str, tuple[str, ...]], ...]:
     return (
         (tr("Daily use"), ("init", "check", "fix", "verify", "doctor")),
@@ -639,17 +676,18 @@ def _command_overview(commands: argparse._SubParsersAction) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _LocalizedParser(
         prog="vibe-engine", description=tr("Run consistent checks in every repository"),
         formatter_class=_MainHelp,
     )
-    parser.add_argument("--version", action="version", version=__version__)
-    shared = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--version", action="version", version=__version__,
+                        help=tr("show program's version number and exit"))
+    shared = _LocalizedParser(add_help=False)
     shared.add_argument("--root", help=tr("Project root (look up engine.toml from the current directory)"))
-    probe = argparse.ArgumentParser(add_help=False)
+    probe = _LocalizedParser(add_help=False)
     probe.add_argument("--probe-timeout", type=_positive_seconds, default=detect.VALIDATE_TIMEOUT, metavar="SECONDS",
                        help=tr("Trial timeout in seconds per command (default {0})").format(detect.VALIDATE_TIMEOUT))
-    verbose = argparse.ArgumentParser(add_help=False)
+    verbose = _LocalizedParser(add_help=False)
     verbose.add_argument("--verbose", action="store_true", help=tr("Show full output, including in agent sessions"))
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
@@ -658,7 +696,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = commands.add_parser("check", parents=[shared, verbose], help=tr("Check for violations beyond the baseline"))
     check.add_argument("--gate", choices=GATES, help=tr("Run a gate. The hook gate runs quick checks. CI keeps the baseline read-only."))
-    check.add_argument("--all", action="store_true", help=tr("Include baseline violations"))
+    check.add_argument("--all", action="store_true", help=tr("Include baseline violations and remove the 60-line limit"))
+    check.add_argument("--no-limit", action="store_true", help=tr("List every new finding without the 60-line limit"))
     check.add_argument("--format", choices=("text", "json"), default="text", help=tr("Use JSON for all violations, rule descriptions and source context"))
     check.add_argument("--context", type=int, default=export.DEFAULT_CONTEXT, help=tr("Source lines around each JSON finding (0 disables context)"))
     check.add_argument("--trend", action="store_true", help=tr("Include baseline history in JSON"))
@@ -843,6 +882,18 @@ def _language_option(parser: argparse.ArgumentParser) -> None:
                 _language_option(child)
 
 
+def _git_language(root: Path) -> str:
+    home = Path.home()
+    configured = os.environ.get("GIT_CONFIG_GLOBAL", "")
+    global_config = Path(configured) if configured else home / ".gitconfig"
+    xdg_root = Path(os.environ.get("XDG_CONFIG_HOME", str(home / ".config")))
+    if not (any((path / ".git").exists() for path in (root, *root.parents))
+            or global_config.is_file() or (xdg_root / "git/config").is_file()):
+        return ""
+    result = git(root, "config", "--get", "vibe-engine.language")
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
 def _language(argv: list[str]) -> str:
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--root")
@@ -853,11 +904,15 @@ def _language(argv: list[str]) -> str:
     env = os.environ.get("VIBE_ENGINE_UI_LANG", "").strip()
     if env:
         return "zh" if env == "zh" else "en"
-    root = Path(flags.root or ".")
-    for scope in ("--local", "--global"):
-        value = git(root, "config", scope, "--get", "vibe-engine.language").stdout.strip()
-        if value:
-            return "zh" if value == "zh" else "en"
+    if "--version" in argv:
+        return "en"
+    value = _git_language(Path(flags.root or ".").resolve())
+    if value:
+        return "zh" if value == "zh" else "en"
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        locale = os.environ.get(name, "").strip()
+        if locale:
+            return "zh" if locale.lower().startswith("zh") else "en"
     return "en"
 
 

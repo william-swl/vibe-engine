@@ -59,18 +59,18 @@ def test_identical_and_reformatted_configs_are_not_loosening() -> None:
 @pytest.mark.parametrize(
     "old, new, expected",
     [
-        ('run = "true"', 'run = "false"', "command:tests 更换命令"),
-        ('run = "true"', 'run = "true"\ntimeout = 1', "command:tests 缩短超时"),
-        ("comment_ban = true", "comment_ban = false", "rules.comment_ban 关闭"),
-        ('docstrings = "public"', 'docstrings = "allow"', "rules.docstrings 放宽为 allow"),
-        ('severity = "info"', 'severity = "error"', "shellcheck.severity 调高为 error"),
-        ("enabled = true\nextend_select", "enabled = false\nextend_select", "ruff.enabled 关闭"),
-        ('extend_select = ["SIM"]', "extend_select = []", "ruff.extend_select 去掉 SIM"),
-        ('paths = ["src"]', 'paths = ["src/app"]', "banned:time.sleep 作用范围收窄"),
-        ('paths = ["src"]', 'paths = ["src"]\nexcept_paths = ["src/old"]', "banned:time.sleep 作用范围收窄"),
-        ('forbidden = ["app.db", "app.net"]', 'forbidden = ["app.db"]', "boundary:app.ui 禁止项减少"),
-        ('gates = ["hook", "commit", "ci"]', 'gates = ["ci"]', "command:tests 关卡减少"),
-        ('gates = ["hook", "commit", "ci"]', 'gates = ["hook", "commit", "ci"]\nfiles = ["a/*.py"]', "command:tests 限定了文件"),
+        ('run = "true"', 'run = "false"', "command:tests changed command"),
+        ('run = "true"', 'run = "true"\ntimeout = 1', "command:tests reduced timeout"),
+        ("comment_ban = true", "comment_ban = false", "rules.comment_ban off"),
+        ('docstrings = "public"', 'docstrings = "allow"', "rules.docstrings relaxed to allow"),
+        ('severity = "info"', 'severity = "error"', "shellcheck.severity raised to error"),
+        ("enabled = true\nextend_select", "enabled = false\nextend_select", "ruff.enabled off"),
+        ('extend_select = ["SIM"]', "extend_select = []", "ruff.extend_select dropped SIM"),
+        ('paths = ["src"]', 'paths = ["src/app"]', "banned:time.sleep narrowed scope"),
+        ('paths = ["src"]', 'paths = ["src"]\nexcept_paths = ["src/old"]', "banned:time.sleep narrowed scope"),
+        ('forbidden = ["app.db", "app.net"]', 'forbidden = ["app.db"]', "boundary:app.ui dropped forbidden"),
+        ('gates = ["hook", "commit", "ci"]', 'gates = ["ci"]', "command:tests reduced gates"),
+        ('gates = ["hook", "commit", "ci"]', 'gates = ["hook", "commit", "ci"]\nfiles = ["a/*.py"]', "command:tests restricted files"),
     ],
 )
 def test_each_way_of_weakening_a_rule_is_reported(old: str, new: str, expected: str) -> None:
@@ -80,12 +80,12 @@ def test_each_way_of_weakening_a_rule_is_reported(old: str, new: str, expected: 
 def test_removing_rules_is_reported() -> None:
     no_banned = BASE.split("[[banned]]")[0] + "[[command]]\nname = \"tests\"\nrun = \"pytest\"\ngates = [\"hook\", \"commit\", \"ci\"]\n"
     found = changed(BASE, no_banned)
-    assert "banned:time.sleep 删除" in found and "boundary:app.ui 删除" in found
+    assert "banned:time.sleep removed" in found and "boundary:app.ui removed" in found
 
 
 def test_scope_widening_is_reported() -> None:
-    assert "exclude 增加 build" in changed(BASE, 'exclude = ["build"]\n' + BASE)
-    assert "paths 不再覆盖 ." in changed(BASE, 'paths = ["src"]\n' + BASE)
+    assert "exclude added build" in changed(BASE, 'exclude = ["build"]\n' + BASE)
+    assert "paths no longer covers ." in changed(BASE, 'paths = ["src"]\n' + BASE)
 
 
 def test_tightening_is_not_loosening() -> None:
@@ -94,11 +94,11 @@ def test_tightening_is_not_loosening() -> None:
 
 
 @pytest.mark.parametrize("old,new,label", [
-    ('[git_workflow]\nmode="pr"', '', 'git_workflow 关闭'),
+    ('[git_workflow]\nmode="pr"', '', 'git_workflow off'),
     ('[git_workflow]\nmode="pr"', '[git_workflow]\nmode="local"', None),
-    ('[development_plans]', '[development_plans]\nenabled=false', 'development_plans.enabled 关闭'),
-    ('[development_plans]', '', 'development_plans.enabled 关闭'),
-    ('[development_plans]', '[development_plans]\ngit_tracked=true', 'development_plans.git_tracked 允许跟踪'),
+    ('[development_plans]', '[development_plans]\nenabled=false', 'development_plans.enabled off'),
+    ('[development_plans]', '', 'development_plans.enabled off'),
+    ('[development_plans]', '[development_plans]\ngit_tracked=true', 'development_plans.git_tracked enabled'),
     ('[development_plans]', '[development_plans]\ndirectory="new"', None),
 ])
 def test_workflow_transitions(old: str, new: str, label: str | None) -> None:
@@ -121,10 +121,10 @@ def test_on_edit_rejects_invalid_values(setting: str) -> None:
 
 
 @pytest.mark.parametrize(("old", "new", "expected"), [
-    ('"all"', '"hard"', ["hook.on_edit 放宽为 hard"]),
-    ('"hard"', '"off"', ["hook.on_edit 关闭"]),
-    ('"all"', '"off"', ["hook.on_edit 关闭"]),
-    ("true", "false", ["hook.on_edit 关闭"]),
+    ('"all"', '"hard"', ["hook.on_edit relaxed to hard"]),
+    ('"hard"', '"off"', ["hook.on_edit off"]),
+    ('"all"', '"off"', ["hook.on_edit off"]),
+    ("true", "false", ["hook.on_edit off"]),
     ("true", '"hard"', []),
     ("false", '"off"', []),
     ('"off"', '"hard"', []),
@@ -137,17 +137,17 @@ def test_on_edit_loosening_respects_mode_order(old: str, new: str, expected: lis
 
 def test_a_new_loosened_record_covers_the_item() -> None:
     before = cfg(BASE)
-    after = cfg(BASE.replace("comment_ban = true", "comment_ban = false") + '\n[[loosened]]\nwhat = "rules.comment_ban 关闭"\nwhy = "tests"\ndate = "2026-12-01"\n')
+    after = cfg(BASE.replace("comment_ban = true", "comment_ban = false") + '\n[[loosened]]\nwhat = "rules.comment_ban off"\nwhy = "tests"\ndate = "2026-12-01"\n')
     items = loosening.diff(before, after)
     assert loosening.unrecorded(items, before, after) == []
-    assert loosening.recorded(items, before, after) == ["rules.comment_ban 关闭"]
+    assert loosening.recorded(items, before, after) == ["rules.comment_ban off"]
 
 
 def test_an_old_loosened_record_does_not_cover_a_new_loosening() -> None:
-    old = BASE + '\n[[loosened]]\nwhat = "rules.comment_ban 关闭"\nwhy = "x"\ndate = "2026-01-01"\n'
+    old = BASE + '\n[[loosened]]\nwhat = "rules.comment_ban off"\nwhy = "x"\ndate = "2026-01-01"\n'
     before = cfg(old)
     after = cfg(old.replace("comment_ban = true", "comment_ban = false"))
-    assert loosening.unrecorded(loosening.diff(before, after), before, after) == ["rules.comment_ban 关闭"]
+    assert loosening.unrecorded(loosening.diff(before, after), before, after) == ["rules.comment_ban off"]
 
 
 def payload(repo: Repo, session: str, event: str) -> str:
@@ -172,7 +172,7 @@ def test_stop_hook_blocks_a_turn_that_loosens_the_config(repo: Repo, capsys: pyt
     capsys.readouterr()
     assert hook.stop(payload(repo, "t1", "Stop")) == hook.BLOCK
     err = capsys.readouterr().err
-    assert "rules.comment_ban 关闭" in err and "[[loosened]]" in err
+    assert "rules.comment_ban off" in err and "[[loosened]]" in err
 
 
 def test_stop_hook_lets_a_recorded_loosening_through_and_tells_the_user(
@@ -183,11 +183,11 @@ def test_stop_hook_lets_a_recorded_loosening_through_and_tells_the_user(
     hook.prompt(payload(repo, "t2", "UserPromptSubmit"))
     repo.configure(
         text.replace("comment_ban = true", "comment_ban = false")
-        + '\n[[loosened]]\nwhat = "rules.comment_ban 关闭"\nwhy = "docs"\ndate = "2026-12-01"\n'
+        + '\n[[loosened]]\nwhat = "rules.comment_ban off"\nwhy = "docs"\ndate = "2026-12-01"\n'
     )
     capsys.readouterr()
     assert hook.stop(payload(repo, "t2", "Stop")) == 0
-    assert "rules.comment_ban 关闭" in json.loads(capsys.readouterr().out)["systemMessage"]
+    assert "rules.comment_ban off" in json.loads(capsys.readouterr().out)["systemMessage"]
 
 
 def test_stop_hook_blocks_a_turn_that_only_edits_the_baseline(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
@@ -220,10 +220,10 @@ def test_guard_fails_on_an_unrecorded_loosening_and_passes_with_a_record(repo: R
     repo.configure(text.replace("comment_ban = true", "comment_ban = false"))
     repo.commit_all("loosen")
     ok, lines = run_guard(repo.root, "main")
-    assert not ok and any("rules.comment_ban 关闭" in line for line in lines)
+    assert not ok and any("rules.comment_ban off" in line for line in lines)
     repo.configure(
         text.replace("comment_ban = true", "comment_ban = false")
-        + '\n[[loosened]]\nwhat = "rules.comment_ban 关闭"\nwhy = "docs"\ndate = "2026-12-01"\n'
+        + '\n[[loosened]]\nwhat = "rules.comment_ban off"\nwhy = "docs"\ndate = "2026-12-01"\n'
     )
     repo.commit_all("record")
     assert run_guard(repo.root, "main")[0]
@@ -262,7 +262,7 @@ def test_covered_ruff_selector_cannot_grow_the_baseline() -> None:
 
 def test_shorter_mypy_timeout_is_a_loosening() -> None:
     before = '[mypy]\nenabled = true\ntimeout = 300\n'
-    assert changed(before, before.replace("300", "1")) == ["mypy.timeout 缩短"]
+    assert changed(before, before.replace("300", "1")) == ["mypy.timeout reduced"]
 
 
 @pytest.mark.parametrize("previous, current, loosens", [

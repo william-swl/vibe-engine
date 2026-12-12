@@ -110,7 +110,7 @@ def test_guard_tracks_docs_baseline_and_settings(repo: Repo, capsys: pytest.Capt
     before = load_config(repo.root)
     config.write_text('[docs]\nenabled = true\npaths = ["README.md"]\nexclude = ["README.md"]\n', encoding="utf-8")
     assert set(diff(before, load_config(repo.root))) == {
-        "docs.absolute 放宽为 resolve", "docs.paths 不再覆盖 guide", "docs.exclude 增加 README.md",
+        "docs.absolute relaxed to resolve", "docs.paths no longer covers guide", "docs.exclude added README.md",
     }
 
 

@@ -89,6 +89,44 @@ def test_check_compact_groups_successes_and_keeps_failure_diagnostics(
     assert [line.strip() for line in verbose if line.strip().isdigit()] == [str(i) for i in range(11, 51)]
 
 
+def test_check_no_limit_lists_every_new_finding_without_baseline(
+    repo: Repo, capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo.configure(NO_RUFF + "\n[rules]\ncomment_ban = true\n")
+    repo.write("sample.py", "# unwanted\n" * 70)
+    assert _cli(repo, "check") == 1
+    truncated = capsys.readouterr().out
+    assert "另有 10 条未显示" in truncated and "用 --no-limit" in truncated
+    assert "sample.py:60 " in truncated and "sample.py:61 " not in truncated
+    assert _cli(repo, "check", "--no-limit") == 1
+    every_new = capsys.readouterr().out
+    assert "未显示" not in every_new and "sample.py:70 " in every_new
+    assert "新增违规 70 处" in every_new
+
+
+def test_check_all_includes_baseline_entries_while_no_limit_does_not(
+    repo: Repo, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from collections import Counter
+
+    from vibe_engine.model import Violation
+    from vibe_engine.report import render
+    from vibe_engine.runner import Result
+
+    old = Violation("engine:comment-ban", "old.py", 1, "old finding", "old")
+    new = [Violation("engine:comment-ban", "sample.py", line, "new finding", f"new-{line}") for line in range(1, 66)]
+    result = Result(
+        gate=None, violations=[old, *new], new=new, allowed=Counter({old.key: 1}), loose=0,
+        rewrote=False, has_baseline=True, errors=[], commands=[],
+    )
+    default = render(result)
+    assert "另有 5 条未显示" in default and "old.py" not in default
+    every_new = render(result, no_limit=True)
+    assert "未显示" not in every_new and "sample.py:65" in every_new and "old.py" not in every_new
+    everything = render(result, show_all=True)
+    assert "未显示" not in everything and "old.py:1" in everything and "sample.py:65" in everything
+
+
 def test_check_compact_groups_violations_without_changing_json_or_all(
     repo: Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:

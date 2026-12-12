@@ -73,17 +73,29 @@ def test_clone_activation_preserves_tracked_configuration_and_skips_checks(
     assert "环境诊断" in output and "首次检查" not in output
 
 
-@pytest.mark.parametrize("answer", ["", "n"])
-def test_clone_prompt_can_activate_or_open_full_wizard(
-    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str,
+def test_clone_prompt_activates_on_yes(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     repo.git("init", "-q")
     repo.configure()
-    keys = ("y" if answer == "" else "n") + ENTER * 5
-    with _keys(monkeypatch, keys):
+    with _keys(monkeypatch, "y" + ENTER * 5):
         assert _init(repo, "--no-commands") == 0
     assert doctor.commit_gate(repo.root)["active"]
-    assert ("首次检查" in capsys.readouterr().out) == (answer == "n")
+    assert "首次检查" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("keys", ["n", ENTER])
+def test_clone_prompt_declines_without_opening_the_full_wizard(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], keys: str,
+) -> None:
+    repo.git("init", "-q")
+    repo.configure()
+    with _keys(monkeypatch, keys):
+        assert _init(repo, "--no-commands") == 0
+    assert not doctor.commit_gate(repo.root)["active"]
+    output = capsys.readouterr().out
+    assert "未做任何变更" in output
+    assert "首次检查" not in output
 
 
 def test_init_uses_defaults_without_a_terminal_and_runs_the_full_setup(
@@ -512,7 +524,98 @@ def test_tui_wizard_handles_inline_edits_blocked_fields_esc_and_review() -> None
     assert answers.values["docs.paths"] == "docs, README.md"
     assert not wizard.advance()
     assert wizard.on_review
+    assert wizard.editor_visible()
+    assert "Space 切换" not in wizard.help_text()
+    assert "PgUp/PgDn" in wizard.help_text()
     assert not wizard.advance()
     assert "请填写理由" in wizard.help_text()
     answers.reason = "documented"
     assert wizard.advance()
+
+
+def test_tui_review_keeps_the_reason_visible_and_uses_row_hints() -> None:
+    from vibe_engine.init_tui import Answers, Option, Review, Wizard
+
+    opts = [Option("docs", "Check Markdown links", False)]
+    review = Review([], [], ["rules.docs off"], ["python -m pytest"])
+    wizard = Wizard([("General", opts)], Answers({"docs"}), lambda a: review)
+    assert not wizard.advance()
+    assert wizard.rows() == ["reason", "commands"]
+    assert wizard.reason_focused() and wizard.editor_visible()
+    reason_hint = wizard.help_text()
+    assert "Space 切换" not in reason_hint and "PgUp/PgDn" in reason_hint
+    wizard.move(1)
+    assert wizard.commands_focused() and wizard.editor_visible()
+    command_hint = wizard.help_text()
+    assert "Space 切换" in command_hint and "PgUp/PgDn" in command_hint
+    assert any(style == "reverse" for style, _ in wizard.command_listing())
+    wizard.scroll(100)
+    assert wizard.review_scroll == max(0, len(wizard.listing()) - 1)
+    wizard.scroll_to(end=False)
+    assert wizard.review_scroll == 0
+    wizard.scroll(-100)
+    assert wizard.review_scroll == 0
+
+
+def test_tui_blocked_and_locked_fields_do_not_offer_space_edit() -> None:
+    from vibe_engine.init_tui import Answers, Field, Option, Review, Wizard
+
+    opts = [
+        Option("docs", "Check Markdown links", False),
+        Option("edit-docs", "Markdown paths", False, fields=(Field("docs.paths", "Paths"),),
+               requires="docs", blocked="turn on docs first"),
+        Option("locked", "Managed paths", False, locked=True, fields=(Field("locked.paths", "Paths"),)),
+    ]
+    def describe(_: Answers) -> Review:
+        return Review([], [], [], [])
+
+    wizard = Wizard([("General", opts)], Answers(set()), describe)
+    wizard.move(1)
+    blocked = wizard.help_text()
+    assert "Space 编辑" not in blocked and "Space 切换" not in blocked
+    assert blocked.startswith("↑↓ 移动")
+    wizard.move(1)
+    locked = wizard.help_text()
+    assert "Space 编辑" not in locked and "Space 切换" not in locked
+
+
+def test_tui_escape_walks_back_through_fields_and_keeps_the_draft() -> None:
+    from vibe_engine.init_tui import Answers, Field, Option, Review, Wizard
+
+    opts = [Option("remote", "Remote and base branch", False,
+                   fields=(Field("remote", "Git remote"), Field("base", "Base branch")))]
+    answers = Answers(set(), {"remote": "origin", "base": "main"})
+    def describe(_: Answers) -> Review:
+        return Review([], [], [], [])
+
+    wizard = Wizard([("Workflow", opts)], answers, describe)
+    assert wizard.toggle() == "origin"
+    assert wizard.save_field("upstream") == "main"
+    assert wizard.editing is not None and wizard.editing[1] == 1
+    assert wizard.back("trunk") == "upstream"
+    assert wizard.editing is not None and wizard.editing[1] == 0
+    assert answers.values["base"] == "main"
+    assert wizard.back("upstream") is None
+    assert wizard.editing is None
+    assert answers.values == {"remote": "origin", "base": "main"}
+
+
+def test_tui_review_keeps_the_reason_while_moving_to_commands() -> None:
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    from vibe_engine.init_tui import Answers, Option, Review, choose
+
+    opts = [Option("docs", "Check Markdown links", False)]
+    answers = Answers({"docs"})
+    review = Review([], [], ["rules.docs off"], ["python -m pytest"])
+
+    def describe(_: Answers) -> Review:
+        return review
+
+    with create_pipe_input() as terminal, create_app_session(input=terminal, output=DummyOutput()):
+        terminal.send_text(ENTER + "documented" + DOWN + " " + UP + ENTER)
+        choose([("General", opts)], answers, describe)
+    assert answers.reason == "documented"
+    assert answers.run_commands is True

@@ -134,7 +134,7 @@ def test_removing_typescript_syntax_limit_still_protects_existing_typescript(rep
 def test_limiting_js_pattern_to_typescript_is_a_loosening(repo: Repo) -> None:
     unrestricted = parse_config(JS_BAN + JS_PATTERN, repo.root)
     typescript = parse_config(JS_BAN + JS_PATTERN + TS_SYNTAX, repo.root)
-    assert loosening.diff(unrestricted, typescript) == ["banned:debugger 作用范围收窄"]
+    assert loosening.diff(unrestricted, typescript) == ["banned:debugger narrowed scope"]
     assert loosening.diff(typescript, unrestricted) == []
 
 
@@ -183,7 +183,7 @@ def test_legacy_purge_removes_template_data_when_generated_wiring_remains(repo: 
 def test_init_reenables_ruff_with_only_the_selected_group(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.configure('[ruff]\nenabled = false\nselect = ["F", "E9", "B", "PLE"]\nextend_select = ["ANN", "T100"]\n')
     repo.write("app.py", "x = 1\n")
-    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER * 6, "Enable only the selected rules"):
+    with _keys(monkeypatch, ENTER + DOWN * 2 + " " + ENTER * 4 + "Enable only the selected rules" + ENTER):
         assert _init(repo, "--no-commands") == 0
     config = load_config(repo.root)
     assert config.ruff_enabled
@@ -200,7 +200,7 @@ def test_init_reenables_shellcheck_at_basics_severity(
         'enable = ["check-set-e-suppressed"]\n'
     )
     repo.write("app.sh", "#!/bin/sh\ntrue\n")
-    with _keys(monkeypatch, ENTER + " " + ENTER * 6, "Enable only the selected severity"):
+    with _keys(monkeypatch, ENTER + " " + ENTER * 4 + "Enable only the selected severity" + ENTER):
         assert _init(repo, "--no-commands") == 0
     config = load_config(repo.root)
     assert config.shellcheck_enabled

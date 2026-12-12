@@ -181,7 +181,7 @@ def edit_brief(violations: list[Violation]) -> tuple[str, set[str]]:
     shown = set()
     for rule, found in sorted(groups.items()):
         locations = ", ".join(f"L{line}" for line in sorted({item.line for item in found})[:EDIT_LOCATIONS])
-        prefix = tr("{0}: {1}").format(f"[{_short(rule, 120)}]", locations) + " "
+        prefix = f"[{_short(rule, 120)}] {locations}" + tr(": ")
         if len(prefix) + 16 > remaining:
             continue
         text = prefix + _short(found[0].message, min(140, remaining - len(prefix) - 1))

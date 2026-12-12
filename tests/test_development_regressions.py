@@ -80,7 +80,7 @@ def test_empty_js_block_comment_is_not_jsdoc(repo: Repo) -> None:
 
 
 def test_loosening_can_be_recorded_again_with_a_new_date(repo: Repo) -> None:
-    record = '\n[[loosened]]\nwhat = "rules.comment_ban 关闭"\nwhy = "reviewed"\ndate = "2026-01-01"\n'
+    record = '\n[[loosened]]\nwhat = "rules.comment_ban off"\nwhy = "reviewed"\ndate = "2026-01-01"\n'
     repo.configure(NO_RUFF + record)
     before = load_config(repo.root)
     repo.configure('[rules]\ncomment_ban = false\n' + NO_RUFF + record + record.replace("2026-01-01", "2026-02-01"))
