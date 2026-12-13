@@ -12,6 +12,7 @@ from .files import git
 
 BIG_FILE = 4 * 1024 * 1024
 DELETED = "deleted"
+UNREADABLE = "unreadable"
 GUARDED = (CONFIG_NAME, BASELINE_NAME)
 
 
@@ -28,14 +29,14 @@ def _submodule(path: Path) -> str:
     digest = hashlib.sha1(status.stdout.encode("utf-8", errors="surrogateescape"))
     for name, deleted in _status_paths(status.stdout):
         if not deleted:
-            value = _fingerprint(path / name, content=True)
+            value = fingerprint(path / name, content=True)
             if not value:
                 return ""
             digest.update(value.encode("utf-8", errors="surrogateescape") + b"\0")
     return f"submodule:{revision}:{digest.hexdigest()}"
 
 
-def _fingerprint(path: Path, *, content: bool = False) -> str:
+def fingerprint(path: Path, *, content: bool = False) -> str:
     try:
         if path.is_symlink():
             return f"symlink:{os.readlink(path)}"
@@ -70,9 +71,7 @@ def dirty(root: Path) -> dict[str, str] | None:
         if deleted:
             found.setdefault(rel, DELETED)
         else:
-            found[rel] = _fingerprint(root / rel)
-            if not found[rel]:
-                return None
+            found[rel] = fingerprint(root / rel) or UNREADABLE
     return found
 
 

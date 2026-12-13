@@ -393,3 +393,19 @@ def test_dirty_submodule_reedit_blocks_stop(repo: Repo) -> None:
     touch.save(repo.root, "edit")
     extra.unlink()
     assert touch.touched(repo.root, "edit") == {"module"}
+
+
+def test_one_unreadable_file_does_not_end_incremental_tracking(repo: Repo) -> None:
+    from vibe_engine import touch
+
+    repo.configure()
+    repo.commit_all()
+    locked = repo.root / "locked.txt"
+    locked.write_text("secret\n", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        touch.save(repo.root, "unreadable")
+        (repo.root / "later.txt").write_text("new\n", encoding="utf-8")
+        assert touch.touched(repo.root, "unreadable") == {"later.txt"}
+    finally:
+        locked.chmod(0o644)

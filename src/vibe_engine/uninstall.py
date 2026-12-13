@@ -59,11 +59,15 @@ def _generated_workflow(root: Path, text: str) -> bool:
                for base in bases for enabled in (False, True) for deps in dependency_setups)
 
 
+def _templates(name: str) -> tuple[str, ...]:
+    return tuple(scaffold._template(item) for item in scaffold.localized_names(name))
+
+
 def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | None:
     if key == CONFIG_NAME and any(current.text == scaffold.render_config(profile, language)
                                    for profile in scaffold.PROFILES for language in scaffold.CONFIG_TEMPLATES):
         return None
-    if key == state.FEATURE_MAP and current.text == scaffold._template("feature-map.md"):
+    if key == state.FEATURE_MAP and current.text in _templates("feature-map.md"):
         return None
     if key in state.HOOKS:
         agent = next(name for name, path in agents.HOOK_FILES.items() if path == key)
@@ -76,7 +80,7 @@ def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | N
         return None
     if key == state.WORKFLOW and _generated_workflow(root, current.text):
         return None
-    if key in state.SKILLS and current.text == scaffold._template(scaffold.template_skill(state.SKILLS[key])):
+    if key in state.SKILLS and current.text in _templates(scaffold.template_skill(state.SKILLS[key])):
         return None
     return current
 

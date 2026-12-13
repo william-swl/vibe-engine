@@ -25,7 +25,7 @@ flowchart TD
 
 | 选项 | 作用 |
 | --- | --- |
-| `--baseline` / `--no-baseline` | 默认记录首次存量和新启用规则的存量，用 `--no-baseline` 跳过 |
+| `--baseline` / `--no-baseline` | 默认记录首次存量和新启用规则的存量，用 `--no-baseline` 跳过。没有基线时静态规则只作提示，Agent 钩子不会拦截，开场提示会说明这一点 |
 | `--advanced` | 展开项目工作流、Agent 检查和安装范围。默认向导最多两页 |
 | `--no-gitignore` | 跳过通用忽略规则。默认在首次接入或仓库还没有 `.gitignore` 时导入 |
 | `--yes` | 跳过交互，使用新配置的推荐值或现有配置值 |
@@ -62,7 +62,7 @@ flowchart TD
 
 在还不是 Git 仓库的目录运行时，`init` 只写入 `engine.toml`、Agent 钩子和 Skill、功能地图和基线，跳过 `.githooks/`、`.gitignore` 和 CI 工作流，并在预览开头提示先运行 `git init`。环境诊断把提交关卡和 CI 标为“已跳过”。运行 `git init` 后再执行一次 `vibe-engine init`，会补上这三项，`engine.toml` 保持不变。
 
-`engine.toml` 的注释跟随界面语言（`--ui-lang`、`VIBE_ENGINE_UI_LANG` 等），字段相同。功能地图和三个 Skill 目前只有中文模板。
+`engine.toml` 的注释跟随界面语言（`--ui-lang`、`VIBE_ENGINE_UI_LANG` 等），字段相同。功能地图和三个 Skill 也有中英文两份，按界面语言写入。
 
 如果其他工作流的 `run` 步骤直接运行 `vibe-engine check --gate ci`，`init` 仍会生成工作流并指出重复检查的位置。通过脚本或可复用工作流间接调用时，需要查看现有工作流确认。
 

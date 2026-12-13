@@ -93,13 +93,21 @@ def compact_output(verbose: bool = False) -> bool:
     return not verbose and command_source() != "unknown"
 
 
+def _running_binary() -> str | None:
+    current = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
+    if current is None or current.name != "vibe-engine" or not current.is_file():
+        return None
+    resolved = current.resolve()
+    return None if ".venv" in resolved.parts else str(resolved)
+
+
 def absolute_command(event: str = "stop") -> str:
     stable = Path.home() / ".local" / "bin" / "vibe-engine"
-    found = shutil.which("vibe-engine")
     try:
-        executable = str(stable) if stable.exists() else found
+        fallback = str(stable) if stable.exists() else None
     except OSError:
-        executable = found
+        fallback = None
+    executable = _running_binary() or fallback or shutil.which("vibe-engine")
     if executable:
         return f"{shlex.quote(executable)} hook {event}"
     return f"{shlex.quote(sys.executable)} -m vibe_engine.cli hook {event}"

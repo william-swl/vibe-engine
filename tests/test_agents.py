@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import shutil
+import sys
 from os import stat_result
 from pathlib import Path
 
@@ -784,3 +785,71 @@ def test_english_init_writes_english_config_that_purge_recognizes(repo: Repo) ->
     assert (repo.root / "engine.toml").read_text(encoding="utf-8").startswith("# vibe-engine configuration.")
     assert main(["uninstall", "--yes", "--purge", "--root", str(repo.root)]) == 0
     assert not (repo.root / "engine.toml").exists()
+
+
+def test_session_tells_the_agent_about_suppression_ban_even_without_comment_ban(repo: Repo) -> None:
+    repo.configure(OFF + "[rules]\ncomment_ban = false\nno_suppression = true\n")
+    summary = hook.session_summary(load_config(repo.root))
+    assert "- No suppressions such as noqa" in summary or "- 不要写 noqa" in summary
+    repo.configure(OFF + "[rules]\ncomment_ban = false\nno_suppression = false\n")
+    quiet = hook.session_summary(load_config(repo.root))
+    assert "noqa" not in quiet
+
+
+def test_autofix_tells_the_agent_which_files_were_rewritten(
+    repo: Repo,
+    state_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo.configure("[hook]\nautofix = true\nreceipt = \"never\"\n")
+    repo.write("a.py", "x = 1\n")
+    main(["baseline", "--root", str(repo.root)])
+    repo.commit_all()
+    hook.prompt(prompt_payload(repo))
+    repo.write("a.py", "import os\nx = 1\n")
+    assert hook.stop(stop_payload(repo)) == 0
+    assert "a.py" in capsys.readouterr().out
+
+
+def test_session_warns_when_no_baseline_makes_static_rules_advisory(repo: Repo) -> None:
+    repo.configure(OFF)
+    assert "baseline" in hook.session_summary(load_config(repo.root))
+    main(["baseline", "--root", str(repo.root)])
+    assert "No baseline recorded" not in hook.session_summary(load_config(repo.root))
+    assert "尚未记录基线" not in hook.session_summary(load_config(repo.root))
+
+
+def test_hook_command_prefers_the_running_binary_over_a_stale_local_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stale = tmp_path / ".local" / "bin" / "vibe-engine"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("", encoding="utf-8")
+    current = tmp_path / "venv" / "vibe-engine"
+    current.parent.mkdir()
+    current.write_text("", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", [str(current)])
+    assert str(current.resolve()) in agents.absolute_command("stop")
+    monkeypatch.setattr(sys, "argv", ["pytest"])
+    assert str(stale) in agents.absolute_command("stop")
+    venv = tmp_path / "project" / ".venv" / "bin" / "vibe-engine"
+    venv.parent.mkdir(parents=True)
+    venv.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [str(venv)])
+    assert str(stale) in agents.absolute_command("stop")
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_init_writes_feature_map_and_skills_in_the_chosen_language(repo: Repo, language: str) -> None:
+    repo.git("init", "-q")
+    repo.write("a.py", "x = 1\n")
+    assert main(["init", "--yes", "--no-commands", "--no-baseline", "--agents", "claude", "--ui-lang", language,
+                 "--root", str(repo.root)]) == 0
+    files = [repo.root / "docs" / "feature-map.md", *(repo.root / ".claude" / "skills").glob("*/SKILL.md")]
+    assert len(files) == 4
+    for path in files:
+        has_cjk = re.search(r"[一-鿿]", path.read_text(encoding="utf-8")) is not None
+        assert has_cjk == (language == "zh"), path
+    assert main(["uninstall", "--yes", "--purge", "--root", str(repo.root)]) == 0
+    assert not (repo.root / "docs" / "feature-map.md").exists()

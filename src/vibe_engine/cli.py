@@ -463,6 +463,8 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
         if args.baseline:
             with state.track(BASELINE_NAME):
                 print(scaffold.record_existing_baseline(root))
+        else:
+            print(tr("\nNo baseline recorded: static rules stay advisory and Agent hooks will not block them. Run vibe-engine baseline to enforce them."))
         config = load_config(root)
         diagnostics = doctor.diagnose(config)
         lines, _ = doctor.report(config, data=diagnostics)

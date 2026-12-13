@@ -6,7 +6,7 @@ import shlex
 import sys
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -365,15 +365,24 @@ def _session_workflow(config: Config) -> list[str]:
     return lines
 
 
+def _suppression_lines(config: Config) -> list[str]:
+    if config.comment_ban:
+        return [tr("- No comments or suppressions such as noqa, @ts-ignore or eslint-disable.")]
+    if config.no_suppression:
+        return [tr("- No suppressions such as noqa, @ts-ignore or eslint-disable.")]
+    return []
+
+
 def session_summary(config: Config) -> str:
     lines = [tr("vibe-engine project checks run automatically before stopping."), *_session_workflow(config)]
-    if config.comment_ban:
-        lines.append(tr("- No comments or suppressions such as noqa, @ts-ignore or eslint-disable."))
+    lines.extend(_suppression_lines(config))
     lines.append(tr("- Do not edit engine.toml or .engine/baseline.json to pass checks. Ask before relaxing checks."))
+    if baseline.load(config.root) is None:
+        lines.append(tr("- No baseline recorded: static rules are advisory until vibe-engine baseline runs."))
     if config.mypy.enabled:
-        lines.append(tr("Mypy enabled. Narrow optional values before use."))
+        lines.append(tr("- Mypy enabled. Narrow optional values before use."))
     if config.ruff_enabled and any(code.startswith("ANN") for code in (*(config.ruff_select or ()), *config.ruff_extend_select)):
-        lines.append(tr("Annotate parameters and public return types."))
+        lines.append(tr("- Annotate parameters and public return types."))
     if config.development_plans is not None:
         lines.append(development_plans.instructions(config.development_plans))
     rows = [row for row in rules_table.build(config) if row.rule.startswith(("banned:", "boundary:", "frozen:"))]
@@ -572,6 +581,7 @@ class _StopSession:
     state_file: Path | None
     state: dict
     started: float
+    autofixed: list[str] = field(default_factory=list)
 
     def record(
         self,
@@ -640,11 +650,25 @@ def _stop_policy(
     return frozen + misplaced_plans, editable, linter_note
 
 
-def _run_stop_checks(config: Config, changed: set[str] | None, editable: set[str]) -> Result:
+def _autofix(config: Config, editable: set[str]) -> list[str]:
+    fixes = run_check(config, "hook", with_commands=False, only=editable, with_mypy=False, with_tsc=False).new
+    before = {rel: touch.fingerprint(config.root / rel) for rel in editable}
+    fixing.apply(config, fixes, paths=sorted(editable))
+    return sorted(rel for rel in editable if touch.fingerprint(config.root / rel) != before[rel])
+
+
+def _run_stop_checks(stop_session: _StopSession, config: Config, changed: set[str] | None, editable: set[str]) -> Result:
     if config.hook_autofix and editable:
-        fixes = run_check(config, "hook", with_commands=False, only=editable, with_mypy=False, with_tsc=False).new
-        fixing.apply(config, fixes, paths=sorted(editable))
+        stop_session.autofixed = _autofix(config, editable)
     return run_check(config, "hook", only=changed)
+
+
+def _autofix_note(files: list[str]) -> str:
+    if not files:
+        return ""
+    shown = tr(", ").join(files[:5])
+    more = tr(" and {0} more").format(len(files) - 5) if len(files) > 5 else ""
+    return tr("vibe-engine auto-fixed {0} files, re-read before editing again: {1}{2}.").format(len(files), shown, more)
 
 
 def _finish_stop(
@@ -670,7 +694,7 @@ def _finish_stop(
         advice = _advice(result, has_baseline, nothing_blocks=True)
         outcome = "advisory" if advice else "pass"
         statefiles.remove(stop_session.state_file)
-        notes = (advice, tamper.note(), linter_note, _receipt(config, result, changed, time.monotonic() - stop_session.started))
+        notes = (advice, tamper.note(), linter_note, _autofix_note(stop_session.autofixed), _receipt(config, result, changed, time.monotonic() - stop_session.started))
         note = " ".join(part for part in notes if part)
         stop_session.record(outcome, result, changed, fixed, output_chars=_system_message(note))
         return 0
@@ -686,6 +710,8 @@ def _finish_stop(
     text = brief(result, tamper, stale_lines(unverified))
     if linter_note:
         text += f"\n{linter_note}"
+    if stop_session.autofixed:
+        text += f"\n{_autofix_note(stop_session.autofixed)}"
     print(text, file=sys.stderr)
     stop_session.record(f"block-{blocks}", result, changed, fixed, output_chars=len(text) + 1)
     return BLOCK
@@ -733,7 +759,7 @@ def stop(raw: str) -> int:
         return 0
     policy_violations, editable, linter_note = _stop_policy(root, config, before, changed)
     try:
-        result = _run_stop_checks(config, changed, editable)
+        result = _run_stop_checks(stop_session, config, changed, editable)
     except ConfigError as error:
         return _check_error(stop_session, error, BASELINE_NAME)
     result.violations += policy_violations

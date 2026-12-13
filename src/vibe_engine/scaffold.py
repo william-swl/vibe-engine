@@ -60,6 +60,16 @@ def _template(name: str) -> str:
     return (TEMPLATES / name).read_text(encoding="utf-8")
 
 
+def localized_names(name: str) -> tuple[str, str]:
+    path = Path(name)
+    return name, str(path.with_suffix(".en" + path.suffix))
+
+
+def localized_template(name: str) -> str:
+    chinese, english = localized_names(name)
+    return _template(english if LANGUAGE.get() == "en" else chinese)
+
+
 CONFIG_TEMPLATES = {"en": "engine.en.toml", "zh": "engine.toml"}
 
 
@@ -593,9 +603,9 @@ def apply_init(
         for name in agents_mod.SKILL_NAMES:
             skill = agents_mod.skill_path(agent, name)
             with state.track(skill):
-                lines.append(_create(root / skill, _template(template_skill(name)), root, overwrite=True))
+                lines.append(_create(root / skill, localized_template(template_skill(name)), root, overwrite=True))
     with state.track(install_state.FEATURE_MAP):
-        lines.append(_create(root / install_state.FEATURE_MAP, _template("feature-map.md"), root))
+        lines.append(_create(root / install_state.FEATURE_MAP, localized_template("feature-map.md"), root))
     if record_baseline:
         with state.track(BASELINE_NAME):
             lines.append(record_existing_baseline(root))
