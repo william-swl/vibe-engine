@@ -25,6 +25,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 验证命令：`pytest-batch-flow`。
 - 什么结果算通过：全量命令和功能子集同时命中时只启动一次 pytest；功能验证记录由该次运行的实际结果生成，缺失、失败、超时或内容变化不写成功记录；单独 `vibe-engine verify` 仍会运行指定测试。
 - 证据：命令输出及 `.engine/evidence/` 内名为 `pytest-batch-flow` 的验证记录。
+- 并行运行：pytest 使用 xdist（`-n auto`）时，只有主进程写报告，用各 worker 收集到的用例列表，不再写出空报告。对应 test_report_covers_every_case_when_pytest_runs_in_parallel。
 
 ## 收工钩子
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -182,3 +183,23 @@ def test_config_rejects_noncanonical_batch_selectors(tmp_path: Path, paths: str)
     member = MEMBER.replace('sh scripts/run-tests.sh tests/test_member.py', f'sh scripts/run-tests.sh {paths}')
     with pytest.raises(ConfigError, match="pytest_batch"):
         parse_config(member + FULL, tmp_path)
+
+
+def test_report_covers_every_case_when_pytest_runs_in_parallel(repo: Repo) -> None:
+    import shutil
+    import subprocess
+    from vibe_engine import pytest_batch
+
+    for name in ("a", "b", "c"):
+        repo.write(f"tests/test_{name}.py", "import pytest\n\n@pytest.mark.parametrize('n', range(3))\ndef test_case(n):\n    assert n >= 0\n")
+    shutil.copyfile(pytest_batch.__file__, repo.root / f"{pytest_batch.PLUGIN}.py")
+    report = repo.root / "report.json"
+    env = {**os.environ, pytest_batch.REPORT_ENV: str(report), "PYTHONPATH": str(repo.root)}
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "2", "-p", pytest_batch.PLUGIN, "tests"],
+                         cwd=repo.root, env=env, capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stdout
+    suite = pytest_batch.SuiteReport.read(report)
+    assert suite is not None
+    assert {name: [case.outcome for case in cases] for name, cases in suite.files.items()} == {
+        f"tests/test_{name}.py": ["passed"] * 3 for name in "abc"
+    }

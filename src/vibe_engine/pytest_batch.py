@@ -54,14 +54,22 @@ class SuiteReport:
 
 
 class _Recorder:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, config: Config) -> None:
         self.path = path
+        self.config = config
         self.collected: list[tuple[str, str]] = []
         self.phases: dict[str, list[tuple[str, str]]] = {}
         self.seconds: dict[str, float] = {}
 
     def pytest_collection_finish(self, session: Session) -> None:
         self.collected = [(item.nodeid, Path(os.path.relpath(item.path, session.startpath)).as_posix()) for item in session.items]
+
+    def pytest_xdist_node_collection_finished(self, node: object, ids: list[str]) -> None:
+        if self.collected:
+            return
+        start = Path(self.config.invocation_params.dir)
+        root = Path(self.config.rootpath)
+        self.collected = [(nodeid, Path(os.path.relpath(root / nodeid.split("::", 1)[0], start)).as_posix()) for nodeid in ids]
 
     def pytest_runtest_logreport(self, report: TestReport) -> None:
         self.phases.setdefault(report.nodeid, []).append((report.when, report.outcome))
@@ -85,4 +93,5 @@ class _Recorder:
 
 
 def pytest_configure(config: Config) -> None:
-    config.pluginmanager.register(_Recorder(Path(os.environ[REPORT_ENV])))
+    if not hasattr(config, "workerinput"):
+        config.pluginmanager.register(_Recorder(Path(os.environ[REPORT_ENV]), config))
