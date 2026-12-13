@@ -411,3 +411,8 @@ verify = true
 what = "command:gitignore-flow 限定了文件"
 why = "原 ignore_messages.py 由 CLI 共享语言资源 messages.py 取代，验证范围同步加入新资源和双语原型，保留原关卡和测试。"
 date = "2026-12-12"
+
+[[loosened]]
+what = "dependency_root changed strategy"
+why = "本仓依赖从 pip 迁到 uv，按 uv.lock 冻结安装并保留 dev extra，检查范围不变。"
+date = "2026-12-13"
