@@ -27,12 +27,12 @@ flowchart TD
 | --- | --- |
 | `--baseline` / `--no-baseline` | 默认记录首次存量和新启用规则的存量，用 `--no-baseline` 跳过 |
 | `--advanced` | 展开项目工作流、Agent 检查和安装范围。默认向导最多两页 |
-| `--no-gitignore` | 首次接入时跳过通用忽略规则 |
+| `--no-gitignore` | 跳过通用忽略规则。默认在首次接入或仓库还没有 `.gitignore` 时导入 |
 | `--yes` | 跳过交互，使用新配置的推荐值或现有配置值 |
 | `--probe-timeout SECONDS` | 每条候选命令首次试跑的等待时限，默认 180 秒 |
 | `--no-commands` | 跳过探测和执行仓库的 `[[command]]` 命令 |
 | `--profile minimal\|balanced\|strict` | 选规则的严格程度，见 [快速开始](../getting-started.md) |
-| `--agents claude,codex` | 覆盖本次 Agent 钩子和 Skill 的安装范围。省略时先用已保存的选择，再根据项目文件自动探测 |
+| `--agents claude,codex` | 覆盖本次 Agent 钩子和 Skill 的安装范围。省略时先用已保存的选择，再看仓库里的 `.claude`、`CLAUDE.md`、`.codex`、`.agents`、`AGENTS.md`。仓库里没有这些文件时，只为 PATH 上找得到的 `claude`、`codex` 安装；两个都找不到就不装 Agent 钩子和 Skill |
 | `--install-spec 来源` | 覆盖 CI 的 `pip install` 来源，默认固定为本机 `vibe-engine` 版本 |
 | `--force` | 覆盖已有的 CI 工作流 |
 | `--with-mypy` | 显式接入 Mypy，记录现有类型违规。已有 `uv.lock` 且项目环境找不到 Mypy 时，使用 `uv add --dev mypy` |
@@ -58,6 +58,12 @@ flowchart TD
 
 `init` 不会修改 AGENTS.md。没有钩子的场景由提交关卡和 CI 兜底。
 
+终端输出中，同一个钩子文件只占一行，例如 `.claude/settings.json：已加入 6 类钩子`。保留了已有命令或无法解析文件时，另起一行说明。
+
+在还不是 Git 仓库的目录运行时，`init` 只写入 `engine.toml`、Agent 钩子和 Skill、功能地图和基线，跳过 `.githooks/`、`.gitignore` 和 CI 工作流，并在预览开头提示先运行 `git init`。环境诊断把提交关卡和 CI 标为“已跳过”。运行 `git init` 后再执行一次 `vibe-engine init`，会补上这三项，`engine.toml` 保持不变。
+
+`engine.toml` 的注释跟随界面语言（`--ui-lang`、`VIBE_ENGINE_UI_LANG` 等），字段相同。功能地图和三个 Skill 目前只有中文模板。
+
 如果其他工作流的 `run` 步骤直接运行 `vibe-engine check --gate ci`，`init` 仍会生成工作流并指出重复检查的位置。通过脚本或可复用工作流间接调用时，需要查看现有工作流确认。
 
 ??? info "提交关卡的钩子文件怎么写，会不会覆盖你自己的"
@@ -82,6 +88,8 @@ vibe-engine uninstall --yes
 ```
 
 默认预览。加 `--yes` 后移除项目内由 `init` 加入的 Agent 钩子、Skills、Git 提交钩子和 CI 工作流。卸载会保留同一文件里的其他设置，并在安全时撤销 `init` 设置的本地 `core.hooksPath`。安装后手动修改过的独立文件会保留，并提示手动核对。
+
+已提交到 Git 的 `.githooks/` 钩子会保留，供团队其他克隆使用。只在暂存区、还没提交过的生成文件（例如接入后 `git add -A` 又决定卸载），内容与暂存区一致时会被删除并移出暂存区，预览显示“删除并移出暂存区”，不会留下 `AD` 状态。
 
 | 选项 | 作用 |
 | --- | --- |

@@ -62,13 +62,17 @@ def parse_agents(value: str | None) -> tuple[str, ...] | None:
     return tuple(dict.fromkeys(names))
 
 
+def installed_agents() -> tuple[str, ...]:
+    return tuple(agent for agent in AGENTS if shutil.which(agent))
+
+
 def detect_agents(root: Path) -> tuple[str, ...]:
     found = []
     if (root / ".claude").exists() or (root / "CLAUDE.md").exists():
         found.append(CLAUDE)
     if (root / ".codex").exists() or (root / ".agents").exists() or (root / "AGENTS.md").exists():
         found.append(CODEX)
-    return tuple(found) or AGENTS
+    return tuple(found) or installed_agents()
 
 
 def user_hook_file(agent: str) -> Path:
@@ -167,30 +171,48 @@ def project_groups(agent: str) -> dict[str, list[dict]]:
     return groups
 
 
-def ensure_hook(path: Path, agent: str, command: str, event: str = "Stop", dry_run: bool = False, matcher: str | None = None, command_word: str | None = None) -> str:
+ADDED = "added"
+PREVIEW = "preview"
+CONFIGURED = "configured"
+NOTE = "note"
+
+
+def ensure_hook(path: Path, agent: str, command: str, event: str = "Stop", dry_run: bool = False, matcher: str | None = None, command_word: str | None = None) -> tuple[str, str]:
     data = _load(path)
-    label = str(path)
-    name = event
-    manual = tr("Cannot read or parse {0}. Add {1} hook manually: {2}").format(label, name, command)
+    manual = tr("Cannot read or parse {0}. Add {1} hook manually: {2}").format(path, event, command)
     if data is None:
-        return manual
+        return NOTE, manual
     entries = _entries(data, event, command_word, matcher)
     if entries:
         existing = entries[0][3]["command"]
-        same = tr("Configured") if existing == command else tr("Kept existing command {0}").format(existing)
-        return tr("{0}: {1}").format(label, f"{name} {same}")
+        if existing == command:
+            return CONFIGURED, event
+        return NOTE, tr("{0}: {1}").format(path, f"{event} {tr('Kept existing command {0}').format(existing)}")
     hooks = data.setdefault("hooks", {})
     groups = hooks.setdefault(event, []) if isinstance(hooks, dict) else None
     if not isinstance(groups, list):
-        return manual
+        return NOTE, manual
     groups.append(hook_group(agent, command, event, matcher))
     if agent == CODEX and "description" not in data:
         data = {"description": CODEX_DESCRIPTION, **data}
     if dry_run:
-        return tr("{0}: would add {1} hook (preview only)").format(label, name)
+        return PREVIEW, event
     path.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    return tr("{0}: added {1} hook").format(label, name)
+    return ADDED, event
+
+
+def _summarize(label: str, results: list[tuple[str, str]]) -> list[str]:
+    events = {status: list(dict.fromkeys(detail for kind, detail in results if kind == status)) for status in (ADDED, PREVIEW, CONFIGURED)}
+    parts = []
+    if events[ADDED]:
+        parts.append(tr("added {0} hook events").format(len(events[ADDED])))
+    if events[PREVIEW]:
+        parts.append(tr("would add {0} hook events (preview only)").format(len(events[PREVIEW])))
+    if events[CONFIGURED]:
+        parts.append(tr("{0} hook events already configured").format(len(events[CONFIGURED])))
+    lines = [tr("{0}: {1}").format(label, tr(", ").join(parts))] if parts else []
+    return lines + [detail for kind, detail in results if kind == NOTE]
 
 
 def ensure_hooks(
@@ -201,23 +223,24 @@ def ensure_hooks(
     dry_run: bool = False,
     session_command: str | None = None,
     edit_command: str | None = None,
+    label: str | None = None,
 ) -> list[str]:
-    lines = [
+    results = [
         ensure_hook(path, agent, stop_command, "Stop", dry_run),
         ensure_hook(path, agent, prompt_command, "UserPromptSubmit", dry_run),
     ]
     if session_command:
-        lines.append(ensure_hook(path, agent, session_command, "SessionStart", dry_run))
+        results.append(ensure_hook(path, agent, session_command, "SessionStart", dry_run))
     if edit_command and agent in EDIT_AGENTS:
-        lines.append(ensure_hook(path, agent, edit_command, "PostToolUse", dry_run, EDIT_MATCHER))
+        results.append(ensure_hook(path, agent, edit_command, "PostToolUse", dry_run, EDIT_MATCHER))
     if agent == CLAUDE:
         command = "vibe-engine hook skill" if stop_command == BARE_COMMAND else absolute_command("skill")
-        lines.append(ensure_hook(path, agent, command, "PreToolUse", dry_run, "Skill", "hook skill"))
+        results.append(ensure_hook(path, agent, command, "PreToolUse", dry_run, "Skill", "hook skill"))
         prepare = PREPARE_COMMAND if stop_command == BARE_COMMAND else absolute_command("prepare")
-        lines.append(ensure_hook(path, agent, prepare, "PreToolUse", dry_run, PREPARE_MATCHER, "hook prepare"))
-        lines.append(ensure_hook(path, agent, command, "UserPromptExpansion", dry_run, "|".join(CORE_SKILLS), "hook skill"))
-        lines.append(ensure_hook(path, agent, command, "UserPromptExpansion", dry_run, MIGRATION_SKILL, "hook skill"))
-    return lines
+        results.append(ensure_hook(path, agent, prepare, "PreToolUse", dry_run, PREPARE_MATCHER, "hook prepare"))
+        results.append(ensure_hook(path, agent, command, "UserPromptExpansion", dry_run, "|".join(CORE_SKILLS), "hook skill"))
+        results.append(ensure_hook(path, agent, command, "UserPromptExpansion", dry_run, MIGRATION_SKILL, "hook skill"))
+    return _summarize(label or str(path), results)
 
 
 def install_user(agents: tuple[str, ...], dry_run: bool = False) -> list[str]:

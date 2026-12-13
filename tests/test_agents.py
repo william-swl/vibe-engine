@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import shutil
 from os import stat_result
 from pathlib import Path
 
@@ -50,12 +52,38 @@ def test_parse_agents() -> None:
         agents.parse_agents("claude,gemini")
 
 
-def test_detect_agents_follows_what_the_repo_already_has(repo: Repo) -> None:
-    assert agents.detect_agents(repo.root) == ("claude", "codex")
+def hide_agent_clis(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    which = shutil.which
+    monkeypatch.setattr(agents.shutil, "which", lambda name, **kwargs: None if name in names else which(name, **kwargs))
+
+
+def test_detect_agents_follows_what_the_repo_already_has(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    hide_agent_clis(monkeypatch, "codex")
+    assert agents.detect_agents(repo.root) == ("claude",)
+    (repo.root / "AGENTS.md").write_text("x", encoding="utf-8")
+    assert agents.detect_agents(repo.root) == ("codex",)
+    (repo.root / "AGENTS.md").unlink()
     (repo.root / "CLAUDE.md").write_text("x", encoding="utf-8")
     assert agents.detect_agents(repo.root) == ("claude",)
     (repo.root / "AGENTS.md").write_text("x", encoding="utf-8")
     assert agents.detect_agents(repo.root) == ("claude", "codex")
+
+
+@pytest.mark.parametrize(
+    ("missing", "expected"),
+    [((), ("claude", "codex")), (("codex",), ("claude",)), (("claude",), ("codex",)), (("claude", "codex"), ())],
+)
+def test_init_without_repo_traces_installs_agents_found_on_path(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, missing: tuple[str, ...], expected: tuple[str, ...],
+) -> None:
+    hide_agent_clis(monkeypatch, *missing)
+    repo.write("src/app.py", "x = 1\n")
+    lines = scaffold.init(repo.root)
+    assert (repo.root / ".claude/settings.json").is_file() == ("claude" in expected)
+    assert (repo.root / ".claude/skills").is_dir() == ("claude" in expected)
+    assert (repo.root / ".codex/hooks.json").is_file() == ("codex" in expected)
+    assert (repo.root / ".agents/skills").is_dir() == ("codex" in expected)
+    assert any("--agents claude,codex" in line for line in lines) == (expected == ())
 
 
 def test_init_for_codex_only_writes_codex_files(repo: Repo) -> None:
@@ -706,3 +734,53 @@ def test_codex_hook_review_status_uses_original_group_and_handler_indices(repo: 
         assert found["project"] == "trusted"
         assert found["hooks"] == [{"scope": "project", "event": "Stop", "status": expected}]
         assert bool(codex_status.todo(found)) == (expected != "trusted")
+
+
+def test_doctor_skips_codex_review_when_codex_is_not_used(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    hide_agent_clis(monkeypatch, "codex")
+    repo.git("init", "-q")
+    repo.write("src/app.py", "x = 1\n")
+    scaffold.init(repo.root)
+    lines, _ = doctor.report(load_config(repo.root))
+    text = "\n".join(lines).replace(str(repo.root), "<root>")
+    assert not (repo.root / ".codex").exists()
+    assert "codex" not in text.lower()
+
+
+def test_init_summarizes_agent_hooks_per_file_without_duplicates(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.git("init", "-q")
+    repo.write("src/app.py", "x = 1\n")
+    assert main(["init", "--yes", "--no-commands", "--no-baseline", "--agents", "claude", "--root", str(repo.root)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    gates = [line for line in out if line.startswith("agent 关卡")]
+    assert gates == ["agent 关卡：.claude/settings.json：已加入 6 类钩子"]
+    assert main(["init", "--yes", "--no-commands", "--no-baseline", "--agents", "claude", "--root", str(repo.root)]) == 0
+    again = [line for line in capsys.readouterr().out.splitlines() if line.startswith("agent 关卡")]
+    assert again in ([], ["agent 关卡：.claude/settings.json：6 类钩子已接入"])
+
+
+@pytest.mark.parametrize("profile", scaffold.PROFILES)
+def test_config_templates_differ_only_in_comment_language(repo: Repo, profile: str) -> None:
+    english, chinese = (scaffold.render_config(profile, language) for language in ("en", "zh"))
+    settings = [[line for line in text.splitlines() if not line.startswith("#")] for text in (english, chinese)]
+    assert settings[0] == settings[1]
+    assert load_config_text(repo, english) == load_config_text(repo, chinese)
+    reference = "https://william-swl.github.io/vibe-engine/reference/engine-toml/"
+    assert english.splitlines()[0].endswith(reference) and chinese.splitlines()[0].endswith(reference)
+    assert not re.search(r"[一-鿿]", english)
+
+
+def load_config_text(repo: Repo, text: str) -> object:
+    from vibe_engine.config import parse_config
+
+    return parse_config(text, repo.root)
+
+
+def test_english_init_writes_english_config_that_purge_recognizes(repo: Repo) -> None:
+    repo.git("init", "-q")
+    repo.write("a.py", "x = 1\n")
+    assert main(["init", "--yes", "--no-commands", "--no-baseline", "--agents", "claude", "--ui-lang", "en",
+                 "--root", str(repo.root)]) == 0
+    assert (repo.root / "engine.toml").read_text(encoding="utf-8").startswith("# vibe-engine configuration.")
+    assert main(["uninstall", "--yes", "--purge", "--root", str(repo.root)]) == 0
+    assert not (repo.root / "engine.toml").exists()

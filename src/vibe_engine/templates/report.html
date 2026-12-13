@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="__LOCALE__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>vibe-engine · 仓库报告</title>
+<title>{{vibe-engine · Repository report}}</title>
 <style>
 :root {
   color-scheme: light;
@@ -295,15 +295,15 @@ details.fail pre { margin: 6px 0 0; white-space: pre-wrap; font-size: 12.5px; ba
 <body>
 <header class="top"><div class="top-inner" id="top"></div></header>
 <div class="wrap report-shell">
-  <nav class="report-nav" id="navigation" aria-label="报告页面"></nav>
+  <nav class="report-nav" id="navigation" aria-label="{{Report pages}}"></nav>
   <div class="report-content">
   <div id="issue-intro" hidden></div>
-  <section class="filters" id="filters" aria-label="筛选"></section>
+  <section class="filters" id="filters" aria-label="{{Filters}}"></section>
   <div class="chips" id="chips" aria-live="polite"></div>
-  <div class="tabs" role="group" aria-label="违规视图" id="tabs"></div>
+  <div class="tabs" role="group" aria-label="{{Violation views}}" id="tabs"></div>
   <div id="page-layout">
     <main id="view" tabindex="-1"></main>
-    <aside class="panel" id="panel" aria-label="修复指引"></aside>
+    <aside class="panel" id="panel" aria-label="{{Fix guide}}"></aside>
   </div>
   </div>
 </div>
@@ -313,9 +313,12 @@ details.fail pre { margin: 6px 0 0; white-space: pre-wrap; font-size: 12.5px; ba
 <script>
 "use strict";
 const D = JSON.parse(document.getElementById("data").textContent);
+const I18N = D.i18n || {};
+const LOCALE = D.locale || "en";
+function t(key, ...args) { return (I18N[key] || key).replace(/\{(\d+)\}/g, (_, i) => String(args[i])); }
 const V = D.violations;
 const R = Object.assign(Object.create(null), D.rules);
-const LANG_NAMES = { python: "Python", shell: "Shell", js: "JS/TS", other: "其他" };
+const LANG_NAMES = { python: "Python", shell: "Shell", js: "JS/TS", other: t("Other") };
 const BATCH = 30;
 const PAGE = 50;
 
@@ -336,7 +339,7 @@ function h(tag, attrs, ...kids) {
   return el;
 }
 function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
-function fmt(n) { return Number(n).toLocaleString("zh-CN"); }
+function fmt(n) { return Number(n).toLocaleString(LOCALE); }
 function under(path, dir) { return path === dir || path.startsWith(dir + "/"); }
 function quote(s) { return /^[\w@%+=:,./-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'"; }
 function dirOf(path) { const k = path.lastIndexOf("/"); return k < 0 ? "." : path.slice(0, k); }
@@ -352,7 +355,7 @@ function pass(v, skip) {
 function filtered(skip) { return V.filter((v) => pass(v, skip)); }
 
 function copy(text, say) {
-  const done = (ok) => say(ok ? "已复制" : "复制失败，请在文本框里手动选中复制");
+  const done = (ok) => say(ok ? t("Copied") : t("Copy failed. Select the text in the box and copy it manually."));
   if (navigator.clipboard && window.isSecureContext) {
     navigator.clipboard.writeText(text).then(() => done(true), () => fallback());
   } else fallback();
@@ -384,7 +387,7 @@ document.addEventListener("focusout", () => { tip.style.display = "none"; });
 
 const FILTER_KEYS = ["rule", "dir", "lang", "status", "fix"];
 const ISSUE_VIEWS = new Set(["rules", "dirs", "list"]);
-const NAV = [["概览", [["overview", "总览", "◈"]]], ["代码", [["issues", "违规问题", "≡"], ["verify", "功能验证", "✓"]]], ["接入", [["doctor", "环境诊断", "⊕"], ["stats", "拦截统计", "▥"]]]];
+const NAV = [[t("Overview"), [["overview", t("Summary"), "◈"]]], [t("Code"), [["issues", t("Violations"), "≡"], ["verify", t("Feature verification"), "✓"]]], [t("Setup"), [["doctor", t("Diagnostics"), "⊕"], ["stats", t("Block statistics"), "▥"]]]];
 const PAGES = new Set(NAV.flatMap(([, entries]) => entries.map(([id]) => id)));
 let issueView = "rules";
 const themePreference = window.matchMedia("(prefers-color-scheme: dark)");
@@ -445,7 +448,7 @@ function renderTop() {
   const root = clear(document.getElementById("top"));
   const name = D.repo.root.split("/").filter(Boolean).pop() || D.repo.root;
   const dark = document.documentElement.dataset.theme === "dark";
-  const toggle = h("button", { type: "button", id: "theme-toggle", class: "btn", "aria-label": "切换深浅色", "aria-pressed": String(dark), text: dark ? "浅色" : "深色", onclick: () => {
+  const toggle = h("button", { type: "button", id: "theme-toggle", class: "btn", "aria-label": t("Toggle light or dark theme"), "aria-pressed": String(dark), text: dark ? t("Light") : t("Dark"), onclick: () => {
     chosenTheme = dark ? "light" : "dark";
     try { window.localStorage.setItem("vibe-engine-theme", chosenTheme); } catch (_) {}
     applyTheme();
@@ -455,44 +458,44 @@ function renderTop() {
   root.append(
     h("h1", { text: "vibe-engine" }),
     h("span", { class: "meta mono", text: name + " · " + D.engine.version }),
-    h("span", { class: "meta", text: new Date(D.generated_at).toLocaleString("zh-CN") + " 生成" }),
+    h("span", { class: "meta", text: t("Generated {0}", new Date(D.generated_at).toLocaleString(LOCALE)) }),
     h("span", { class: "spacer" }),
-    h("span", { class: "meta", text: "CI 视角 · 本地扫描" }),
-    h("span", { class: "pill " + (s.ok ? "ok" : "bad") }, h("span", { class: "glyph", "aria-hidden": "true", text: s.ok ? "✓" : "✕" }), s.ok ? "扫描通过" : "扫描未通过"),
+    h("span", { class: "meta", text: t("CI view · local scan") }),
+    h("span", { class: "pill " + (s.ok ? "ok" : "bad") }, h("span", { class: "glyph", "aria-hidden": "true", text: s.ok ? "✓" : "✕" }), s.ok ? t("Scan passed") : t("Scan failed")),
     toggle
   );
 }
 
 function renderFilters() {
   const box = clear(document.getElementById("filters"));
-  const ruleInput = h("input", { type: "text", class: "rule", list: "rule-names", placeholder: "规则名，例如 ruff:F401", value: state.rule, "aria-label": "规则" });
+  const ruleInput = h("input", { type: "text", class: "rule", list: "rule-names", placeholder: t("Rule name, e.g. ruff:F401"), value: state.rule, "aria-label": t("Rule") });
   ruleInput.addEventListener("change", () => select({ rule: R[ruleInput.value.trim()] ? ruleInput.value.trim() : "", page: 0, batch: 0, focus: null }));
-  const dirInput = h("input", { type: "text", class: "dir", placeholder: "目录或文件路径", value: state.dir, "aria-label": "目录" });
+  const dirInput = h("input", { type: "text", class: "dir", placeholder: t("Directory or file path"), value: state.dir, "aria-label": t("Directory") });
   dirInput.addEventListener("change", () => select({ dir: dirInput.value.trim().replace(/^\.\//, "").replace(/\/$/, ""), page: 0, batch: 0, focus: null }));
   const observed = new Set(V.map((v) => v.language));
   const configured = D.summary.languages.filter((l) => (D.summary.files[l] || 0) > 0 || observed.has(l));
   const langs = [...new Set([...configured, ...observed])];
-  const lang = h("select", { "aria-label": "语言" }, h("option", { value: "", text: "全部语言" }), langs.map((l) => h("option", { value: l, text: LANG_NAMES[l] || l, selected: state.lang === l })));
+  const lang = h("select", { "aria-label": t("Language") }, h("option", { value: "", text: t("All languages") }), langs.map((l) => h("option", { value: l, text: LANG_NAMES[l] || l, selected: state.lang === l })));
   lang.addEventListener("change", () => select({ lang: lang.value, page: 0, batch: 0 }));
-  const seg = h("span", { class: "seg", role: "group", "aria-label": "范围" },
-    h("button", { type: "button", "aria-pressed": String(state.status === "all"), onclick: () => select({ status: "all", page: 0, batch: 0 }), text: "含存量" }),
-    h("button", { type: "button", "aria-pressed": String(state.status === "new"), onclick: () => select({ status: "new", page: 0, batch: 0 }), text: "仅新增" }));
+  const seg = h("span", { class: "seg", role: "group", "aria-label": t("Scope") },
+    h("button", { type: "button", "aria-pressed": String(state.status === "all"), onclick: () => select({ status: "all", page: 0, batch: 0 }), text: t("Include baseline") }),
+    h("button", { type: "button", "aria-pressed": String(state.status === "new"), onclick: () => select({ status: "new", page: 0, batch: 0 }), text: t("New only") }));
   const fix = h("input", { type: "checkbox", checked: state.fix });
   fix.addEventListener("change", () => select({ fix: fix.checked, page: 0, batch: 0 }));
-  box.append(h("label", null, "规则", ruleInput), h("label", null, "目录", dirInput), h("label", null, "语言", lang), seg, h("label", null, fix, "仅可自动修复"),
-    h("button", { type: "button", class: "btn", onclick: () => select({ rule: "", dir: "", lang: "", status: "all", fix: false, page: 0, batch: 0, focus: null }), text: "清除筛选" }));
+  box.append(h("label", null, t("Rule"), ruleInput), h("label", null, t("Directory"), dirInput), h("label", null, t("Language"), lang), seg, h("label", null, fix, t("Autofixable only")),
+    h("button", { type: "button", class: "btn", onclick: () => select({ rule: "", dir: "", lang: "", status: "all", fix: false, page: 0, batch: 0, focus: null }), text: t("Clear filters") }));
   const list = clear(document.getElementById("rule-names"));
-  Object.keys(R).sort((a, b) => R[b].count - R[a].count).forEach((r) => list.append(h("option", { value: r, label: fmt(R[r].count) + " 条" })));
+  Object.keys(R).sort((a, b) => R[b].count - R[a].count).forEach((r) => list.append(h("option", { value: r, label: t("{0} findings", fmt(R[r].count)) })));
   const chips = clear(document.getElementById("chips"));
-  const add = (label, patch) => chips.append(h("span", { class: "chip" }, label, h("button", { type: "button", "aria-label": "移除筛选 " + label, onclick: () => select(Object.assign({ page: 0, batch: 0 }, patch)), text: "×" })));
-  if (state.rule) add("规则 " + state.rule, { rule: "", focus: null });
-  if (state.dir) add("目录 " + state.dir, { dir: "" });
-  if (state.lang) add("语言 " + (LANG_NAMES[state.lang] || state.lang), { lang: "" });
-  if (state.status === "new") add("仅新增", { status: "all" });
-  if (state.fix) add("仅可自动修复", { fix: false });
+  const add = (label, patch) => chips.append(h("span", { class: "chip" }, label, h("button", { type: "button", "aria-label": t("Remove filter {0}", label), onclick: () => select(Object.assign({ page: 0, batch: 0 }, patch)), text: "×" })));
+  if (state.rule) add(t("Rule {0}", state.rule), { rule: "", focus: null });
+  if (state.dir) add(t("Directory {0}", state.dir), { dir: "" });
+  if (state.lang) add(t("Language {0}", LANG_NAMES[state.lang] || state.lang), { lang: "" });
+  if (state.status === "new") add(t("New only"), { status: "all" });
+  if (state.fix) add(t("Autofixable only"), { fix: false });
 }
 
-const TABS = [["rules", "按规则"], ["dirs", "按目录"], ["list", "违规明细"]];
+const TABS = [["rules", t("By rule")], ["dirs", t("By directory")], ["list", t("Violation details")]];
 function renderTabs() {
   const box = clear(document.getElementById("tabs"));
   const n = filtered().length;
@@ -505,16 +508,16 @@ function queueItems() {
   const items = [];
   const seen = new Set();
   const push = (rule, reason, count, patch) => { if (!seen.has(rule) && count > 0) { seen.add(rule); items.push({ rule, reason, count, patch }); } };
-  Object.entries(R).filter(([, e]) => e.new > 0).sort((a, b) => b[1].new - a[1].new).forEach(([r, e]) => push(r, "本次扫描发现新增违规", e.new, { status: "new" }));
-  Object.entries(R).filter(([, e]) => e.fix.safe > 0).sort((a, b) => b[1].fix.safe - a[1].fix.safe).forEach(([r, e]) => push(r, "可安全自动修复，先清掉最省事", e.fix.safe, { fix: true }));
-  Object.entries(R).filter(([, e]) => e.instead || e.guidance).sort((a, b) => b[1].count - a[1].count).forEach(([r, e]) => push(r, "写明了改用什么，可以直接交给 AI", e.count, {}));
+  Object.entries(R).filter(([, e]) => e.new > 0).sort((a, b) => b[1].new - a[1].new).forEach(([r, e]) => push(r, t("New violations found in this scan"), e.new, { status: "new" }));
+  Object.entries(R).filter(([, e]) => e.fix.safe > 0).sort((a, b) => b[1].fix.safe - a[1].fix.safe).forEach(([r, e]) => push(r, t("Safely autofixable. The quickest to clear first."), e.fix.safe, { fix: true }));
+  Object.entries(R).filter(([, e]) => e.instead || e.guidance).sort((a, b) => b[1].count - a[1].count).forEach(([r, e]) => push(r, t("Has a stated alternative. Ready to hand to an AI."), e.count, {}));
   return items.slice(0, 8);
 }
 
 function barList(entries, max, onpick) {
   const box = h("div", { class: "bars" });
   entries.forEach(([label, value, extra]) => {
-    const row = h("button", { type: "button", class: "barrow", onclick: () => onpick(label), "data-tip": label + "：" + fmt(value) + " 条" + (extra ? "，其中新增 " + fmt(extra) : "") },
+    const row = h("button", { type: "button", class: "barrow", onclick: () => onpick(label), "data-tip": extra ? t("{0}: {1} findings, {2} new", label, fmt(value), fmt(extra)) : t("{0}: {1} findings", label, fmt(value)) },
       h("span", { class: "label", text: label }),
       h("span", { class: "track" }, h("span", { class: "fill" + (extra ? " has-new" : ""), style: "width:" + Math.max(1, (value / max) * 100).toFixed(1) + "%" })),
       h("span", { class: "val num", text: fmt(value) }));
@@ -534,20 +537,20 @@ function showTip(text, x, y) {
   tip.style.left = Math.max(8, Math.min(window.innerWidth - tip.offsetWidth - 8, x + 12)) + "px";
   tip.style.top = Math.max(8, y - tip.offsetHeight - 12) + "px";
 }
-const KIND_NAMES = { ruff: "ruff", shellcheck: "shellcheck", mypy: "Mypy", engine: "引擎规则", banned: "禁用", boundary: "依赖方向" };
+const KIND_NAMES = { ruff: "ruff", shellcheck: "shellcheck", mypy: "Mypy", engine: t("Engine rules"), banned: t("Banned"), boundary: t("Dependency direction") };
 function trendCard() {
   const T = D.trend;
-  const card = h("section", { class: "card" }, h("h2", null, "存量趋势", h("span", { class: "hint", text: "git 历史里每次基线改动后的存量总数" })));
-  if (!T || !T.available) { card.append(h("div", { class: "empty", text: "没有趋势数据：" + (T ? T.reason : "生成报告时没有读取历史") + "。" })); return card; }
+  const card = h("section", { class: "card" }, h("h2", null, t("Baseline trend"), h("span", { class: "hint", text: t("Total baseline findings after each baseline change in git history") })));
+  if (!T || !T.available) { card.append(h("div", { class: "empty", text: t("No trend data: {0}.", T ? T.reason : t("history was not read when generating the report")) })); return card; }
   const pts = T.points;
-  if (pts.length < 2) { card.append(h("div", { class: "empty", text: "基线只有 " + pts.length + " 个记录，至少两个才画得出趋势。" })); return card; }
+  if (pts.length < 2) { card.append(h("div", { class: "empty", text: t("The baseline has only {0} record. At least two are needed for a trend.", pts.length) })); return card; }
   const W = 640, H = 176, pl = 40, pr = 56, pt = 14, pb = 26;
   const max = Math.max(...pts.map((p) => p.total), 1);
   const x = (i) => pl + (i / (pts.length - 1)) * (W - pl - pr);
   const y = (v) => pt + (1 - v / max) * (H - pt - pb);
-  const day = (p) => new Date(p.date).toLocaleDateString("zh-CN");
-  const label = (p) => day(p) + " · " + (p.commit || "工作区") + " · 存量 " + fmt(p.total) + (Object.keys(p.by_kind).length ? "（" + Object.entries(p.by_kind).map(([k, n]) => (KIND_NAMES[k] || k) + " " + fmt(n)).join("，") + "）" : "");
-  const chart = svg("svg", { class: "chart", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "存量从 " + fmt(pts[0].total) + " 变到 " + fmt(pts[pts.length - 1].total) + "，共 " + pts.length + " 个记录" });
+  const day = (p) => new Date(p.date).toLocaleDateString(LOCALE);
+  const label = (p) => day(p) + " · " + (p.commit || t("Working tree")) + " · " + t("Baseline {0}", fmt(p.total)) + (Object.keys(p.by_kind).length ? t(" ({0})", Object.entries(p.by_kind).map(([k, n]) => (KIND_NAMES[k] || k) + " " + fmt(n)).join(t(", "))) : "");
+  const chart = svg("svg", { class: "chart", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": t("Baseline went from {0} to {1} over {2} records", fmt(pts[0].total), fmt(pts[pts.length - 1].total), pts.length) });
   [0, 0.5, 1].forEach((f) => {
     const gy = y(max * f);
     chart.append(svg("line", { class: "grid", x1: pl, x2: W - pr, y1: gy, y2: gy }));
@@ -577,8 +580,8 @@ function trendCard() {
   chart.append(hit);
   card.append(chart);
   const rows = h("tbody");
-  pts.forEach((p) => rows.append(h("tr", null, h("td", { text: day(p) }), h("td", { class: "mono", text: p.commit || "工作区" }), h("td", { class: "r num", text: fmt(p.total) }))));
-  card.append(h("details", null, h("summary", { text: "查看数据表" }), h("table", { class: "points" }, h("thead", null, h("tr", null, h("th", { text: "日期" }), h("th", { text: "提交" }), h("th", { class: "r", text: "存量" }))), rows)));
+  pts.forEach((p) => rows.append(h("tr", null, h("td", { text: day(p) }), h("td", { class: "mono", text: p.commit || t("Working tree") }), h("td", { class: "r num", text: fmt(p.total) }))));
+  card.append(h("details", null, h("summary", { text: t("View data table") }), h("table", { class: "points" }, h("thead", null, h("tr", null, h("th", { text: t("Date") }), h("th", { text: t("Commit") }), h("th", { class: "r", text: t("Baseline") }))), rows)));
   return card;
 }
 
@@ -586,18 +589,18 @@ function viewVerify() {
   const rows = D.verification || [];
   const loose = D.loosened || [];
   const frag = document.createDocumentFragment();
-  frag.append(pageHead("功能验证", "记录只对本机的当前文件内容有效。报告不会执行这些验证命令。"),
-    section("验证记录", fmt(rows.length) + " 条验证命令，" + fmt(needVerify()) + " 条需要重新运行。", rows.length ? table(["功能", "验证命令", "覆盖文件", "最近通过", "状态"], rows.map((row) => [
+  frag.append(pageHead(t("Feature verification"), t("Records apply only to the current file contents on this machine. The report does not run these verification commands.")),
+    section(t("Verification records"), t("{0} verification commands, {1} need to run again.", fmt(rows.length), fmt(needVerify())), rows.length ? table([t("Feature"), t("Verification command"), t("Covered files"), t("Last passed"), t("Status")], rows.map((row) => [
       row.feature || row.name, row.fresh ? h("code", { text: row.name }) : commandLine("vibe-engine verify " + quote(row.name)), fmt(row.files), row.at || "—",
-      row.fresh ? badge("✓ 记录有效", "good") : row.at ? badge("△ 内容已变更", "warning") : badge("! 还没有记录", "serious")])) : empty("没有配置验证命令。")),
-    section("已记录的放宽", "展示 engine.toml 中的记录，由 guard 单独核验。", loose.length ? table(["放宽了什么", "理由", "日期"], loose.map((row) => [row.what, row.why, row.date])) : empty("没有已记录的放宽。")));
+      row.fresh ? badge(t("✓ Record valid"), "good") : row.at ? badge(t("△ Content changed"), "warning") : badge(t("! No record yet"), "serious")])) : empty(t("No verification commands configured."))),
+    section(t("Recorded loosenings"), t("Shows the records in engine.toml. guard verifies them separately."), loose.length ? table([t("What was loosened"), t("Reason"), t("Date")], loose.map((row) => [row.what, row.why, row.date])) : empty(t("No recorded loosenings."))));
   return frag;
 }
 
-const LEVELS = { serious: ["需要处理", "!"], warning: ["提醒", "△"], info: ["可选", "·"] };
-const TRUST = { trusted: "已信任", untrusted: "未信任", unknown: "无法确认", unreviewed: "未审查", disabled: "已停用", mismatch: "定义不匹配或版本不兼容" };
-const TOOL_STATES = { ready: "正常", missing: "缺失", stale: "与模板不同", unused: "无需安装" };
-const GATE_STATES = { active: ["已接入", "good"], configured: ["已配置", ""], inactive: ["需要处理", "serious"], unknown: ["无法确认", "warning"], missing: ["未配置", "warning"], skipped: ["已跳过", ""] };
+const LEVELS = { serious: [t("Needs action"), "!"], warning: [t("Reminder"), "△"], info: [t("Optional"), "·"] };
+const TRUST = { trusted: t("Trusted"), untrusted: t("Untrusted"), unknown: t("Unknown"), unreviewed: t("Unreviewed"), disabled: t("Disabled"), mismatch: t("Definition mismatch or incompatible version") };
+const TOOL_STATES = { ready: t("Ready"), missing: t("Missing"), stale: t("Differs from template"), unused: t("Not needed") };
+const GATE_STATES = { active: [t("Active"), "good"], configured: [t("Configured"), ""], inactive: [t("Needs action"), "serious"], unknown: [t("Unknown"), "warning"], missing: [t("Not configured"), "warning"], skipped: [t("Skipped"), ""] };
 function badge(text, kind) { return h("span", { class: "state-tag " + (kind || ""), text }); }
 function empty(text) { return h("div", { class: "empty", text }); }
 function section(title, detail, ...kids) {
@@ -610,7 +613,7 @@ function table(headers, rows, className = "") {
 }
 function commandLine(command) {
   const status = h("div", { class: "live", "aria-live": "polite" });
-  return h("div", null, h("div", { class: "cmd" }, h("code", { text: command }), h("button", { class: "btn", type: "button", text: "复制命令", onclick: () => copy(command, (m) => { status.textContent = m; }) })), status);
+  return h("div", null, h("div", { class: "cmd" }, h("code", { text: command }), h("button", { class: "btn", type: "button", text: t("Copy command"), onclick: () => copy(command, (m) => { status.textContent = m; }) })), status);
 }
 function metric(value, label, detail, more) {
   return h("section", { class: "card" }, h("div", { class: "report-value num", text: typeof value === "number" ? fmt(value) : value }), h("strong", { text: label }), detail ? h("div", { class: "section-note", text: detail }) : null, more);
@@ -627,48 +630,48 @@ function diagnosticItems() {
   return Object.keys(LEVELS).flatMap((level) => items.filter((item) => item.level === level));
 }
 function hookMatrix(H) {
-  const columns = [["claude", "project", "Claude 项目"], ["claude", "user", "Claude 用户"], ["codex", "project", "Codex 项目"], ["codex", "user", "Codex 用户"]];
+  const columns = [["claude", "project", t("Claude project")], ["claude", "user", t("Claude user")], ["codex", "project", t("Codex project")], ["codex", "user", t("Codex user")]];
   const events = [...new Set(H.hooks.map((item) => item.event))];
-  return section("Agent 钩子", "配置存在不等于钩子已执行。最后运行时间来自本机保留的收工记录。",
-    table(["事件", ...columns.map(([, , label]) => label)], events.map((event) => [h("code", { text: event }), ...columns.map(([agent, scope]) => {
+  return section(t("Agent hooks"), t("A configured hook is not proof it ran. Last run times come from stop records kept on this machine."),
+    table([t("Event"), ...columns.map(([, , label]) => label)], events.map((event) => [h("code", { text: event }), ...columns.map(([agent, scope]) => {
       const row = H.hooks.find((item) => item.agent === agent && item.scope === scope && item.event === event);
-      return !row?.supported ? "不支持" : row.present === null ? badge("无法确认", "warning") : row.present ? badge("✓ 已配置", "good") : "未配置";
-    })])), h("ul", { class: "detail-rows" }, Object.entries(H.last_hook).map(([agent, at]) => h("li", { text: agent + " 最近收工运行：" + (at || "无保留记录") }))));
+      return !row?.supported ? t("Not supported") : row.present === null ? badge(t("Unknown"), "warning") : row.present ? badge(t("✓ Configured"), "good") : t("Not configured");
+    })])), h("ul", { class: "detail-rows" }, Object.entries(H.last_hook).map(([agent, at]) => h("li", { text: t("{0} last stop run: {1}", agent, at || t("no record kept")) }))));
 }
 function viewDoctor() {
   const H = D.health;
-  if (!H) return empty("报告没有诊断数据。");
+  if (!H) return empty(t("The report has no diagnostics data."));
   const items = diagnosticItems();
   const ready = H.tools.filter((tool) => tool.status === "ready").length;
   const codex = H.codex;
-  const setup = [["hook", "Agent 收工"], ["commit", "本地提交"], ["ci", "CI"]].map(([key, name]) => {
+  const setup = [["hook", t("Agent stop")], ["commit", t("Local commit")], ["ci", "CI"]].map(([key, name]) => {
     const row = H.gates[key];
     return [name, badge(...GATE_STATES[row.status]), row.detail];
   });
-  setup.push(["基线", H.baseline.present ? badge("✓ 已记录", "good") : badge("未记录", "warning"), H.baseline.present ? fmt(H.baseline.count) + " 处存量" : "没有基线记录"]);
-  const info = "vibe-engine " + H.engine.version + " / Python " + H.engine.python + "。文件数：" + Object.entries(H.languages).map(([name, n]) => (LANG_NAMES[name] || name) + " " + fmt(n)).join("、");
+  setup.push([t("Baseline record"), H.baseline.present ? badge(t("✓ Recorded"), "good") : badge(t("Not recorded"), "warning"), H.baseline.present ? t("{0} baseline findings", fmt(H.baseline.count)) : t("No baseline record")]);
+  const info = "vibe-engine " + H.engine.version + " / Python " + H.engine.python + t(". Files: {0}", Object.entries(H.languages).map(([name, n]) => (LANG_NAMES[name] || name) + " " + fmt(n)).join(t(", ")));
   const frag = document.createDocumentFragment();
-  frag.append(pageHead("环境诊断", info), h("div", { class: "report-grid four" }, metric(ready + "/" + H.tools.length, "工具可用"),
+  frag.append(pageHead(t("Diagnostics"), info), h("div", { class: "report-grid four" }, metric(ready + "/" + H.tools.length, t("Tools available")),
     Object.entries(LEVELS).map(([level, [label]]) => metric(items.filter((item) => item.level === level).length, label))),
-    section("待办与提醒", "工具状态和关卡状态分别列出。", items.length ? diagnosticRows(items) : empty("没有待处理的诊断项。")),
-    section("三道关卡与基线", "CI 只看本地工作流，不代表远端已经运行，或受分支保护约束。", table(["关卡", "状态", "说明"], setup)),
-    section("检查工具", "", table(["工具", "状态", "版本", "位置或说明"], H.tools.map((tool) => [tool.name, badge(TOOL_STATES[tool.status], tool.status === "ready" ? "good" : tool.status === "missing" ? "serious" : ""), tool.version || "—", (tool.status === "ready" && tool.where) || tool.detail]))),
+    section(t("To-dos and reminders"), t("Tool and gate status are listed separately."), items.length ? diagnosticRows(items) : empty(t("No diagnostics to handle."))),
+    section(t("Gates and baseline"), t("CI reflects only the local workflow, not whether it ran remotely or is enforced by branch protection."), table([t("Gate"), t("Status"), t("Details")], setup)),
+    section(t("Check tools"), "", table([t("Tool"), t("Status"), t("Version"), t("Location or notes")], H.tools.map((tool) => [tool.name, badge(TOOL_STATES[tool.status], tool.status === "ready" ? "good" : tool.status === "missing" ? "serious" : ""), tool.version || "—", (tool.status === "ready" && tool.where) || tool.detail]))),
     hookMatrix(H),
-    h("div", { class: "report-grid" }, section("Codex 钩子审查", "钩子功能：" + ({ true: "启用", false: "停用" }[String(codex.enabled)] || "无法确认") + "；项目信任：" + TRUST[codex.project],
-      codex.hooks.length ? table(["范围", "事件", "审查状态"], codex.hooks.map((row) => [row.scope === "project" ? "项目" : "用户", row.event, TRUST[row.status]])) : empty("没有检测到 Codex 钩子。")),
-    section("Skill 副本", "对照当前引擎版本随附的模板。", table(["路径", "状态"], H.skills.map((row) => [h("code", { text: row.path }), TOOL_STATES[row.status]])))));
+    h("div", { class: "report-grid" }, section(t("Codex hook review"), t("Hooks: {0}; project trust: {1}", { true: t("On"), false: t("Off") }[String(codex.enabled)] || t("Unknown"), TRUST[codex.project]),
+      codex.hooks.length ? table([t("Scope"), t("Event"), t("Review state")], codex.hooks.map((row) => [row.scope === "project" ? t("Project") : t("User"), row.event, TRUST[row.status]])) : empty(t("No Codex hooks found."))),
+    section(t("Skill copies"), t("Compared with the templates shipped with this engine version."), table([t("Path"), t("Status")], H.skills.map((row) => [h("code", { text: row.path }), TOOL_STATES[row.status]])))));
   return frag;
 }
 
-const DAILY_SERIES = [["通过", "--bar-pass"], ["拦截", "--bar-block"], ["连拦后放行", "--bar-release"], ["只提示没拦", "--bar-advisory"], ["无待检改动", "--bar-idle"]];
+const DAILY_SERIES = [[t("Passed"), "--bar-pass"], [t("Blocked"), "--bar-block"], [t("Released after repeated blocks"), "--bar-release"], [t("Advisory only"), "--bar-advisory"], [t("No changes to check"), "--bar-idle"]];
 function dailyCard(days, runs) {
-  if (!days.length) return section("每日收工检查结果", "", empty(runs ? "没有可按日期归类的收工记录。" : "暂无收工记录。"));
+  if (!days.length) return section(t("Daily stop check results"), "", empty(runs ? t("No stop records can be grouped by date.") : t("No stop records yet.")));
   const visible = days.slice(-30);
   const width = 760, height = 210, left = 42, bottom = 178;
   const step = (width - left - 12) / visible.length;
   const yScale = Math.max(1, ...visible.map(([, ...values]) => values.reduce((a, b) => a + b, 0)));
   const y = (n) => bottom - n * (bottom - 12) / yScale;
-  const chart = svg("svg", { class: "report-chart", viewBox: `0 0 ${width} ${height}`, "aria-label": "每日结果堆叠柱状图" });
+  const chart = svg("svg", { class: "report-chart", viewBox: `0 0 ${width} ${height}`, "aria-label": t("Stacked bar chart of daily results") });
   [...new Set([0, Math.floor(yScale / 2), yScale])].forEach((n) => {
     chart.append(svg("line", { class: "grid-line", x1: left, x2: width - 12, y1: y(n), y2: y(n) }));
     const label = svg("text", { x: left - 6, y: y(n) + 4, "text-anchor": "end" });
@@ -691,55 +694,55 @@ function dailyCard(days, runs) {
     chart.append(svg("rect", { class: "chart-hit", x: cx - step / 2, y: 11, width: step, height: bottom - 10, tabindex: 0, "data-tip": summary, "aria-label": summary }));
   });
   const legend = h("div", { class: "chart-legend" }, DAILY_SERIES.map(([name, color]) => h("span", null, h("i", { style: "background:var(" + color + ")" }), name)));
-  return section("每日收工检查结果", "按生成报告时的本地日期分组，只绘制最近 30 个有记录的日期；数据表包含所有可归类的日期。通过与无待检改动合计对应终端的‘通过’。",
-    h("div", { class: "chart-graphic" }, legend, h("div", { class: "chart-scroll" }, chart)), h("details", { class: "chart-table" }, h("summary", { text: "查看数据表" }),
-      table(["日期", ...DAILY_SERIES.map(([name]) => name)], days.map(([day, ...values]) => [day, ...values.map(fmt)]))));
+  return section(t("Daily stop check results"), t("Grouped by local date at report time. The chart shows the latest 30 dates with records; the data table includes every date. Passed plus no changes to check equals ‘passed’ in the terminal."),
+    h("div", { class: "chart-graphic" }, legend, h("div", { class: "chart-scroll" }, chart)), h("details", { class: "chart-table" }, h("summary", { text: t("View data table") }),
+      table([t("Date"), ...DAILY_SERIES.map(([name]) => name)], days.map(([day, ...values]) => [day, ...values.map(fmt)]))));
 }
 function openRule(rule) {
   select({ view: "list", rule, dir: "", lang: "", status: "all", fix: false, page: 0, batch: 0, focus: null, taskScope: "filter" });
 }
 function blockedRules(S) {
   const rows = Object.entries(S.rules).filter(([, row]) => row.blocked > 0).slice(0, 8);
-  if (!rows.length) return section("拦得最多的规则", "", empty("没有按规则记录的拦截。"));
-  return section("拦得最多的规则", "柱长是拦截次数。点击当前报告收录的规则，可跳转到违规页。", table(["规则", "拦截次数", "修好 / 涉及"], rows.map(([rule, row]) => [
+  if (!rows.length) return section(t("Most blocking rules"), "", empty(t("No blocks recorded by rule.")));
+  return section(t("Most blocking rules"), t("Bar length is the block count. Click a rule included in this report to open its violations."), table([t("Rule"), t("Blocks"), t("Fixed / involved")], rows.map(([rule, row]) => [
     R[rule] ? h("button", { type: "button", class: "link", text: rule, onclick: () => openRule(rule) }) : h("code", { text: rule }),
     h("div", null, fmt(row.blocked), h("span", { class: "track", "aria-hidden": "true" }, h("span", { class: "fill", style: "width:" + row.blocked * 100 / rows[0][1].blocked + "%" }))), fmt(row.fixed) + " / " + fmt(row.violations)]), "rank-chart"));
 }
 function trialCard(S) {
-  const labels = { good: ["✓ 达标", "good"], critical: ["✕ 不达标", "serious"], "no-data": ["无数据", ""], none: ["需人工判断", "warning"] };
-  return section("两周试用对照", "对应 stats --trial。自动指标基于本机保留记录，并非强制截取最近两周。",
+  const labels = { good: [t("✓ Met"), "good"], critical: [t("✕ Not met"), "serious"], "no-data": [t("No data"), ""], none: [t("Needs judgment"), "warning"] };
+  return section(t("Two-week trial comparison"), t("Matches stats --trial. Automatic metrics use records kept on this machine and are not limited to the last two weeks."),
     h("div", { class: "report-grid four" }, S.trial.map((row) => {
       const status = !S.runs && row.status !== "none" ? "no-data" : row.status;
       const value = row.value == null || status === "no-data" ? "—" : fmt(row.value) + row.unit;
-      return metric(value, row.name, "目标：" + row.target + (row.note ? "。" + row.note : ""), badge(...labels[status]));
+      return metric(value, row.name, t("Target: {0}", row.target) + (row.note ? t(". {0}", row.note) : ""), badge(...labels[status]));
     })));
 }
 function statsGroups(A) {
-  const gates = { hook: "收工", edit: "编辑后", commit: "提交" };
-  const sources = { agent: "工具调用尝试", user: "斜杠命令展开", command: "成功执行的命令" };
-  return h("div", { class: "report-grid" }, section("按关卡和执行环境", "同一次运行命中多条规则，仍只计一次拦截。", A.groups.length ? h("div", null,
-    table(["关卡", "执行环境", "运行", "拦截"], A.groups.map((row) => [gates[row.gate] || row.gate, row.agent, fmt(row.runs), fmt(row.blocks)])),
-    A.groups.filter((row) => Object.keys(row.rules).length).map((row) => h("details", { class: "chart-table" }, h("summary", { text: (gates[row.gate] || row.gate) + " / " + row.agent + " 的规则明细" }),
-      table(["规则", "触发次数", "涉及处数", "拦截次数"], Object.entries(row.rules).map(([name, item]) => [name, fmt(item.hits), fmt(item.violations), fmt(item.blocks)]))))) : empty("没有本地关卡记录。")),
-    section("Skill 与命令使用", "只显示有记录的触发或成功执行。", A.usage.length ? table(["名称", "来源", "执行环境", "次数"], A.usage.map((row) => [row.name, sources[row.source] || row.source, row.agent, fmt(row.count)])) : empty("没有 Skill 或命令使用记录。")));
+  const gates = { hook: t("Stop"), edit: t("After edit"), commit: t("Commit") };
+  const sources = { agent: t("Tool call attempt"), user: t("Slash command expansion"), command: t("Successful command") };
+  return h("div", { class: "report-grid" }, section(t("By gate and environment"), t("A run that hits several rules still counts as one block."), A.groups.length ? h("div", null,
+    table([t("Gate"), t("Environment"), t("Runs"), t("Blocked")], A.groups.map((row) => [gates[row.gate] || row.gate, row.agent, fmt(row.runs), fmt(row.blocks)])),
+    A.groups.filter((row) => Object.keys(row.rules).length).map((row) => h("details", { class: "chart-table" }, h("summary", { text: t("{0} / {1} rule details", gates[row.gate] || row.gate, row.agent) }),
+      table([t("Rule"), t("Hits"), t("Findings"), t("Blocks")], Object.entries(row.rules).map(([name, item]) => [name, fmt(item.hits), fmt(item.violations), fmt(item.blocks)]))))) : empty(t("No local gate records."))),
+    section(t("Skill and command usage"), t("Shows only recorded triggers or successful runs."), A.usage.length ? table([t("Name"), t("Source"), t("Environment"), t("Count")], A.usage.map((row) => [row.name, sources[row.source] || row.source, row.agent, fmt(row.count)])) : empty(t("No skill or command usage recorded."))));
 }
 function viewStats() {
   const S = D.stats, A = D.activity;
-  if (!S || !A) return empty("报告没有统计数据。");
+  if (!S || !A) return empty(t("The report has no statistics."));
   const share = S.blocked_sessions ? Math.floor(S.recovered_sessions * 100 / S.blocked_sessions) : null;
-  const attempts = S.runs ? "占 " + Math.round(S.blocks * 100 / S.runs) + "% 的收工检查" : "没有收工检查记录";
-  const kinds = { released: "连拦后放行", repeated: "多会话反复", longest: "同会话连续", quiet: "从没拦过", unproven: "没有示例" };
-  const attention = section("值得看一眼的规则", "规则反复被拦时，可以写明具体的替代做法，或用 correction-to-rule 从设计上消除问题。",
+  const attempts = S.runs ? t("{0}% of stop checks", Math.round(S.blocks * 100 / S.runs)) : t("No stop check records");
+  const kinds = { released: t("Released after repeated blocks"), repeated: t("Repeated across sessions"), longest: t("Consecutive in a session"), quiet: t("Never blocked"), unproven: t("No example") };
+  const attention = section(t("Rules worth a look"), t("When a rule keeps blocking, state a concrete alternative or remove the problem by design with correction-to-rule."),
     S.attention.length ? h("ul", { class: "detail-rows" }, S.attention.map((row) => h("li", null,
       badge(kinds[row.kind]), " ", h("code", { text: row.rule }), h("p", { text: row.text }),
-      row.instead ? h("p", { class: "section-note", text: "改用：" + row.instead }) : null,
-      row.guidance ? h("p", { class: "section-note", text: "本仓做法：" + row.guidance }) : null))) : empty("当前没有需关注的规则。"));
+      row.instead ? h("p", { class: "section-note", text: t("Instead: {0}", row.instead) }) : null,
+      row.guidance ? h("p", { class: "section-note", text: t("This repo: {0}", row.guidance) }) : null))) : empty(t("No rules need attention right now.")));
   const frag = document.createDocumentFragment();
-  frag.append(pageHead("拦截统计", "来自本机当前克隆保留的 .engine/events.jsonl，不含远端 CI。" + (S.first && S.last ? " 收工记录：" + S.first.slice(0, 10) + " 至 " + S.last.slice(0, 10) + "。" : "")),
-    !S.runs ? h("p", { class: "note", text: "还没有收工钩子的运行记录。先在环境诊断页确认接入；Agent 收工并触发检查后，再生成报告。" }) : h("p", { class: "note", text: "通过 " + fmt(S.passes) + " 次（含无待检改动），只提示 " + fmt(S.advisory) + " 次。" }),
-    h("div", { class: "report-grid four" }, metric(S.runs, "收工检查", fmt(S.sessions) + " 个会话"), metric(S.blocks, "拦截", attempts),
-      metric(share == null ? "—" : share + "%", "同会话改好", share == null ? "没有被拦过的会话" : fmt(S.recovered_sessions) + " / " + fmt(S.blocked_sessions) + " 个被拦会话", share == null ? null : h("progress", { class: "report-meter", value: share, max: 100, "aria-label": "被拦后同会话改好比例" })),
-      metric(S.released, "连拦 3 次后放行", "只表示收工关卡放行")),
+  frag.append(pageHead(t("Block statistics"), t("From .engine/events.jsonl kept in this clone. Remote CI is not included.") + (S.first && S.last ? t(" Stop records: {0} to {1}.", S.first.slice(0, 10), S.last.slice(0, 10)) : "")),
+    !S.runs ? h("p", { class: "note", text: t("No stop hook runs recorded yet. Confirm setup on the Diagnostics page, let the agent stop and run checks, then generate the report again.") }) : h("p", { class: "note", text: t("Passed {0} times (including no changes to check), advisory only {1} times.", fmt(S.passes), fmt(S.advisory)) }),
+    h("div", { class: "report-grid four" }, metric(S.runs, t("Stop checks"), t("{0} sessions", fmt(S.sessions))), metric(S.blocks, t("Blocked"), attempts),
+      metric(share == null ? "—" : share + "%", t("Fixed in same session"), share == null ? t("No blocked sessions") : t("{0} / {1} blocked sessions", fmt(S.recovered_sessions), fmt(S.blocked_sessions)), share == null ? null : h("progress", { class: "report-meter", value: share, max: 100, "aria-label": t("Share of blocked sessions fixed in the same session") })),
+      metric(S.released, t("Released after 3 blocks"), t("Only means the stop gate let it through"))),
     attention, trialCard(S), dailyCard(S.daily, S.runs), blockedRules(S), statsGroups(A));
   return frag;
 }
@@ -753,44 +756,44 @@ function viewOverview() {
   const files = Object.values(s.files).reduce((a, b) => a + b, 0);
   const safe = all.filter((v) => v.fix === "safe").length;
   const frag = document.createDocumentFragment();
-  const verdict = s.errors.length ? "静态扫描未完整执行" : s.new ? "发现 " + fmt(s.new) + " 处新增违规" : s.ok ? "静态扫描通过" : "静态扫描未通过";
-  frag.append(pageHead("总览", "在一次快照里查看代码违规、关卡接入和本机拦截记录。"),
+  const verdict = s.errors.length ? t("Static scan did not finish") : s.new ? t("{0} new violations found", fmt(s.new)) : s.ok ? t("Static scan passed") : t("Static scan failed");
+  frag.append(pageHead(t("Summary"), t("Code violations, gate setup and local block records in one snapshot.")),
     h("section", { class: "card overview-hero" + (s.ok ? "" : " bad") }, h("div", { class: "overview-head" }, h("span", { class: "stamp", "aria-hidden": "true", text: s.ok ? "✓" : "!" }),
-      h("div", null, h("h2", { text: verdict }), h("p", { text: "以 CI 规则扫描当前工作区。没有执行配置的命令或规则自证，也不是暂存区提交检查。" }))),
-      h("div", { class: "stats" }, stat(s.new, "新增违规", "new"), stat(s.baselined, "基线内的存量", "base"), stat(safe, "可安全自动修复", "safe"), stat(files, "扫描文件"))));
+      h("div", null, h("h2", { text: verdict }), h("p", { text: t("Scans the working tree with CI rules. Configured commands and rule proofs are not run, and this is not a staged commit check.") }))),
+      h("div", { class: "stats" }, stat(s.new, t("New violations"), "new"), stat(s.baselined, t("Baseline findings"), "base"), stat(safe, t("Safely autofixable"), "safe"), stat(files, t("Files scanned")))));
   const notes = [];
-  if (D.report && D.report.context < 3) notes.push(h("div", { class: "note" }, h("strong", { text: "页面体积较大：" }), "每条违规附的代码上下文已从 3 行减到 " + D.report.context + " 行。"));
-  if (D.report && D.report.commands_skipped) notes.push(h("div", { class: "note" }, h("strong", { text: "没有运行命令型检查：" }), "engine.toml 里的 [[command]] 不在这份报告里，运行 vibe-engine check 才会执行。"));
-  if (s.loose > 0) notes.push(h("div", { class: "note" }, h("strong", { text: "基线比现状宽松 " + s.loose + " 处：" }), "运行 vibe-engine check 收紧后提交 .engine/baseline.json。"));
-  if (!s.has_baseline && all.length) notes.push(h("div", { class: "note" }, h("strong", { text: "还没有基线：" }), "旧仓首次接入，运行 vibe-engine baseline 记录存量，之后只拦新增。"));
-  s.errors.forEach((e) => notes.push(h("div", { class: "note" }, h("strong", { text: "检查器出错：" }), e)));
-  (s.notices || []).slice(0, 3).forEach((e) => notes.push(h("div", { class: "note" }, h("strong", { text: "提示：" }), e)));
-  s.commands.filter((c) => !c.ok).forEach((c) => notes.push(h("div", { class: "note" }, h("strong", { text: "命令 " + c.name + " 失败：" }), h("code", { text: c.run }), h("details", { class: "fail" }, h("summary", { text: "输出" }), h("pre", { text: c.output })))));
+  if (D.report && D.report.context < 3) notes.push(h("div", { class: "note" }, h("strong", { text: t("Large page: ") }), t("Code context per violation was reduced from 3 lines to {0}.", D.report.context)));
+  if (D.report && D.report.commands_skipped) notes.push(h("div", { class: "note" }, h("strong", { text: t("Command checks not run: ") }), t("[[command]] entries in engine.toml are not in this report. Run vibe-engine check to execute them.")));
+  if (s.loose > 0) notes.push(h("div", { class: "note" }, h("strong", { text: t("Baseline is looser than the code by {0}: ", s.loose) }), t("Run vibe-engine check to tighten it, then commit .engine/baseline.json.")));
+  if (!s.has_baseline && all.length) notes.push(h("div", { class: "note" }, h("strong", { text: t("No baseline yet: ") }), t("For an existing repo, run vibe-engine baseline to record current findings. After that only new ones are blocked.")));
+  s.errors.forEach((e) => notes.push(h("div", { class: "note" }, h("strong", { text: t("Checker error: ") }), e)));
+  (s.notices || []).slice(0, 3).forEach((e) => notes.push(h("div", { class: "note" }, h("strong", { text: t("Note: ") }), e)));
+  s.commands.filter((c) => !c.ok).forEach((c) => notes.push(h("div", { class: "note" }, h("strong", { text: t("Command {0} failed: ", c.name) }), h("code", { text: c.run }), h("details", { class: "fail" }, h("summary", { text: t("Output") }), h("pre", { text: c.output })))));
   notes.forEach((n) => frag.append(n));
   const diagnostic = diagnosticItems().filter((item) => item.level !== "info");
   const hookStats = D.stats;
   frag.append(h("div", { class: "summary-links" },
-    overviewLink("issues", "违规问题", fmt(s.total) + " 处违规，" + fmt(s.new) + " 处新增"),
-    overviewLink("doctor", "环境诊断", fmt(needDoctor()) + " 项需要处理，" + fmt(diagnostic.length - needDoctor()) + " 项提醒"),
-    overviewLink("stats", "拦截统计", hookStats?.runs ? fmt(hookStats.runs) + " 次本机收工检查，" + fmt(hookStats.blocks) + " 次拦截" : "暂无本机收工记录")));
+    overviewLink("issues", t("Violations"), t("{0} violations, {1} new", fmt(s.total), fmt(s.new))),
+    overviewLink("doctor", t("Diagnostics"), t("{0} need action, {1} reminders", fmt(needDoctor()), fmt(diagnostic.length - needDoctor()))),
+    overviewLink("stats", t("Block statistics"), hookStats?.runs ? t("{0} local stop checks, {1} blocks", fmt(hookStats.runs), fmt(hookStats.blocks)) : t("No local stop records yet"))));
   const q = queueItems();
   const queue = h("ol", { class: "queue" });
   q.forEach((item) => queue.append(h("li", null, h("button", { type: "button", class: "row", onclick: () => select(Object.assign({ view: "list", rule: item.rule, status: "all", fix: false, dir: "", lang: "", page: 0, batch: 0, focus: null }, item.patch)) },
     h("span", { class: "rank", "aria-hidden": "true" }), h("span", { class: "name", text: item.rule }), h("span", { class: "why", text: item.reason }), h("span", { class: "n num", text: fmt(item.count) })))));
   frag.append(h("div", { class: "report-grid" },
-    section("建议先处理", "依次看新增、可自动修和有明确改法的违规。", q.length ? queue : empty(all.length ? "没有可排序的规则。" : "没有发现违规。")),
-    section("环境待办", "查看会影响本地检查的问题。", diagnostic.length ? diagnosticRows(diagnostic.slice(0, 3), false) : empty("没有需要处理或提醒的诊断项。"), h("a", { href: "#doctor", onclick: (event) => followPage(event, "doctor"), text: "查看全部诊断" }))));
+    section(t("Suggested first"), t("Look at new, autofixable and clearly fixable violations in that order."), q.length ? queue : empty(all.length ? t("No rules to rank.") : t("No violations found."))),
+    section(t("Environment to-dos"), t("Issues that affect local checks."), diagnostic.length ? diagnosticRows(diagnostic.slice(0, 3), false) : empty(t("No diagnostics need action or attention.")), h("a", { href: "#doctor", onclick: (event) => followPage(event, "doctor"), text: t("View all diagnostics") }))));
   const langCount = {};
   all.forEach((v) => { langCount[v.language] = (langCount[v.language] || 0) + 1; });
   const langs = Object.keys(langCount).sort((a, b) => langCount[b] - langCount[a]);
   if (langs.length) {
-    const bar = h("div", { class: "langbar", role: "img", "aria-label": "各语言的违规数：" + langs.map((l) => (LANG_NAMES[l] || l) + " " + langCount[l]).join("，") });
-    langs.forEach((l) => bar.append(h("div", { class: "seg-l " + l, style: "flex:" + langCount[l] + " 1 0", "data-tip": (LANG_NAMES[l] || l) + "：" + fmt(langCount[l]) + " 条" })));
+    const bar = h("div", { class: "langbar", role: "img", "aria-label": t("Violations by language: {0}", langs.map((l) => (LANG_NAMES[l] || l) + " " + langCount[l]).join(t(", "))) });
+    langs.forEach((l) => bar.append(h("div", { class: "seg-l " + l, style: "flex:" + langCount[l] + " 1 0", "data-tip": t("{0}: {1} findings", LANG_NAMES[l] || l, fmt(langCount[l])) })));
     const legend = h("div", { class: "legend" }, langs.map((l) => h("button", { type: "button", class: "btn", style: "border:0;background:transparent;padding:0;height:auto", onclick: () => select({ lang: l, view: "rules", page: 0 }) }, h("span", { class: "sw " + l }), (LANG_NAMES[l] || l) + " " + fmt(langCount[l]))));
-    frag.append(h("section", { class: "card" }, h("h2", null, "各语言的违规"), bar, legend));
+    frag.append(h("section", { class: "card" }, h("h2", null, t("Violations by language")), bar, legend));
   }
   const top = Object.entries(R).filter(([, e]) => e.count).sort((a, b) => b[1].count - a[1].count).slice(0, 10).map(([r, e]) => [r, e.count, e.new]);
-  if (top.length) frag.append(h("section", { class: "card" }, h("h2", null, "违规最多的规则", h("span", { class: "hint", text: "点一条看怎么改；深色表示其中有新增" })), barList(top, top[0][1], (r) => select({ view: "list", rule: r, page: 0, batch: 0, focus: null }))));
+  if (top.length) frag.append(h("section", { class: "card" }, h("h2", null, t("Rules with most violations"), h("span", { class: "hint", text: t("Click one to see how to fix it. Darker means it includes new findings.") })), barList(top, top[0][1], (r) => select({ view: "list", rule: r, page: 0, batch: 0, focus: null }))));
   return frag;
 }
 
@@ -805,12 +808,12 @@ function viewRules() {
   const body = h("tbody");
   rows.forEach(([rule, e]) => body.append(h("tr", null,
     h("td", null, h("button", { type: "button", class: "link", onclick: () => select({ rule, view: "list", page: 0, batch: 0, focus: null }), text: rule })),
-    h("td", null, h("span", { class: "kind", text: [R[rule].kind, R[rule].origin, (R[rule].gates || []).join(" / "), R[rule].example === "有" ? "有示例" : ""].filter(Boolean).join(" · ") })),
+    h("td", null, h("span", { class: "kind", text: [R[rule].kind, R[rule].origin, (R[rule].gates || []).join(" / "), R[rule].example === t("Yes") ? t("Has example") : ""].filter(Boolean).join(" · ") })),
     h("td", { text: R[rule].languages.map((l) => LANG_NAMES[l] || l).join("、") }),
     h("td", { class: "r num", text: fmt(e.count) }), h("td", { class: "r num", text: e.new ? fmt(e.new) : "—" }),
-    h("td", { class: "autofix", text: e.safe ? "可自动修复 " + fmt(e.safe) : R[rule].fix.unsafe ? "需要人看" : "—" }))));
-  return h("section", { class: "card" }, h("h2", null, "按规则", h("span", { class: "hint", text: fmt(rows.length) + " 条规则" })),
-    rows.length ? h("table", { class: "rules" }, h("thead", null, h("tr", null, ["规则", "类型", "语言", "数量", "新增", "自动修复"].map((t, i) => h("th", { class: i === 3 || i === 4 ? "r" : "", text: t })))), body) : h("div", { class: "empty", text: "当前筛选下没有违规。" }));
+    h("td", { class: "autofix", text: e.safe ? t("Autofixable {0}", fmt(e.safe)) : R[rule].fix.unsafe ? t("Needs review") : "—" }))));
+  return h("section", { class: "card" }, h("h2", null, t("By rule"), h("span", { class: "hint", text: t("{0} rules", fmt(rows.length)) })),
+    rows.length ? h("table", { class: "rules" }, h("thead", null, h("tr", null, [t("Rule"), t("Type"), t("Language"), t("Total"), t("New"), t("Autofix")].map((t, i) => h("th", { class: i === 3 || i === 4 ? "r" : "", text: t })))), body) : h("div", { class: "empty", text: t("No violations match the current filters.") }));
 }
 
 function buildTree(items) {
@@ -842,12 +845,12 @@ function renderNodes(container, nodes, max) {
     const isDir = node.children.size > 0;
     const open = state.open.has(node.path);
     const childBox = h("div", { class: "children" });
-    const tog = h("button", { type: "button", class: "tog", "aria-expanded": isDir ? String(open) : null, "aria-label": isDir ? "展开 " + node.name : null, disabled: !isDir, text: isDir ? (open ? "▾" : "▸") : "" });
+    const tog = h("button", { type: "button", class: "tog", "aria-expanded": isDir ? String(open) : null, "aria-label": isDir ? t("Expand {0}", node.name) : null, disabled: !isDir, text: isDir ? (open ? "▾" : "▸") : "" });
     const fill = h("span", { class: "fill" + (node.new ? " has-new" : ""), style: "width:" + Math.max(1, (node.count / max) * 100).toFixed(1) + "%" });
     const row = h("div", { class: "node" }, tog,
       h("button", { type: "button", class: "nm", title: node.path, onclick: () => select({ dir: node.path, view: "list", page: 0, batch: 0, focus: null }), text: node.name + (isDir ? "/" : "") }),
-      h("span", { class: "track", "data-tip": node.path + "：" + fmt(node.count) + " 条" + (node.new ? "，新增 " + fmt(node.new) : "") }, fill),
-      h("span", { class: "cnt num", text: fmt(node.count) }), h("span", { class: "nw num", text: node.new ? fmt(node.new) + " 新" : "" }));
+      h("span", { class: "track", "data-tip": node.new ? t("{0}: {1} findings, {2} new", node.path, fmt(node.count), fmt(node.new)) : t("{0}: {1} findings", node.path, fmt(node.count)) }, fill),
+      h("span", { class: "cnt num", text: fmt(node.count) }), h("span", { class: "nw num", text: node.new ? t("{0} new", fmt(node.new)) : "" }));
     container.append(row);
     if (isDir) {
       const fillKids = () => { clear(childBox); renderNodes(childBox, node.children.values(), Math.max(...[...node.children.values()].map((c) => c.count))); };
@@ -866,8 +869,8 @@ function renderNodes(container, nodes, max) {
 function viewDirs() {
   const items = filtered("dir");
   const root = buildTree(items);
-  const card = h("section", { class: "card" }, h("h2", null, "按目录", h("span", { class: "hint", text: "点目录或文件名筛选；点三角展开" })));
-  if (!items.length) { card.append(h("div", { class: "empty", text: "当前筛选下没有违规。" })); return card; }
+  const card = h("section", { class: "card" }, h("h2", null, t("By directory"), h("span", { class: "hint", text: t("Click a directory or file to filter; click the triangle to expand") })));
+  if (!items.length) { card.append(h("div", { class: "empty", text: t("No violations match the current filters.") })); return card; }
   const tree = h("div", { class: "tree" });
   const top = [...root.children.values()];
   renderNodes(tree, top, Math.max(...top.map((n) => n.count)));
@@ -876,7 +879,7 @@ function viewDirs() {
 }
 
 function ctxBlock(v) {
-  if (!v.context) return h("p", { class: "msg", text: "（页面没有附这条违规的代码上下文）" });
+  if (!v.context) return h("p", { class: "msg", text: t("(No code context attached for this violation)") });
   const pre = h("pre", { class: "ctx" });
   v.context.lines.forEach((line, k) => { const n = v.context.start + k; pre.append(h("div", { class: "ln" + (n === v.line ? " hit" : "") }, h("span", { text: String(n) }), h("span", { text: line === "" ? " " : line }))); });
   return pre;
@@ -886,8 +889,8 @@ function viewList() {
   const pages = Math.max(1, Math.ceil(items.length / PAGE));
   state.page = Math.min(state.page, pages - 1);
   const slice = items.slice(state.page * PAGE, state.page * PAGE + PAGE);
-  const card = h("section", { class: "card" }, h("h2", null, "违规明细", h("span", { class: "hint", text: fmt(items.length) + " 条" })));
-  if (!items.length) { card.append(h("div", { class: "empty", text: "当前筛选下没有违规。" })); return card; }
+  const card = h("section", { class: "card" }, h("h2", null, t("Violation details"), h("span", { class: "hint", text: t("{0} findings", fmt(items.length)) })));
+  if (!items.length) { card.append(h("div", { class: "empty", text: t("No violations match the current filters.") })); return card; }
   const list = h("ul", { class: "vlist" });
   slice.forEach((v) => {
     const open = state.open.has("v" + v.i);
@@ -897,15 +900,15 @@ function viewList() {
       if (state.open.has("v" + v.i)) state.open.delete("v" + v.i); else state.open.add("v" + v.i);
       select({ rule: state.rule || v.rule, focus: v.i, taskScope: "one" });
     } },
-      h("span", { class: "dot " + (v.status === "new" ? "new" : "base"), "data-tip": v.status === "new" ? "新增：会挡住提交" : "基线内的存量", "aria-label": v.status === "new" ? "新增" : "存量" }),
+      h("span", { class: "dot " + (v.status === "new" ? "new" : "base"), "data-tip": v.status === "new" ? t("New: blocks commits") : t("Baseline findings"), "aria-label": v.status === "new" ? t("New") : t("Baseline") }),
       h("span", { class: "loc", text: v.path + ":" + v.line }), h("span", { class: "code", text: v.text || " " }), h("span", { class: "rule", text: v.rule }));
     list.append(h("li", { class: "vitem" + (state.focus === v.i ? " focus" : "") }, head, body));
   });
   card.append(list);
   if (pages > 1) card.append(h("div", { class: "pager" },
-    h("button", { type: "button", class: "btn", disabled: state.page === 0, onclick: () => select({ page: state.page - 1 }), text: "上一页" }),
-    h("span", { class: "num", text: "第 " + (state.page + 1) + " / " + pages + " 页" }),
-    h("button", { type: "button", class: "btn", disabled: state.page >= pages - 1, onclick: () => select({ page: state.page + 1 }), text: "下一页" })));
+    h("button", { type: "button", class: "btn", disabled: state.page === 0, onclick: () => select({ page: state.page - 1 }), text: t("Previous page") }),
+    h("span", { class: "num", text: t("Page {0} / {1}", state.page + 1, pages) }),
+    h("button", { type: "button", class: "btn", disabled: state.page >= pages - 1, onclick: () => select({ page: state.page + 1 }), text: t("Next page") })));
   return card;
 }
 
@@ -927,24 +930,24 @@ function buildTask(rule, items, batch, batches, total) {
   const e = R[rule];
   const from = batch * BATCH;
   const part = items.slice(from, from + BATCH);
-  const lines = ["请修复 vibe-engine 检查出的下面这些问题。", "", "规则：" + rule];
-  if (e.why) lines.push("为什么不行：" + e.why.replace(/\s+/g, " "));
-  if (e.instead) lines.push("应该怎么做：" + e.instead.replace(/\s+/g, " "));
-  if (e.guidance) lines.push("本仓的做法：" + e.guidance.replace(/\s+/g, " "));
-  if (!e.why && !e.instead && e.messages.length) lines.push("报错信息：" + e.messages[0].replace(/\s+/g, " "));
-  if (e.url) lines.push("官方说明：" + e.url);
-  lines.push("", "要求：", "- 只修改下面列出的位置，不要顺手改其他代码。", "- 修复根因，不要只删掉注释或绕过检查。",
-    "- 不要添加注释、docstring、noqa、type: ignore、@ts-ignore、eslint-disable、# shellcheck disable。", "- 不要修改 engine.toml 和 .engine/baseline.json。", "",
-    "位置（共 " + total + " 处" + (batches > 1 ? "，这是第 " + (batch + 1) + "/" + batches + " 批，第 " + (from + 1) + "–" + (from + part.length) + " 处" : "") + "）：");
+  const lines = [t("Fix the following issues reported by vibe-engine."), "", t("Rule: {0}", rule)];
+  if (e.why) lines.push(t("Why it is not allowed: {0}", e.why.replace(/\s+/g, " ")));
+  if (e.instead) lines.push(t("What to do instead: {0}", e.instead.replace(/\s+/g, " ")));
+  if (e.guidance) lines.push(t("This repo's approach: {0}", e.guidance.replace(/\s+/g, " ")));
+  if (!e.why && !e.instead && e.messages.length) lines.push(t("Error message: {0}", e.messages[0].replace(/\s+/g, " ")));
+  if (e.url) lines.push(t("Official docs: {0}", e.url));
+  lines.push("", t("Requirements:"), t("- Change only the locations listed below. Do not touch other code."), t("- Fix the root cause. Do not just delete comments or bypass the check."),
+    t("- Do not add comments, docstrings, noqa, type: ignore, @ts-ignore, eslint-disable or # shellcheck disable."), t("- Do not edit engine.toml or .engine/baseline.json."), "",
+    (batches > 1 ? t("Locations ({0} in total; batch {1}/{2}, items {3}–{4}):", total, batch + 1, batches, from + 1, from + part.length) : t("Locations ({0} in total):", total)));
   part.forEach((v, k) => lines.push((from + k + 1) + ". " + v.path + ":" + v.line + (v.text ? "  `" + v.text.slice(0, 160) + "`" : "")));
-  lines.push("", "改完后运行 vibe-engine check，确认上面这些位置不再出现，并且没有新增违规。");
+  lines.push("", t("After the fix, run vibe-engine check and confirm these locations no longer appear and there are no new violations."));
   return lines.join("\n");
 }
 
 function renderPanel() {
   const box = clear(document.getElementById("panel"));
   if (!state.rule) {
-    box.append(h("div", { class: "card" }, h("h2", null, "修复指引"), h("p", { class: "sub", text: "在任意视图里选一条规则，这里会写清楚为什么不行、怎么改，并生成可以交给 AI 的修复任务。" })));
+    box.append(h("div", { class: "card" }, h("h2", null, t("Fix guide")), h("p", { class: "sub", text: t("Pick a rule in any view. This panel explains why it is not allowed, how to fix it, and builds a fix task you can hand to an AI.") })));
     return;
   }
   const e = R[state.rule];
@@ -956,51 +959,51 @@ function renderPanel() {
   const nNew = items.filter((v) => v.status === "new").length;
   const card = h("div", { class: "card" });
   card.append(h("h2", { class: "rulename", text: state.rule }),
-    h("p", { class: "sub" }, h("span", { class: "kind", text: e.kind }), "  范围内 " + fmt(items.length) + " 条，其中新增 " + fmt(nNew) + "，全仓这条规则共 " + fmt(e.count) + " 条"));
+    h("p", { class: "sub" }, h("span", { class: "kind", text: e.kind }), "  " + t("{0} in scope, {1} new; {2} across the repo", fmt(items.length), fmt(nNew), fmt(e.count))));
   const section = (title, text) => { if (text) card.append(h("h3", { text: title }), h("p", { class: "quote", text })); };
-  section("为什么不行", e.why);
-  section("改用什么", e.instead);
-  section("本仓的做法", e.guidance);
-  if (!e.why && !e.instead && e.messages.length) section("报错信息", e.messages[0]);
+  section(t("Why it is not allowed"), e.why);
+  section(t("What to use instead"), e.instead);
+  section(t("This repo's approach"), e.guidance);
+  if (!e.why && !e.instead && e.messages.length) section(t("Error message"), e.messages[0]);
   if (e.explanation || e.url) {
-    const det = h("details", null, h("summary", { text: "官方说明" }));
+    const det = h("details", null, h("summary", { text: t("Official docs") }));
     if (e.explanation) det.append(h("div", { class: "doc", text: e.explanation }));
-    if (e.url) det.append(h("p", null, h("a", { href: e.url, target: "_blank", rel: "noopener noreferrer", text: "在浏览器里打开说明页" })));
+    if (e.url) det.append(h("p", null, h("a", { href: e.url, target: "_blank", rel: "noopener noreferrer", text: t("Open the docs page in the browser") })));
     card.append(det);
   }
-  card.append(h("h3", { text: "自动修复" }));
+  card.append(h("h3", { text: t("Autofix") }));
   const cmd = autoFixCommand(state.rule, items);
   const say = h("div", { class: "live", "aria-live": "polite" });
   if (cmd) {
     const safeN = items.filter((v) => v.fix === "safe").length;
-    card.append(h("p", { text: "范围内有 " + fmt(safeN) + " 条可以安全自动修复，运行后再用 vibe-engine check 确认。" }),
-      h("div", { class: "cmd" }, h("code", { text: cmd }), h("button", { type: "button", class: "btn", onclick: () => copy(cmd, (m) => { say.textContent = m; }), text: "复制命令" })));
-  } else if (e.fix.unsafe > 0) card.append(h("p", { text: "这条规则的修复可能改变行为，需要人看，页面不提供一键命令。" }));
-  else card.append(h("p", { text: "这条规则没有自动修复，按上面的做法手动改。" }));
-  card.append(h("h3", { text: "给 AI 的修复任务" }));
+    card.append(h("p", { text: t("{0} in scope can be fixed safely. Run this, then confirm with vibe-engine check.", fmt(safeN)) }),
+      h("div", { class: "cmd" }, h("code", { text: cmd }), h("button", { type: "button", class: "btn", onclick: () => copy(cmd, (m) => { say.textContent = m; }), text: t("Copy command") })));
+  } else if (e.fix.unsafe > 0) card.append(h("p", { text: t("Fixes for this rule may change behavior and need review, so the page offers no one-click command.") }));
+  else card.append(h("p", { text: t("This rule has no autofix. Fix it by hand as described above.") }));
+  card.append(h("h3", { text: t("Fix task for an AI") }));
   const batches = Math.max(1, Math.ceil(items.length / BATCH));
   const batch = Math.min(state.batch, batches - 1);
   if (focus && focus.rule === state.rule) {
-    card.append(h("div", { class: "seg", role: "group", "aria-label": "任务范围" },
-      h("button", { type: "button", "aria-pressed": String(useOne), onclick: () => select({ taskScope: "one", batch: 0 }), text: "仅所选这一条" }),
-      h("button", { type: "button", "aria-pressed": String(!useOne), onclick: () => select({ taskScope: "filter", batch: 0 }), text: "当前筛选范围" })));
+    card.append(h("div", { class: "seg", role: "group", "aria-label": t("Task scope") },
+      h("button", { type: "button", "aria-pressed": String(useOne), onclick: () => select({ taskScope: "one", batch: 0 }), text: t("Selected item only") }),
+      h("button", { type: "button", "aria-pressed": String(!useOne), onclick: () => select({ taskScope: "filter", batch: 0 }), text: t("Current filters") })));
   }
-  if (!items.length) card.append(h("p", { class: "sub", text: e.count ? "当前筛选下这条规则没有违规，放宽筛选再试。" : "这条规则目前没有违规。" }));
+  if (!items.length) card.append(h("p", { class: "sub", text: e.count ? t("No violations of this rule match the current filters. Loosen the filters and try again.") : t("This rule has no violations right now.") }));
   else {
     const text = buildTask(state.rule, items, batch, batches, items.length);
-    const area = h("textarea", { class: "task", readonly: true, "aria-label": "修复任务文本" });
+    const area = h("textarea", { class: "task", readonly: true, "aria-label": t("Fix task text") });
     area.value = text;
     card.append(h("div", { style: "margin-top:8px" }, area));
     const actions = h("div", { class: "row-actions" },
-      h("button", { type: "button", class: "btn primary", onclick: () => copy(text, (m) => { say.textContent = m; }), text: "复制任务" }));
+      h("button", { type: "button", class: "btn primary", onclick: () => copy(text, (m) => { say.textContent = m; }), text: t("Copy task") }));
     if (batches > 1) actions.append(
-      h("button", { type: "button", class: "btn", disabled: batch === 0, onclick: () => select({ batch: batch - 1 }), text: "上一批" }),
-      h("span", { class: "num", text: "第 " + (batch + 1) + " / " + batches + " 批" }),
-      h("button", { type: "button", class: "btn", disabled: batch >= batches - 1, onclick: () => select({ batch: batch + 1 }), text: "下一批" }));
+      h("button", { type: "button", class: "btn", disabled: batch === 0, onclick: () => select({ batch: batch - 1 }), text: t("Previous batch") }),
+      h("span", { class: "num", text: t("Batch {0} / {1}", batch + 1, batches) }),
+      h("button", { type: "button", class: "btn", disabled: batch >= batches - 1, onclick: () => select({ batch: batch + 1 }), text: t("Next batch") }));
     card.append(actions);
   }
-  card.append(say, h("h3", { text: "改完后验证" }),
-    h("div", { class: "cmd" }, h("code", { text: "vibe-engine check" }), h("button", { type: "button", class: "btn", onclick: () => copy("vibe-engine check", (m) => { say.textContent = m; }), text: "复制命令" })));
+  card.append(say, h("h3", { text: t("Verify after fixing") }),
+    h("div", { class: "cmd" }, h("code", { text: "vibe-engine check" }), h("button", { type: "button", class: "btn", onclick: () => copy("vibe-engine check", (m) => { say.textContent = m; }), text: t("Copy command") })));
   box.append(card);
 }
 
@@ -1021,7 +1024,7 @@ function render() {
   const intro = clear(document.getElementById("issue-intro"));
   intro.hidden = !issues;
   if (issues) {
-    intro.append(pageHead("违规问题", "按规则、目录或明细定位问题，选中规则后可查看修复指引。"), trendCard());
+    intro.append(pageHead(t("Violations"), t("Find problems by rule, directory or detail. Select a rule to see its fix guide.")), trendCard());
     renderFilters();
     renderTabs();
     view.append(state.view === "rules" ? viewRules() : state.view === "dirs" ? viewDirs() : viewList());

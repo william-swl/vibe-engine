@@ -54,13 +54,14 @@ from .config import (
     load_config,
     parse_config,
 )
-from .files import git, init_root, project_path
+from .files import git, in_work_tree, init_root, project_path
 from .guard import run_guard
 from .messages import LANGUAGE, tr
 from .report import render
 from .term import display_width
 from .runner import Result, collect, collect_full, run_check
 
+BROKEN_PIPE = 141
 
 def _root(args: argparse.Namespace) -> Path:
     if args.root:
@@ -390,7 +391,10 @@ def _setup_summary(args: argparse.Namespace, config: Config, names: tuple[str, .
                    *, activate: bool = False, pending: list[str] | None = None) -> None:
     fresh = not (config.root / CONFIG_NAME).is_file()
     mode = tr("Activate local hooks") if activate else tr("First setup") if fresh else tr("Reconfigure project")
-    print(tr("Project  {0}").format(config.root), tr("Mode     {0}").format(mode), tr("Files"), sep="\n")
+    print(tr("Project  {0}").format(config.root), tr("Mode     {0}").format(mode), sep="\n")
+    if not in_work_tree(config.root):
+        print(scaffold.not_a_repository_note())
+    print(tr("Files"))
     targets = scaffold.setup_targets(config, names, activate=activate, force=args.force,
                                      baseline_requested=args.baseline, ignores=fresh and not args.no_gitignore)
     for target in targets:
@@ -474,12 +478,19 @@ def _run_init(args: argparse.Namespace, root: Path, names: tuple[str, ...] | Non
     return 0 if result.ok else 1
 
 
+def _set_up_outside_git(root: Path) -> bool:
+    return (root / install_state.STATE).is_file() and not any(
+        (root / name).exists() for name in (install_state.SHARED_HOOK, ".pre-commit-config.yaml"))
+
+
 def _activate_clone(args: argparse.Namespace, root: Path, names: tuple[str, ...] | None, interactive: bool) -> int | None:
     if args.advanced or args.with_mypy or args.force or args.install_spec:
         return None
     if not (root / CONFIG_NAME).is_file() or not (root / ".git").exists():
         return None
     if (root / install_state.STATE).is_file() and doctor.commit_gate(root)["active"]:
+        return None
+    if _set_up_outside_git(root):
         return None
     if interactive and not ui.confirm(
         tr("Existing project. Activate local Git and agent hooks and check the environment?"), default=False,
@@ -921,19 +932,30 @@ def _internal(args: argparse.Namespace | None) -> bool:
     return args is not None and (args.command == "hook" or getattr(args, "operation", None) == "pre-push")
 
 
+def _discard_stdout() -> None:
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, sys.stdout.fileno())
+    os.close(devnull)
+
+
 def main(argv: list[str] | None = None) -> int:
     values = sys.argv[1:] if argv is None else argv
     token = LANGUAGE.set(_language(values))
     args = None
     try:
         args = build_parser().parse_args(values)
-        return args.handler(args)
+        code: int = args.handler(args)
+        sys.stdout.flush()
+        return code
     except ConfigError as error:
         print(tr("vibe-engine: {0}").format(error), file=sys.stderr)
         return 2
     except (EOFError, KeyboardInterrupt):
         print(tr("\nCancelled."), file=sys.stderr)
         return 130
+    except BrokenPipeError:
+        _discard_stdout()
+        return BROKEN_PIPE
     except OSError as error:
         if _internal(args):
             raise

@@ -417,15 +417,15 @@ def test_no_hardcoded_cjk_outside_messages_and_matchers() -> None:
     cjk = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]")
     allowed = {
         ("checks/shared.py", 23),
-        ("doctor.py", 337),
-        ("doctor.py", 338),
+        ("doctor.py", 346),
         ("doctor.py", 347),
-        ("doctor.py", 427),
+        ("doctor.py", 356),
+        ("doctor.py", 436),
     }
     root = Path(messages.__file__).parent
     found = []
     for path in sorted(root.rglob("*.py")):
-        if path.name == "messages.py":
+        if path.name in ("messages.py", "report_messages.py"):
             continue
         rel = path.relative_to(root).as_posix()
         for node in ast.walk(ast.parse(path.read_bytes())):
@@ -559,3 +559,45 @@ def test_rule_ban_note_has_no_trailing_punctuation_space(
     lines = capsys.readouterr().out.splitlines()
     assert expected in lines
     assert f"{expected} " not in lines
+
+
+def test_closed_stdout_pipe_exits_quietly(repo: Repo) -> None:
+    import os
+    import subprocess
+
+    repo.configure()
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        finished = subprocess.run(
+            [sys.executable, "-m", "vibe_engine.cli", "rules", "--root", str(repo.root)],
+            stdout=write_end, stderr=subprocess.PIPE, text=True, check=False,
+        )
+    finally:
+        os.close(write_end)
+    assert finished.stderr == ""
+    assert finished.returncode == 141
+
+
+def test_init_outside_git_skips_git_parts_and_explains_how_to_finish(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    from vibe_engine import doctor
+
+    repo.write("src/app.py", "x = 1\n")
+    cli(repo, "init", "--yes", "--no-commands", "--no-baseline", "--agents", "claude", "--ui-lang", "en")
+    out = capsys.readouterr().out
+    for name in (".githooks", ".gitignore", ".github"):
+        assert not (repo.root / name).exists(), name
+    assert (repo.root / "engine.toml").is_file() and (repo.root / ".claude/settings.json").is_file()
+    head = out.split("Files", 1)[0]
+    assert "Not a Git repository" in head and "git init" in head
+    assert "Cannot locate the Git worktree" not in out
+    gates = doctor.diagnose(load_config(repo.root))["gates"]
+    assert gates["commit"]["status"] == "skipped" and gates["ci"]["status"] == "skipped"
+
+    repo.git("init", "-q")
+    config = (repo.root / "engine.toml").read_text(encoding="utf-8")
+    capsys.readouterr()
+    cli(repo, "init", "--yes", "--no-commands", "--no-baseline", "--agents", "claude", "--ui-lang", "en")
+    assert (repo.root / ".githooks/pre-commit").is_file() and (repo.root / ".github/workflows/vibe-engine.yml").is_file()
+    assert (repo.root / ".gitignore").is_file()
+    assert (repo.root / "engine.toml").read_text(encoding="utf-8") == config

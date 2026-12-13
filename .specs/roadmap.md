@@ -31,6 +31,7 @@ Python 3.9+、Git、TOML、Ruff、ShellCheck、ast-grep、可选 Mypy 和 TypeSc
 - [x] 统一 CLI 体验：`init` 全程留在全屏 TUI（含行内编辑和 Review 页）；`--help` 按分组附一句话说明；顶层统一兜底 `KeyboardInterrupt`（130）与 `OSError`（1）；`check` 按文件分组并支持 TTY/`NO_COLOR` 着色，`--all` 不截断且包含基线存量，`--no-limit` 只放开新增上限；`doctor` 表格按显示宽度对齐；清理非 `messages.py` 的硬编码中文并按 `--ui-lang` > `VIBE_ENGINE_UI_LANG` > `git config`（一次合并查询）> `LC_ALL`/`LC_MESSAGES`/`LANG` > 英文探测语言。
 - [x] 收紧交互边界：Review 页按原型排列并支持 `PgUp`/`PgDn`/`Home`/`End` 滚动，Reason 在焦点切到命令时保持可见，多字段编辑 Esc 逐字段回退；禁用编辑项不再提示可编辑；`ignore` 与克隆激活共用 prompt_toolkit 确认框，激活确认选否直接退出；中文 `--help` 的 usage/options/`-h`/`--version` 说明本地化；`wcwidth` 改为显式运行时依赖。同步修正上一轮遗留的展示与测试：Codex 状态文案、`doctor` 的“审查状态”列、编辑钩子摘要格式，以及写入 `engine.toml` 的放宽记录固定为英文并与测试预期一致。
 - [x] 收掉剩余交互边界：Review 页漏填理由时焦点回到 Reason 输入框；底部提示只列当前可用的键（单行不提示 `↑↓`，焦点在 Reason 时只提示 `PgUp/PgDn`）；中文 `--help` 兼容 Python 3.9 的 `optional arguments:`；确认框的 Esc 立即取消。README 首屏补实测的 `why + instead` 拦截输出、10 行以内的极简 `engine.toml` 和 Windows 原生不受支持、WSL2 走 Linux 路径的边界。
+- [x] 首次接入减负：仓库没有 agent 痕迹时只为 PATH 上的 `claude`/`codex` 装钩子，都没有就不装，诊断不再列未使用的 agent；init 自己生成的功能地图和 Skill 不触发 `[docs]` 提示；钩子日志按文件折叠成一行；`| head` 截断时静默退出（141）。非 Git 目录跳过 `.githooks`、`.gitignore` 和 CI，`git init` 后重跑补齐。卸载把只在暂存区、未提交过的生成文件一并移出暂存区。`report.html` 文案集中在 `report_messages.py` 并随 `--ui-lang` 切换，`engine.toml` 有中英两份只差注释的模板；功能地图和 Skill 仍只有中文。
 
 ## 开发减负验证
 

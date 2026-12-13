@@ -40,6 +40,16 @@ def test_nothing_is_suggested_for_a_repo_without_tests(repo: Repo, capsys: pytes
     assert "没有检测到测试或类型检查" in "\n".join(detect.run(load_config(repo.root)))
 
 
+def test_markdown_hint_ignores_files_generated_by_init(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.git("init", "-q")
+    repo.write("src/app.py", "x = 1\n")
+    assert main(["init", "--yes", "--no-baseline", "--root", str(repo.root)]) == 0
+    assert (repo.root / "docs/feature-map.md").is_file()
+    assert "检测到 Markdown" not in capsys.readouterr().out
+    repo.write("README.md", "# app\n")
+    assert any("检测到 Markdown" in line for line in detect.run(load_config(repo.root)))
+
+
 def test_pytest_is_validated_before_its_portable_command_is_written(repo: Repo, pytest_on_path: None) -> None:
     repo.configure(OFF)
     repo.write(".venv/bin/python", "#!/bin/sh\nexit 99\n")

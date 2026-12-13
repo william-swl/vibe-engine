@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import install_state
 from .messages import tr
 from .checks import tsc
 from .config import (
@@ -326,6 +327,23 @@ def _check_candidate(config: Config, candidate: Candidate, lines: list[str], tim
     return checked
 
 
+TEMPLATES = Path(__file__).parent / "templates"
+GENERATED_MARKDOWN = {
+    install_state.FEATURE_MAP: "feature-map.md",
+    **{path: f"skills/{name}/SKILL.md" for path, name in install_state.SKILLS.items()},
+}
+
+
+def _generated_markdown(root: Path, path: str) -> bool:
+    template = GENERATED_MARKDOWN.get(path)
+    if template is None:
+        return False
+    try:
+        return (root / path).read_text(encoding="utf-8") == (TEMPLATES / template).read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
 def run(config: Config, apply: bool = False, *, probe_timeout: int = VALIDATE_TIMEOUT) -> list[str]:
     root = config.root
     lines = []
@@ -337,7 +355,7 @@ def run(config: Config, apply: bool = False, *, probe_timeout: int = VALIDATE_TI
         lines.append(tr("TypeScript project found. Use vibe-engine init --advanced to enable [tsc] and record a baseline."))
     if not found and not lines:
         lines.append(tr("No pytest, Mypy or package.json test or typecheck setup detected."))
-    if not config.docs.enabled and any(path.lower().endswith(".md") for path in all_files(root)):
+    if not config.docs.enabled and any(path.lower().endswith(".md") and not _generated_markdown(root, path) for path in all_files(root)):
         lines.append(tr("Markdown found. Enable [docs] and run vibe-engine baseline --rule docs: to record existing issues."))
     for candidate in found:
         checked = _check_candidate(config, candidate, lines, probe_timeout)

@@ -22,8 +22,8 @@ from . import (
 from . import agents as agents_mod
 from .checks import mypy, tsc
 from .config import BASELINE_NAME, CONFIG_NAME, Config, ConfigError, load_config, parse_config
-from .files import discover, git, write_atomic
-from .messages import tr
+from .files import discover, git, in_work_tree, write_atomic
+from .messages import LANGUAGE, tr
 
 TEMPLATES = Path(__file__).parent / "templates"
 HOOK_COMMAND = agents_mod.BARE_COMMAND
@@ -44,6 +44,10 @@ PRE_COMMIT_SNIPPET = """  - repo: local
         always_run: true"""
 
 
+def not_a_repository_note() -> str:
+    return tr("Not a Git repository: skipped Git hooks, .gitignore and CI. Run git init, then vibe-engine init again.")
+
+
 PROFILES = ("minimal", "balanced", "strict")
 PROFILE_VALUES = {
     "minimal": {"comment_ban": "false", "no_suppression": "false", "docstrings": '"allow"', "extend_select": "[]", "severity": '"warning"'},
@@ -56,8 +60,11 @@ def _template(name: str) -> str:
     return (TEMPLATES / name).read_text(encoding="utf-8")
 
 
-def render_config(profile: str) -> str:
-    text = _template("engine.toml")
+CONFIG_TEMPLATES = {"en": "engine.en.toml", "zh": "engine.toml"}
+
+
+def render_config(profile: str, language: str | None = None) -> str:
+    text = _template(CONFIG_TEMPLATES[language or LANGUAGE.get()])
     for key, value in PROFILE_VALUES[profile].items():
         text, count = re.subn(rf"^{key} = .*$", f"{key} = {value}", text, flags=re.MULTILINE)
         if count != 1:
@@ -340,20 +347,21 @@ def _hook_targets(config: Config, activate: bool) -> list[str]:
 def setup_targets(config: Config, names: tuple[str, ...] | None, *, activate: bool, force: bool,
                   baseline_requested: bool, ignores: bool) -> list[str]:
     chosen = selected_agents(config, names)
+    repository = in_work_tree(config.root)
     files = [install_state.IGNORE, install_state.STATE, *(agents_mod.HOOK_FILES[agent] for agent in chosen)]
     if not activate:
         files.insert(0, CONFIG_NAME)
-        if (ignores and gitignore.pending_defaults(config)[1]) or config.development_plans:
+        if repository and ((ignores and gitignore.pending_defaults(config)[1]) or config.development_plans):
             files.append(".gitignore")
         if baseline_requested or (config.root / BASELINE_NAME).exists():
             files.append(BASELINE_NAME)
-        if config.init_generate_ci and (force or not (config.root / install_state.WORKFLOW).exists()):
+        if repository and config.init_generate_ci and (force or not (config.root / install_state.WORKFLOW).exists()):
             files.append(install_state.WORKFLOW)
         for agent in chosen:
             files.extend(agents_mod.skill_path(agent, name) for name in agents_mod.SKILL_NAMES)
         if not (config.root / install_state.FEATURE_MAP).exists():
             files.append(install_state.FEATURE_MAP)
-    return files + _hook_targets(config, activate)
+    return files + (_hook_targets(config, activate) if repository else [])
 
 
 def _agent_gates(root: Path, agents: tuple[str, ...]) -> list[str]:
@@ -366,6 +374,7 @@ def _agent_gates(root: Path, agents: tuple[str, ...]) -> list[str]:
             agents_mod.BARE_PROMPT_COMMAND,
             session_command=agents_mod.BARE_SESSION_COMMAND,
             edit_command=agents_mod.BARE_EDIT_COMMAND,
+            label=agents_mod.HOOK_FILES[agent],
         ):
             lines.append(tr("Agent gate: ") + line)
     return lines
@@ -522,7 +531,7 @@ def _install_settings(
     try:
         if configure_mypy:
             lines += onboarding.configure_mypy(load_config(root), explicit=with_mypy, package=package, preview=False, record_baseline=mypy_baseline)
-        if not existed and import_ignores:
+        if import_ignores:
             lines += gitignore.import_defaults(load_config(root))
     except ConfigError:
         if not existed:
@@ -548,6 +557,7 @@ def apply_init(
 ) -> list[str]:
     root = state.root
     existed = (root / CONFIG_NAME).exists()
+    repository = in_work_tree(root)
     with state.track(install_state.IGNORE):
         engine_dir.ensure_ignore(root, (*engine_dir.LOCAL_FILES, Path(install_state.STATE).name))
     state.save()
@@ -558,22 +568,27 @@ def apply_init(
         typed = python_files and (with_mypy or (detect.has_mypy_config(root) and bool(mypy.version(fresh))))
         pytest = python_files and any(item.name == "pytest" for item in detect.candidates(root))
         text = onboarding.profile_rules(text, typed=typed, pytest=pytest, strict=profile == "strict" and python_files)
-    update_ignore = development_plans.updating_ignore(parse_config(text, root)) if not existed else nullcontext()
+    update_ignore = development_plans.updating_ignore(parse_config(text, root)) if repository and not existed else nullcontext()
     with state.track(CONFIG_NAME, BASELINE_NAME), update_ignore:
         lines = _install_settings(
             root, text, existed, configure_mypy=with_mypy or auto_mypy and (not existed or config_text is not None),
-            with_mypy=with_mypy, package=package, mypy_baseline=mypy_baseline, import_ignores=import_ignores,
+            with_mypy=with_mypy, package=package, mypy_baseline=mypy_baseline, import_ignores=import_ignores and repository and (not existed or not (root / ".gitignore").exists()),
         )
     if existed and config_text is None:
         lines.append(tr("Existing {0}, skipped --profile {1}.").format(CONFIG_NAME, profile))
     config = load_config(root)
     chosen = selected_agents(config, agents)
     lines += _install_agent_hooks(state, chosen, restore_unselected=agents is None and config.init_agents is not None)
-    with state.track(install_state.SHARED_HOOK):
-        lines += _commit_gate(root, state)
-    if existed:
-        development_plans.sync_ignore(config)
-    lines += _install_optional_gates(state, config, install_spec, force)
+    if not chosen and agents is None and config.init_agents is None:
+        lines.append(tr("No Claude Code or Codex found. Add agent hooks later with vibe-engine init --agents claude,codex."))
+    if repository:
+        with state.track(install_state.SHARED_HOOK):
+            lines += _commit_gate(root, state)
+        if existed:
+            development_plans.sync_ignore(config)
+        lines += _install_optional_gates(state, config, install_spec, force)
+    else:
+        lines.append(not_a_repository_note())
     for agent in chosen:
         for name in agents_mod.SKILL_NAMES:
             skill = agents_mod.skill_path(agent, name)

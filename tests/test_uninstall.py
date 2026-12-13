@@ -212,6 +212,7 @@ def test_legacy_uninstall_previews_generated_commit_msg_and_preserves_custom_dat
 
 
 def test_uninstall_does_not_follow_linked_workflow(repo: Repo) -> None:
+    repo.git("init", "-q")
     assert cli(repo, "init") == 0
     other = repo.write("other.yml", "name: keep\n")
     managed = repo.root / install_state.WORKFLOW
@@ -248,3 +249,30 @@ def test_uninstall_preserves_hook_path_for_a_custom_symlink(repo: Repo) -> None:
     assert cli(repo, "uninstall", "--yes") == 0
     assert repo.git("config", "core.hooksPath") == ".githooks"
     assert managed.resolve() == custom.resolve()
+
+
+def test_uninstall_after_staging_setup_removes_hook_and_index_entries(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.git("init", "-q", "-b", "main")
+    repo.write("a.py", "x = 1\n")
+    repo.commit_all()
+    assert cli(repo, "init", "--yes", "--no-commands", "--no-baseline", "--agents", "claude") == 0
+    repo.git("add", "-A")
+    capsys.readouterr()
+    assert cli(repo, "uninstall", "--yes") == 0
+    out = capsys.readouterr().out
+    assert "已由 Git 跟踪" not in out
+    assert not (repo.root / install_state.SHARED_HOOK).exists()
+    assert git(repo.root, "config", "--get", "core.hooksPath").returncode == 1
+    staged = repo.git("status", "--porcelain").splitlines()
+    assert staged and not [line for line in staged if not (repo.root / line[3:]).exists()], staged
+
+
+def test_uninstall_keeps_a_committed_shared_hook(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.git("init", "-q", "-b", "main")
+    repo.write("a.py", "x = 1\n")
+    assert cli(repo, "init", "--yes", "--no-commands", "--no-baseline", "--agents", "claude") == 0
+    repo.commit_all()
+    capsys.readouterr()
+    assert cli(repo, "uninstall", "--yes") == 0
+    assert "保留 .githooks/pre-commit：已由 Git 跟踪。" in capsys.readouterr().out
+    assert (repo.root / install_state.SHARED_HOOK).is_file()

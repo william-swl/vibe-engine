@@ -158,5 +158,38 @@ def test_report_data_carries_verification_and_loosening_records(repo: Repo) -> N
 def test_hook_matrix_distinguishes_unknown_status_from_missing_configuration() -> None:
     html = webreport.TEMPLATE.read_text(encoding="utf-8")
     hook_matrix = html.split("function hookMatrix(H)", 1)[1].split("function viewDoctor()", 1)[0]
-    assert 'row.present === null ? badge("无法确认", "warning")' in hook_matrix
-    assert 'row.present ? badge("✓ 已配置", "good") : "未配置"' in hook_matrix
+    assert 'row.present === null ? badge(t("Unknown"), "warning")' in hook_matrix
+    assert 'row.present ? badge(t("✓ Configured"), "good") : t("Not configured")' in hook_matrix
+
+
+@pytest.mark.parametrize(("language", "title", "lang"), [("en", "vibe-engine · Repository report", "en"), ("zh", "vibe-engine · 仓库报告", "zh-CN")])
+def test_report_page_follows_the_interface_language(
+    repo: Repo, capsys: pytest.CaptureFixture[str], language: str, title: str, lang: str,
+) -> None:
+    repo.configure(OFF)
+    repo.write("a.py", "x = 1  # stray\n")
+    assert main(["report", "--ui-lang", language, "--root", str(repo.root)]) == 0
+    page = (repo.root / ".engine" / "report.html").read_text(encoding="utf-8")
+    assert f"<title>{title}</title>" in page and f'<html lang="{lang}">' in page
+    assert "{{" not in page.partition('<script type="application/json"')[0]
+    _, data = data_of(page)
+    assert data["locale"] == lang and bool(data["i18n"]) == (language == "zh")
+    if language == "en":
+        outside_data = page.replace(page.partition('id="data">')[2].partition("</script>")[0], "")
+        assert not re.search(r"[一-鿿]", outside_data)
+
+
+def test_report_text_keys_match_the_chinese_catalog() -> None:
+    from string import Formatter
+
+    from vibe_engine import report_messages
+
+    page = webreport.TEMPLATE.read_text(encoding="utf-8")
+    used = set(re.findall(r'\bt\("((?:[^"\\]|\\.)*)"', page)) | set(webreport.STATIC_TEXT.findall(page))
+    assert used == set(report_messages.CHINESE)
+    assert not re.search(r"\bt\((?!\")", page.partition("function t(")[2].partition("\n")[2])
+    for english, chinese in report_messages.CHINESE.items():
+        assert chinese.strip()
+        assert sorted(part[1] for part in Formatter().parse(english) if part[1] is not None) == sorted(
+            part[1] for part in Formatter().parse(chinese) if part[1] is not None
+        )

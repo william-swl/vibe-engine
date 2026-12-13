@@ -1,0 +1,54 @@
+# vibe-engine configuration. Field reference: https://william-swl.github.io/vibe-engine/reference/engine-toml/
+
+# Paths to check, paths to exclude, and Python source roots (used to map file paths to module names).
+paths = ["."]
+exclude = []
+source_roots = ["src", "."]
+
+# Enabled languages: python, shell, js (JavaScript and TypeScript). Omit to enable every supported language.
+languages = ["python", "shell", "js"]
+
+[rules]
+import_cycles = "off"
+# Ban comments and bare strings used as comments. Shebangs, strict tool directives, notebook cell markers (# %%),
+# region markers, bundler magic comments and JSDoc type casts are allowed.
+comment_ban = false
+# Paths exempt from the comment ban (only applies with comment_ban), for example ["tests", "docs"].
+comment_exclude = []
+# Docstrings: "allow" allows all; "public" allows only modules, public classes and public functions; "ban" bans all.
+docstrings = "allow"
+# Ban inline suppressions such as noqa, type: ignore, @ts-ignore, eslint-disable and # shellcheck disable.
+no_suppression = true
+# Comments to keep, as a list of regular expressions, for example copyright headers: ["Copyright"].
+allow_comment_patterns = []
+
+[ruff]
+enabled = true
+# By default only bug-prone categories: F (undefined, unused), E9 (syntax), B (bugbear), PLE (pylint errors).
+# Set to "repo" to use the repository's own ruff configuration (without one, ruff's defaults apply, including many style rules).
+select = ["F", "E9", "B", "PLE"]
+# Extra categories on top of select, for example ["SIM", "UP"] (style and modernization, fixable with vibe-engine fix).
+extend_select = []
+
+[shellcheck]
+enabled = true
+# Minimum severity: error, warning, info, style.
+severity = "info"
+
+[hook]
+# Claude Code post-edit check (on_edit): "hard" (default) blocks hard rules only, "all" runs every single-file static rule, "off" disables it.
+# When the agent stops, first apply safe fixes (ruff, shellcheck) to files changed in this turn, then check.
+autofix = false
+
+# Command checks: a non-zero exit code fails. gates can be hook (agent stop), commit and ci; the default is commit and ci.
+# timeout is in seconds; files limits the command to turns that changed matching files (hook gate only).
+# `vibe-engine commands` detects tests and type checks and adds them only after a passing trial run.
+# [[command]]
+# name = "tests"
+# run = "python -m pytest -x -q"
+# gates = ["hook", "commit", "ci"]
+# timeout = 120
+# files = ["**/*.py"]
+
+# The [[banned]], [[boundary]] and [[guidance]] entries below are appended by `vibe-engine rule ban` / `rule boundary` / `rule guide`.
+# Every [[banned]] and [[boundary]] entry needs both why (the reason) and instead (what to use).

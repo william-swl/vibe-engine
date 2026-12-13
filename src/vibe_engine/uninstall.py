@@ -60,7 +60,8 @@ def _generated_workflow(root: Path, text: str) -> bool:
 
 
 def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | None:
-    if key == CONFIG_NAME and any(current.text == scaffold.render_config(profile) for profile in scaffold.PROFILES):
+    if key == CONFIG_NAME and any(current.text == scaffold.render_config(profile, language)
+                                   for profile in scaffold.PROFILES for language in scaffold.CONFIG_TEMPLATES):
         return None
     if key == state.FEATURE_MAP and current.text == scaffold._template("feature-map.md"):
         return None
@@ -80,13 +81,30 @@ def _legacy(root: Path, key: str, current: state.Snapshot) -> state.Snapshot | N
     return current
 
 
-def _tracked_hooks(root: Path) -> set[str]:
-    if not (root / ".git").exists():
+def _committed(root: Path, paths: tuple[str, ...]) -> set[str]:
+    if not (root / ".git").exists() or git(root, "rev-parse", "--verify", "-q", "HEAD").returncode:
         return set()
-    result = git(root, "ls-files", "-z", "--", *state.SHARED_HOOKS)
+    result = git(root, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *paths)
     if result.returncode:
         raise ConfigError(tr("Cannot determine whether Git hooks are tracked: ") + result.stderr.strip())
-    return set(result.stdout.split("\0")) & set(state.SHARED_HOOKS)
+    return set(result.stdout.split("\0")) & set(paths)
+
+
+def _tracked_hooks(root: Path) -> set[str]:
+    return _committed(root, state.SHARED_HOOKS)
+
+
+def _staged_only(root: Path, updates: _FileUpdates) -> list[str]:
+    deleted = tuple(key for key, (_, desired) in updates.items() if desired is None and key not in state.LOCAL_HOOKS)
+    if not deleted or not (root / ".git").exists():
+        return []
+    listed = git(root, "ls-files", "-z", "--", *deleted)
+    if listed.returncode:
+        return []
+    staged = set(listed.stdout.split("\0")) & set(deleted)
+    committed = _committed(root, deleted)
+    return [key for key in deleted if key in staged and key not in committed
+            and git(root, "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--", key).returncode == 0]
 
 
 def _pristine_hooks(root: Path, tracked: set[str]) -> set[str]:
@@ -275,9 +293,17 @@ def _plan_ignore(
                 updates[state.IGNORE] = (path, desired)
 
 
+def _unstage(root: Path, keys: list[str]) -> None:
+    if not keys:
+        return
+    result = git(root, "rm", "--cached", "--quiet", "--", *keys)
+    if result.returncode:
+        raise ConfigError(tr("Cannot remove generated files from the Git index: ") + result.stderr.strip())
+
+
 def _apply_uninstall(
     root: Path, recorded: state.InstallState | None, shared: state.SharedHooks | None,
-    updates: _FileUpdates, done: set[str], *, restore: bool, receipt: bool,
+    updates: _FileUpdates, done: set[str], *, restore: bool, receipt: bool, unstage: list[str],
 ) -> None:
     if restore:
         result = git(root, "config", "--local", "--unset", state.HOOKS_PATH, "^\\.githooks$")
@@ -285,6 +311,7 @@ def _apply_uninstall(
             raise ConfigError(tr("Cannot restore core.hooksPath: ") + result.stderr.strip())
     for path, desired in updates.values():
         state.replace(path, desired)
+    _unstage(root, unstage)
     if shared:
         shared.finish_local(done)
     if recorded:
@@ -312,9 +339,11 @@ def _uninstall(root: Path, shared: state.SharedHooks | None, *, apply: bool, pur
     restore = _plan_hooks_path(root, recorded, shared, updates, _pristine_hooks(root, tracked), lines)
     receipt = _needs_receipt(recorded, updates, done)
     _plan_ignore(root, recorded, updates, lines, receipt=receipt)
+    unstage = _staged_only(root, updates)
     for key, (path, desired) in updates.items():
         label = str(path) if key in state.LOCAL_HOOKS else key
-        lines.append(f"{tr('Delete') if desired is None else tr('Restore or clean')} {label}")
+        action = tr("Delete and unstage") if key in unstage else tr("Delete") if desired is None else tr("Restore or clean")
+        lines.append(f"{action} {label}")
     if not updates and not restore:
         lines.append(tr("Nothing to remove automatically."))
     if not purge:
@@ -325,5 +354,5 @@ def _uninstall(root: Path, shared: state.SharedHooks | None, *, apply: bool, pur
     if not apply:
         lines.append(tr("Use --yes to apply."))
         return lines
-    _apply_uninstall(root, recorded, shared, updates, done, restore=restore, receipt=receipt)
+    _apply_uninstall(root, recorded, shared, updates, done, restore=restore, receipt=receipt, unstage=unstage)
     return lines

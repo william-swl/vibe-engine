@@ -24,6 +24,8 @@ vibe-engine report
 
 可以用 `#doctor`、`#stats` 等链接直接打开对应页面。窄屏时导航可以横向滚动，顶栏可以切换深浅色。
 
+页面文字、日期和数字格式跟随界面语言，例如 `vibe-engine report --ui-lang en` 生成英文页面，复制给 AI 的修复任务也是英文。规则说明、`why` 和 `instead` 按 `engine.toml` 原文显示。
+
 报告以 CI 规则扫描当前工作区，不会修改基线，也不会运行 `[[command]]` 或规则自证。**扫描通过不等于本次提交或完整 CI 可以通过。** 拦截统计来自当前克隆本机保留的 `.engine/events.jsonl`，不汇总远端 CI 或其他克隆。
 
 !!! danger "注意保护源码隐私"

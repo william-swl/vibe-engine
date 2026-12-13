@@ -106,12 +106,12 @@ vibe-engine init
 │   ├── baseline.json                   # 存量基线（需要提交进 git）
 │   ├── init-state.json                 # 本地安装记录（供卸载使用）
 │   └── .gitignore                      # 忽略本地安装记录、报告、事件日志及验证记录
-├── .claude/
+├── .claude/                            # 仓库里有 Claude Code 痕迹，或 PATH 上有 claude 时
 │   ├── settings.json                   # Claude Code 钩子（SessionStart/Prompt/Edit/Stop）
 │   └── skills/                         # correction-to-rule、verify-feature、package-manager-migration
-├── .codex/hooks.json                   # Codex 钩子（需在 Codex 中信任后生效）
+├── .codex/hooks.json                   # Codex 钩子（同上按 codex 探测，需在 Codex 中信任后生效）
 ├── .agents/skills/                     # 给 Codex 的同名 skill
-├── .githooks/pre-commit                # 本地提交关卡（并设置 git core.hooksPath）
+├── .githooks/pre-commit                # 本地提交关卡（并设置 git core.hooksPath；非 Git 目录跳过）
 ├── .github/workflows/vibe-engine.yml   # 自动生成，已存在时保留
 └── docs/feature-map.md                 # 功能地图模板（已存在则保留）
 ```

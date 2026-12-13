@@ -39,7 +39,7 @@ def history(root: Path, now: str, limit: int = LIMIT, points: int = POINTS, *, w
     current = _point(working.read_text(encoding="utf-8"), None, now) if working.is_file() else None
     listed = git(root, "log", "--format=%H%x09%cI", f"--max-count={limit}", "--", BASELINE_NAME)
     if listed.returncode != 0:
-        return {"available": False, "reason": tr("No baseline history outside Git."), "points": []}
+        return {"available": False, "reason": tr("No baseline history outside Git"), "points": []}
     commits = [line.split("\t") for line in listed.stdout.splitlines() if "\t" in line]
     found = []
     for sha, date in _sample(list(reversed(commits)), points):
@@ -50,5 +50,5 @@ def history(root: Path, now: str, limit: int = LIMIT, points: int = POINTS, *, w
     if current:
         found.append(current)
     if not found:
-        return {"available": False, "reason": tr("No baseline history yet."), "points": []}
+        return {"available": False, "reason": tr("No baseline history yet"), "points": []}
     return {"available": True, "reason": "", "points": found}

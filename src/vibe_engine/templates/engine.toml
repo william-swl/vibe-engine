@@ -1,4 +1,4 @@
-# vibe-engine 配置。字段说明见 vibe-engine 仓库的 README。
+# vibe-engine 配置。字段说明：https://william-swl.github.io/vibe-engine/reference/engine-toml/
 
 # 要检查的路径、排除的路径、Python 包的根目录（用来把文件路径换算成模块名）。
 paths = ["."]

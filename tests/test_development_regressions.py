@@ -193,6 +193,7 @@ def test_mypy_diagnostic_via_symlink_maps_to_indexed_source(repo: Repo, monkeypa
 
 def test_generated_workflow_passes_the_install_spec_as_one_argument(repo: Repo) -> None:
     spec = "vibe-engine @ git+https://example.org/project.git@release"
+    repo.git("init", "-q")
     assert cli(repo, "init", "--install-spec", spec) == 0
     workflow = (repo.root / ".github/workflows/vibe-engine.yml").read_text(encoding="utf-8")
     command = next(line.strip() for line in workflow.splitlines() if line.strip().startswith("pip install"))

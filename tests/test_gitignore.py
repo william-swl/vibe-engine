@@ -49,14 +49,18 @@ def test_first_init_imports_defaults_for_detected_projects(repo: Repo, capsys: p
     assert ignored.read_bytes() == written
 
 
-def test_init_before_git_and_opt_out(repo: Repo, tmp_path: Path) -> None:
+def test_init_imports_gitignore_once_git_exists_and_honors_opt_out(repo: Repo, tmp_path: Path) -> None:
     skipped = Repo(tmp_path / "skip")
     skipped.write("package.json", "{}")
+    skipped.git("init", "-q")
     assert init(skipped, "--no-gitignore") == 0
     assert not (skipped.root / ".gitignore").exists()
     fresh = Repo(tmp_path / "fresh")
     fresh.write("app.py", "print('hello')\n")
-    assert init(fresh) == 0
+    init(fresh)
+    assert not (fresh.root / ".gitignore").exists()
+    fresh.git("init", "-q")
+    init(fresh)
     assert set((fresh.root / ".gitignore").read_text().splitlines()) >= {".DS_Store", "__pycache__/", ".venv/"}
 
 

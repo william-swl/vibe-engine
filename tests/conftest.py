@@ -74,6 +74,13 @@ def isolated(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Monke
     if git_launcher is not None:
         monkeypatch.setenv("PATH", str(git_launcher), prepend=os.pathsep)
     scratch = tmp_path_factory.mktemp("isolated")
+    agent_bin = scratch / "agent-bin"
+    agent_bin.mkdir()
+    for name in ("claude", "codex"):
+        stub = agent_bin / name
+        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(agent_bin), prepend=os.pathsep)
     home = scratch / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))

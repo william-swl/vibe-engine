@@ -136,11 +136,12 @@ def test_init_generates_dependency_setup_for_enabled_mypy(
 ) -> None:
     fake_mypy = "import sys\nif '--version' in sys.argv:\n    print('mypy 2.4.1')\n"
     command = shlex.join([sys.executable, "-c", fake_mypy])
+    repo.git("init", "-q")
     repo.configure(f'[mypy]\nenabled = {str(enabled).lower()}\ncommand = {json.dumps(command)}\n')
     for name, content in files.items():
         repo.write(name, content)
 
-    assert _init(repo, "--yes", "--no-commands") == 0
+    assert _init(repo, "--yes", "--no-commands", "--force") == 0
 
     workflow = repo.root / ".github/workflows/vibe-engine.yml"
     steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["check"]["steps"]

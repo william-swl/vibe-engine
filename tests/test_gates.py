@@ -222,6 +222,7 @@ def test_init_baseline_reports_checker_failure_and_can_be_retried(
 
 
 def test_init_generates_a_workflow_pinned_to_its_version(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    repo.git("init", "-q")
     assert cli(repo, "init", "--agents", "codex") == 0
     output = capsys.readouterr().out
     assert "CI 关卡：创建 .github/workflows/vibe-engine.yml" in output
@@ -250,6 +251,7 @@ def test_init_generates_workflow_and_only_warns_of_direct_checks(
     step: str,
     direct: bool,
 ) -> None:
+    repo.git("init", "-q")
     existing = f"jobs:\n  check:\n    steps:\n      - {step}\n"
     workflow = repo.write(".github/workflows/ci.yaml", existing)
     assert cli(repo, "init", "--agents", "codex") == 0
@@ -262,6 +264,7 @@ def test_init_generates_workflow_and_only_warns_of_direct_checks(
 
 
 def test_init_quotes_explicit_ci_install_source(repo: Repo) -> None:
+    repo.git("init", "-q")
     scaffold.init(repo.root, install_spec="git+https://example.com/vibe-engine.git")
     workflow = (repo.root / ".github/workflows/vibe-engine.yml").read_text(encoding="utf-8")
     command = next(line.strip() for line in workflow.splitlines() if line.strip().startswith("pip install"))
@@ -275,6 +278,7 @@ def test_init_quotes_explicit_ci_install_source(repo: Repo) -> None:
 
 
 def test_init_leaves_pre_commit_framework_config_alone(repo: Repo) -> None:
+    repo.git("init", "-q")
     repo.write(".pre-commit-config.yaml", "repos: []\n")
     lines = scaffold.init(repo.root)
     assert not (repo.root / ".githooks").exists()

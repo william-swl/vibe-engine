@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -195,6 +196,7 @@ def test_the_report_filter_offers_other_only_when_observed(repo: Repo) -> None:
         names = next(line for line in page.splitlines() if line.startswith("const LANG_NAMES"))
         script = f"""const D = {data};
 const V = D.violations, R = D.rules, state = {{}};
+const t = (key) => key;
 {names}
 const document = {{getElementById: () => null}};
 const clear = () => ({{append() {{}}}});
@@ -216,8 +218,11 @@ process.stdout.write(JSON.stringify(options.map((option) => option.attrs.value))
 
 
 @pytest.mark.skipif(NODE is None, reason="没有 node，跳过页面脚本的测试")
-@pytest.mark.parametrize("recorded", [False, True])
-def test_report_routes_render_with_and_without_local_history(repo: Repo, tmp_path: Path, recorded: bool) -> None:
+@pytest.mark.parametrize(("recorded", "language"), [(False, "zh"), (True, "zh"), (True, "en")])
+def test_report_routes_render_with_and_without_local_history(repo: Repo, tmp_path: Path, recorded: bool, language: str) -> None:
+    from vibe_engine.messages import LANGUAGE
+
+    LANGUAGE.set(language)
     repo.configure(
         NO_RUFF + '[[command]]\nname = "flow"\nrun = "true"\nfiles = ["a.py"]\nverify = true\n'
         '[[banned]]\napi = "time.sleep"\nwhy = "slow"\ninstead = "use wait_until"\n'
@@ -269,6 +274,12 @@ def test_report_routes_render_with_and_without_local_history(repo: Repo, tmp_pat
     runner.write_text(stub + f'document.getElementById("data").textContent = {json.dumps(data)};\n' + script + probe, encoding="utf-8")
     result = subprocess.run([NODE, str(runner)], capture_output=True, text=True, check=True)
     doctor_page, stats_page, verify_page, overview, issues, detail = json.loads(result.stdout)
+    if language == "en":
+        rendered = json.dumps([doctor_page, stats_page, verify_page, overview, issues, detail], ensure_ascii=False)
+        assert not re.search(r"[\u4e00-\u9fff]", rendered)
+        assert "Gates and baseline" in doctor_page[0] and "Instead: use wait_until" in stats_page[0]
+        assert "not a staged commit check" in overview[0] and "Fix task for an AI" in detail[1]
+        return
     assert doctor_page[1] and "三道关卡与基线" in doctor_page[0] and "不支持" in doctor_page[0]
     assert stats_page[1] and ("查看数据表" if recorded else "还没有收工钩子") in stats_page[0]
     assert stats_page[0].index("值得看一眼的规则") < stats_page[0].index("两周试用对照")

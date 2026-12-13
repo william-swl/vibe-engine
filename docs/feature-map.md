@@ -62,6 +62,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 什么结果算通过：`.engine/report.html` 生成且非空，包含环境诊断、重复拦截和放行数据，以及 Skill 和命令使用记录。
 - 证据：命令输出和 `.engine/evidence/report-flow-57d0dbe2.json`。
 - 已知的坑：页面脚本的路由、筛选和空数据状态另由 Node 测试覆盖；布局和视觉效果用浏览器检查。
+- 界面语言：页面文案集中在 `src/vibe_engine/report_messages.py`，模板里用 `t("英文原文")` 和静态的 `{{英文原文}}` 引用。`report --ui-lang en` 生成英文页面，标题为 `vibe-engine · Repository report`，页面里没有中文。对应 test_report_page_follows_the_interface_language、test_report_text_keys_match_the_chinese_catalog，以及 Node 渲染测试 test_report_routes_render_with_and_without_local_history 的 en 用例。2026-12-13 用无头 Chrome 检查过中英文的宽屏、深色页面，英文不撑破布局。
 
 ## 自动修复
 
@@ -94,6 +95,10 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 关卡：收工运行 `init-cli-dispatch`，用 `tests/test_cli_contracts.py::test_init_dispatches_noninteractive_install` 检查 `init --no-commands` 分发、配置和提交钩子的安装。共享接入代码、配置和集成脚本改动会在提交触发完整 `init-flow`，CI 始终执行该流程。向导交互单独由 `init-wizard-flow` 覆盖。
 - 什么结果算通过：`init` 记录存量，完成诊断和首次检查。启用模板生成时，CI 默认固定本机版本，能提示重复工作流，并在显式覆盖时使用指定安装来源。已有 Mypy 配置的仓自动绑定，显式绑定可预览。
 - 证据：命令输出和 `.engine/evidence/init-flow-3016c292.json`。
+- 首次接入的范围：仓库里没有 Claude Code 或 Codex 痕迹时，只给 PATH 上找得到的 agent 装钩子和 Skill，都找不到就不装，见 test_init_without_repo_traces_installs_agents_found_on_path。环境诊断不列未使用的 agent，见 test_doctor_skips_codex_review_when_codex_is_not_used。init 自己生成的功能地图和 Skill 不算用户的 Markdown，不触发 `[docs]` 提示，见 test_markdown_hint_ignores_files_generated_by_init。
+- 输出：每个 agent 钩子文件折叠成一行，例如 `.claude/settings.json：已加入 6 类钩子`，见 test_init_summarizes_agent_hooks_per_file_without_duplicates。输出被 `| head` 截断时安静退出（退出码 141），见 test_closed_stdout_pipe_exits_quietly。
+- 非 Git 目录：跳过 `.githooks/`、`.gitignore` 和 CI，预览开头提示 `git init`，诊断把提交关卡和 CI 标为已跳过。`git init` 后重跑 `init` 补齐这三项，见 test_init_outside_git_skips_git_parts_and_explains_how_to_finish。
+- `engine.toml` 注释跟随界面语言，中英文模板只差注释，见 test_config_templates_differ_only_in_comment_language 和 test_english_init_writes_english_config_that_purge_recognizes。功能地图和 Skill 只有中文模板。
 
 ## TypeScript 类型检查
 
@@ -150,6 +155,7 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 - 怎么运行：`sh scripts/verify-engine.sh uninstall`
 - 验证命令：`uninstall-flow`
 - 什么结果算通过：预览不写文件，执行后移除项目钩子和工作流、恢复 Git 钩子设置，并保留混合配置里的原有设置。只有显式清理才删除接入生成的数据。
+- 接入后只 `git add`、没提交就卸载：生成文件删除并移出暂存区，`core.hooksPath` 还原，`git status` 不留 `AD`，见 test_uninstall_after_staging_setup_removes_hook_and_index_entries。已提交的 `.githooks/pre-commit` 仍保留，见 test_uninstall_keeps_a_committed_shared_hook。
 
 ## 分发包检查
 

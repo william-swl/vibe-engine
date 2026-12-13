@@ -11,7 +11,7 @@ from .messages import tr
 from . import __version__, agents, astgrep, baseline, codex_status, events, freeze, onboarding, term
 from .checks import mypy, tsc
 from .config import BASELINE_NAME, Config, shared_path
-from .files import discover, git
+from .files import discover, git, in_work_tree
 
 
 def _line(ok: bool, text: str) -> str:
@@ -86,7 +86,7 @@ def commit_gate(root: Path) -> dict:
 
     top = git(root, "rev-parse", "--show-toplevel")
     if top.returncode:
-        return result("unknown", tr("Cannot locate the Git worktree."))
+        return result("skipped", tr("Not a Git repository. Run git init, then vibe-engine init."), command="git init")
     git_root = Path(top.stdout.strip())
     try:
         located = _active_hooks(git_root)
@@ -232,19 +232,20 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
         recorded = events.load(config.root)
     stored = baseline.load(config.root)
     hooks = hook_checks(config)
-    expected = config.init_agents
-    active_hooks = [row for row in hooks if expected is None or row["agent"] in expected]
-    agent_notes = _agent_notes(active_hooks) if expected != () else []
+    expected = expected_agents(config)
+    active_hooks = [row for row in hooks if row["agent"] in expected]
+    agent_notes = _agent_notes(active_hooks) if expected else []
     seen = {agent: max((str(row.get("at", "")) for row in recorded if row.get("agent") == agent and row.get("gate", "hook") == "hook"), default="") for agent in agents.AGENTS}
     codex = codex_status.inspect(config.root)
     codex_notes = []
-    if (expected is None or agents.CODEX in expected) and (task := codex_status.todo(codex)):
+    if agents.CODEX in expected and (task := codex_status.todo(codex)):
         codex_notes.append(_item("warning", task))
     if any(row["agent"] == agents.CODEX and row["event"] == "Stop" and row["present"] for row in active_hooks) and not seen[agents.CODEX]:
         codex_notes.append(_item("warning", tr("No Codex stop events in local history.")))
     skills = skill_checks(config)
     warnings = [*missing_references(config), *feature_map_problems(config), *shared_warnings(config), *expired_freezes(config), *_stale_skill_notes(skills)]
-    tasks = onboarding.tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")))
+    tasks = onboarding.tasks(config, has_baseline=stored is not None, python_files=bool(counts.get("python")),
+                             include_ci=in_work_tree(config.root))
     tools = tool_checks(config, counts)
     warnings.extend(_type_version_notes(config.root, tools, stored is not None))
     warnings.extend(onboarding.ci_branch_warnings(config))
@@ -253,6 +254,8 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
     commit_msg = _commit_message_gate(config.root) if config.init_commit_msg is True else None
     workflow = _workflow_status(config)
     ci = onboarding.ci_gate(config)
+    if commit["status"] == "skipped" and ci["status"] == "missing":
+        ci = {"status": "skipped", "detail": commit["detail"]}
     has_stop = any(row["event"] == "Stop" and row["present"] for row in active_hooks)
     unknown_stop = any(row["event"] == "Stop" and row["present"] is None for row in active_hooks)
     hook_status = "skipped" if expected == () else "configured" if has_stop else "unknown" if unknown_stop else "missing"
@@ -272,7 +275,7 @@ def diagnose(config: Config, *, counts: dict[str, int] | None = None, recorded: 
         "engine": {"version": __version__, "python": f"{sys.version_info.major}.{sys.version_info.minor}"},
         "languages": {name: counts.get(name, 0) for name in config.languages},
         "codex": codex, "codex_notes": codex_notes, "agent_notes": agent_notes,
-        "tools": tools, "hooks": hooks, "skills": skills, "last_hook": seen,
+        "tools": tools, "hooks": hooks, "agents": list(expected), "skills": skills, "last_hook": seen,
         "gates": {
             "hook": {"status": hook_status, "detail": tr("Agent configuration and local execution history.")},
             "commit": {key: _redact_home(value) if key == "detail" else value for key, value in commit.items()},
@@ -290,10 +293,16 @@ def health(config: Config, counts: dict[str, int], recorded: list[dict]) -> dict
     return diagnose(config, counts=counts, recorded=recorded)
 
 
-def _agent_lines(hooks: list[dict], notes: list[dict[str, str]]) -> list[str]:
+def expected_agents(config: Config) -> tuple[str, ...]:
+    return config.init_agents if config.init_agents is not None else agents.detect_agents(config.root)
+
+
+def _agent_lines(hooks: list[dict], notes: list[dict[str, str]], expected: tuple[str, ...]) -> list[str]:
     lines = [tr("Agent hooks · checks at stop")]
     for agent in agents.AGENTS:
         stops = [row for row in hooks if row["agent"] == agent and row["event"] == "Stop"]
+        if agent not in expected and all(row["present"] is False for row in stops):
+            continue
         scopes = {row["scope"] for row in stops if row["present"]}
         where = [label for scope, label in (("project", tr("project")), ("user", tr("user"))) if scope in scopes]
         if not where and any(row["present"] is None for row in stops):
@@ -305,7 +314,7 @@ def _agent_lines(hooks: list[dict], notes: list[dict[str, str]]) -> list[str]:
 
 def agent_lines(config: Config) -> list[str]:
     hooks = hook_checks(config)
-    return _agent_lines(hooks, _agent_notes(hooks))
+    return _agent_lines(hooks, _agent_notes(hooks), expected_agents(config))
 
 
 def _item_text(item: dict[str, str]) -> str:
@@ -459,7 +468,7 @@ def report(config: Config, *, data: dict | None = None) -> tuple[list[str], bool
         tr("Files by language: ") + tr(", ").join(f"{name} {count}" for name, count in data["languages"].items()),
         summary,
         "", *_tool_lines(data["tools"]),
-        "", *_agent_lines(data["hooks"], data["agent_notes"]),
+        "", *_agent_lines(data["hooks"], data["agent_notes"], tuple(data["agents"])),
     ]
     if codex := _codex_lines(data["codex"], data["codex_notes"]):
         lines += ["", *codex]
