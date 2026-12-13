@@ -14,6 +14,8 @@
 
 Python 3.9+、Git、TOML、Ruff、ShellCheck、ast-grep、可选 Mypy 和 TypeScript 编译器、pytest、MkDocs 和 GitHub Actions。
 
+本仓 Python 依赖由 uv 管理，`uv.lock` 入库。worktree、pre-push 临时检出和 CI 都执行 `uv sync --locked --extra dev`（docs 任务用 `--extra docs`），新建环境约 1 s。`scripts/check-dist.sh` 继续用 pip 安装发布包，模拟终端用户。
+
 ## 里程碑
 
 - [x] 修复文件选择、空规则前缀、子目录初始化、子模块重复编辑、命令行 doctest 和嵌套 Git 忽略例外。文档 CI 核对命令树和长选项。实际临时仓库已验证同名文件修复、部分暂存和新克隆检查。
