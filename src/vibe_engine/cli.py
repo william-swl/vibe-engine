@@ -636,6 +636,7 @@ def _localize_help(text: str) -> str:
                     lines[index] = lines[index][min(remove, spaces):]
             text = "\n".join(lines) + separator + rest
     text = text.replace("\noptions:\n", "\n" + tr("options") + ":\n")
+    text = text.replace("\noptional arguments:\n", "\n" + tr("options") + ":\n")
     text = text.replace("\npositional arguments:\n", "\n" + tr("positional arguments") + ":\n")
     return text
 

@@ -11,6 +11,31 @@
                                           → 违规被拦，报错写明 why + instead → AI 当场改对
 ```
 
+## 30 秒看懂
+
+一份 `engine.toml` 里写一条规则：
+
+```toml
+paths = ["src", "tests"]
+
+[rules]
+comment_ban = true
+
+[[banned]]
+api = "time.sleep"
+lang = "python"
+why = "阻塞事件循环"
+instead = "用 asyncio.sleep 或注入时钟"
+```
+
+`vibe-engine check` 只拦这一轮新增的违规，报错自带 why + instead：
+
+```text
+src/app.py:5 [banned:time.sleep] 阻塞事件循环 改用：用 asyncio.sleep 或注入时钟
+    time.sleep(1)
+按规则：banned:time.sleep ×1
+```
+
 ## 它有什么不同
 
 - **旧仓无痛接入**：先把存量违规按内容指纹记成基线，之后只拦新增，而且修掉存量自动收紧（只减不增）。
@@ -20,7 +45,7 @@
 
 ## 安装
 
-支持 macOS 和 Linux。Windows 不受支持。引擎需要 Python 3.9 或更新版本。
+支持 macOS 和 Linux。Windows 原生不受支持；WSL2 走 Linux 路径。引擎需要 Python 3.9 或更新版本。
 
 推荐用 [pipx](https://pipx.pypa.io/stable/installation/) 从 PyPI 安装 CLI。pipx 会隔离工具的依赖，不会改动你的项目环境：
 

@@ -348,6 +348,13 @@ def test_translation_keys_and_placeholders() -> None:
         )
 
 
+def test_localize_help_translates_the_python_39_options_heading() -> None:
+    from vibe_engine import cli as cli_module
+
+    text = cli_module._localize_help("usage: vibe-engine [-h]\n\noptional arguments:\n  -h, --help  show this help message and exit\n")
+    assert "optional arguments" not in text and "选项:" in text
+
+
 def test_ui_language_preserves_findings(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.configure()
     repo.write("example.py", "# TODO: finish\n")
@@ -508,6 +515,8 @@ def test_language_lookup_uses_a_single_git_call(repo: Repo, monkeypatch: pytest.
     ("\r", False, False),
     ("\r", True, True),
     ("q\r", False, False),
+    ("\x1b", False, False),
+    ("\x1b", True, False),
 ])
 def test_confirm_accepts_only_expected_keys(keys: str, default: bool, expected: bool) -> None:
     from prompt_toolkit.application import create_app_session

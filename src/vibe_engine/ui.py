@@ -23,7 +23,7 @@ def confirm(message: str, *, default: bool = False) -> bool:
     def choose_default(event: KeyPressEvent) -> None:
         event.app.exit(result=default)
 
-    @bindings.add("escape")
+    @bindings.add("escape", eager=True)
     def cancel(event: KeyPressEvent) -> None:
         event.app.exit(result=False)
 

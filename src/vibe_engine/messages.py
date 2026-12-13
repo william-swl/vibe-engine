@@ -1183,6 +1183,7 @@ CHINESE = {
     "Space edit": "Space 编辑",
     "Space toggle": "Space 切换",
     "PgUp/PgDn · Home/End scroll": "PgUp/PgDn · Home/End 滚动",
+    "PgUp/PgDn scroll": "PgUp/PgDn 滚动",
     "Tool": "工具",
     "Status": "状态",
     "Version / path or notes": "版本 / 路径或说明",

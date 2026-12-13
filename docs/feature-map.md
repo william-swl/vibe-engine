@@ -113,6 +113,9 @@ vibe-engine 的使用者是装了它的仓库和在里面工作的 agent。每�
 
 - `vibe-engine init --dry-run --ui-lang zh` 可预览首次接入、快速激活或重新配置。test_preview_is_read_only_in_all_modes 检查文件、Git 索引、配置和仓库命令副作用。test_ui_preference_and_overrides 检查默认英文、Git 偏好和临时覆盖，test_translation_keys_and_placeholders 核对语言资源。
 - Review 页按原型顺序显示 Changes、Installation、Checks to be relaxed 和 Commands；Reason 在切到命令时保持可见，`PgUp`/`PgDn`/`Home`/`End` 可滚动，多字段编辑 Esc 逐字段回退。test_tui_review_keeps_the_reason_visible_and_uses_row_hints、test_tui_review_keeps_the_reason_while_moving_to_commands 和 test_tui_escape_walks_back_through_fields_and_keeps_the_draft 覆盖。
+- Review 页漏填理由时焦点自动回到 Reason 输入框，已勾选的命令状态不变；底部提示只列当前真正可用的键：只有 1 个交互行时不提示 `↑↓`，焦点在 Reason 输入框时只提示 `PgUp/PgDn`（`Home`/`End` 归输入框）。test_tui_review_focuses_the_reason_after_a_missing_reason 和 test_tui_review_hints_match_the_keys_that_work 覆盖。
+- 中文 `--help` 同时翻译 Python 3.10+ 的 `options:` 和 3.9 的 `optional arguments:`，两版段标题一致。test_localize_help_translates_the_python_39_options_heading 直接调用 `_localize_help`，不依赖运行解释器版本。
+- `ignore` 与克隆激活共用的确认框按 Esc 立即取消，不再等待转义序列；Esc 永远返回否，不取默认值。test_confirm_accepts_only_expected_keys 覆盖。
 - 已有接入仓的激活确认选 `n` 或直接回车时直接退出并提示 `--advanced`，不再进入完整重配向导。test_clone_prompt_declines_without_opening_the_full_wizard 覆盖。
 - Codex 停止钩子的状态文案随界面语言切换；`doctor` 的 Codex 审查表头为“审查状态”；编辑钩子摘要固定为 `[规则] L行号：说明`。对应 test_init_for_codex_only_writes_codex_files、test_doctor_separates_codex_review_and_config_warnings 和 test_edit_brief_caps_message_and_locations。
 - 语言探测按 `--ui-lang`、`VIBE_ENGINE_UI_LANG`、一次 `git config --get`、`LC_ALL`/`LC_MESSAGES`/`LANG`、英文的顺序；`--version` 和仓库外没有全局 Git 配置时不启动 git。test_language_resolution_priority、test_language_lookup_skips_git_without_a_repository_or_version 和 test_language_lookup_uses_a_single_git_call 覆盖。

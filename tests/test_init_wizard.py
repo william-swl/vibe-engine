@@ -557,6 +557,40 @@ def test_tui_review_keeps_the_reason_visible_and_uses_row_hints() -> None:
     assert wizard.review_scroll == 0
 
 
+def test_tui_review_focuses_the_reason_after_a_missing_reason() -> None:
+    from vibe_engine.init_tui import Answers, Option, Review, Wizard
+
+    opts = [Option("docs", "Check Markdown links", False)]
+    review = Review([], [], ["rules.docs off"], ["python -m pytest"])
+    answers = Answers({"docs"}, run_commands=True)
+    wizard = Wizard([("General", opts)], answers, lambda a: review)
+    assert not wizard.advance()
+    wizard.move(1)
+    assert wizard.commands_focused()
+    assert not wizard.advance()
+    assert wizard.reason_focused() and not wizard.commands_focused()
+    assert "请填写理由" in wizard.help_text()
+    assert answers.run_commands
+
+
+def test_tui_review_hints_match_the_keys_that_work() -> None:
+    from vibe_engine.init_tui import Answers, Option, Review, Wizard
+
+    opts = [Option("docs", "Check Markdown links", False)]
+    only_reason = Wizard([("General", opts)], Answers(set()), lambda a: Review([], [], ["rules.docs off"], []))
+    assert not only_reason.advance()
+    single_hint = only_reason.help_text()
+    assert "↑↓" not in single_hint and "PgUp/PgDn 滚动" in single_hint and "Home/End" not in single_hint
+
+    both = Wizard([("General", opts)], Answers(set()), lambda a: Review([], [], ["rules.docs off"], ["python -m pytest"]))
+    assert not both.advance()
+    reason_hint = both.help_text()
+    assert "↑↓ 移动" in reason_hint and "Home/End" not in reason_hint
+    both.move(1)
+    command_hint = both.help_text()
+    assert "↑↓ 移动" in command_hint and "Home/End" in command_hint
+
+
 def test_tui_blocked_and_locked_fields_do_not_offer_space_edit() -> None:
     from vibe_engine.init_tui import Answers, Field, Option, Review, Wizard
 

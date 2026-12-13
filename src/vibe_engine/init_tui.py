@@ -180,14 +180,14 @@ class Wizard:
         if self.editing:
             _, index, _ = self.editing
             return tr("Enter save · Esc back") if index else tr("Enter save · Esc cancel")
-        parts = [tr("↑↓ move")] if not self.on_review or self.rows() else []
+        parts = [tr("↑↓ move")] if not self.on_review or len(self.rows()) > 1 else []
         action = self.space_action()
         if action == "edit":
             parts.append(tr("Space edit"))
         elif action == "toggle":
             parts.append(tr("Space toggle"))
         if self.on_review:
-            parts.append(tr("PgUp/PgDn · Home/End scroll"))
+            parts.append(tr("PgUp/PgDn scroll") if self.reason_focused() else tr("PgUp/PgDn · Home/End scroll"))
         first = " · ".join(parts)
         if self.on_review:
             second = tr("Enter Apply · Esc back · Ctrl+C cancel")
@@ -256,6 +256,7 @@ class Wizard:
             return False
         if self.review.relaxed and not self.answers.reason.strip():
             self.notice = tr("Enter a reason or press Esc to go back.")
+            self.cursors[self.current] = 0
             return False
         return True
 
