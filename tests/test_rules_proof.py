@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 from conftest import NO_RUFF, Repo
 
@@ -159,4 +161,4 @@ def test_invalid_python_rule_example_reports_syntax_error(repo: Repo, label: str
     failures = rules_verify.verify(load_config(repo.root))
     assert [failure.rule for failure in failures] == ["banned:time.sleep"]
     assert f"{label} 示例检查出错" in failures[0].message
-    assert "was never closed" in failures[0].message
+    assert re.search("was never closed|unexpected EOF", failures[0].message)

@@ -271,7 +271,8 @@ def test_uninstall_keeps_a_committed_shared_hook(repo: Repo, capsys: pytest.Capt
     repo.git("init", "-q", "-b", "main")
     repo.write("a.py", "x = 1\n")
     assert cli(repo, "init", "--yes", "--no-commands", "--no-baseline", "--agents", "claude") == 0
-    repo.commit_all()
+    repo.git("add", "-A")
+    repo.git("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "base")
     capsys.readouterr()
     assert cli(repo, "uninstall", "--yes") == 0
     assert "保留 .githooks/pre-commit：已由 Git 跟踪。" in capsys.readouterr().out
