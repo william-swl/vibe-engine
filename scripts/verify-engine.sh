@@ -37,7 +37,7 @@ new_repo() {
 	git config user.name t
 	git config commit.gpgsign false
 	printf 'x = 1\n' >a.py
-	"$CE" init --baseline >/dev/null
+	"$CE" init --agents claude --baseline >/dev/null
 	"$CE" rule ban time.sleep --why "sleep hides races" --instead "use wait_until" --bad "import time
 time.sleep(1)" >/dev/null
 	git add -A
