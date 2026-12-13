@@ -77,6 +77,9 @@ def isolated(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Monke
     home = scratch / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    templates = scratch / "git-templates"
+    (templates / "hooks").mkdir(parents=True)
+    monkeypatch.setenv("GIT_TEMPLATE_DIR", str(templates))
     monkeypatch.setenv("VIBE_ENGINE_UI_LANG", "zh")
     LANGUAGE.set("zh")
     monkeypatch.delenv("CODEX_HOME", raising=False)

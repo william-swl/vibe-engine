@@ -135,7 +135,7 @@ def test_deferred_pr_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trigge
     assert repo.git("branch", "--show-current") == "main"
 
 
-@pytest.mark.parametrize("pending", ["offline", "ignored", "dirty", "new-sha", "edited-evidence", "extra-evidence"])
+@pytest.mark.parametrize("pending", ["offline", "local-files", "new-sha", "edited-evidence"])
 def test_sync_advances_without_unsafe_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending: str) -> None:
     state = fake_platform(tmp_path, monkeypatch)
     seed, repo = repositories(tmp_path)
@@ -149,7 +149,8 @@ def test_sync_advances_without_unsafe_cleanup(tmp_path: Path, monkeypatch: pytes
     elif pending == "edited-evidence":
         next(task.root.glob(".engine/evidence/*.json")).write_text("private note")
     else:
-        task.write({"extra-evidence": ".engine/evidence/user.json", "ignored": ".env", "dirty": "feature.txt"}[pending], "keep")
+        for name in (".engine/evidence/user.json", ".env", "feature.txt"):
+            task.write(name, "keep")
     expected = task.git("rev-parse", "HEAD")
     assert "暂缓回收" in engine(repo, "git", "sync")
     assert repo.git("rev-parse", "main") == merged

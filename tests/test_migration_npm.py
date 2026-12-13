@@ -1,13 +1,27 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from vibe_engine import migration_ci
 from vibe_engine.cli import main
+
+
+def write_lock(root: Path) -> None:
+    manifest = json.loads((root / 'package.json').read_text())
+    packages: dict[str, dict[str, object]] = {
+        '': {key: manifest[key] for key in ('name', 'version', 'workspaces', 'dependencies') if key in manifest}}
+    for pattern in manifest.get('workspaces', []):
+        for member in sorted(root.glob(pattern)):
+            data = json.loads((member / 'package.json').read_text())
+            relative = member.relative_to(root).as_posix()
+            packages[f'node_modules/{data["name"]}'] = {'resolved': relative, 'link': True}
+            packages[relative] = {'name': data['name'], 'version': data['version']}
+    lock = {'name': manifest['name'], 'version': manifest['version'], 'lockfileVersion': 3, 'requires': True,
+            'packages': packages}
+    (root / 'package-lock.json').write_text(json.dumps(lock, indent=2))
 
 
 def invoke(root: Path, *flags: str) -> int:
@@ -26,7 +40,7 @@ def test_workspace_verified_before_publication(tmp_path: Path, capsys: pytest.Ca
                                     'postinstall': '''node -e "require('fs').writeFileSync('installed','yes')"''',
                                     'integration': '''node -e "if(!require('fs').existsSync('installed'))process.exit(1)"''',
                                     'test': 'node -e "if(require(\'local-lib\')!==42)process.exit(1)"'}}))
-    subprocess.run(['npm', 'install', '--package-lock-only', '--no-audit', '--ignore-scripts'], cwd=tmp_path, check=True)
+    write_lock(tmp_path)
     ci = tmp_path / '.github/workflows/ci.yml'
     ci.parent.mkdir(parents=True)
     ci.write_text('name: >-\n  npm checks\njobs:\n  test:\n    name: npm tests\n    steps:\n'
@@ -62,7 +76,7 @@ def test_workspace_verified_before_publication(tmp_path: Path, capsys: pytest.Ca
 def test_migration_accepts_null_scripts(tmp_path: Path) -> None:
     manifest = tmp_path / 'package.json'
     manifest.write_text('{"name":"root","version":"1.0.0","scripts":null}')
-    subprocess.run(['npm', 'install', '--package-lock-only', '--no-audit', '--ignore-scripts'], cwd=tmp_path, check=True)
+    write_lock(tmp_path)
     assert invoke(tmp_path, '--apply') == 0
     assert json.loads(manifest.read_text())['scripts'] is None
     assert (tmp_path / 'pnpm-lock.yaml').is_file()
@@ -105,7 +119,7 @@ def test_ci_jobs_install_pnpm_and_verify_scripts_in_their_own_directory(
     manifest = tmp_path / 'package.json'
     manifest.write_text(json.dumps({'name': 'root', 'version': '1.0.0', 'private': True, 'workspaces': ['packages/*'],
                                     'scripts': {'integration': 'node --version'}}))
-    subprocess.run(['npm', 'install', '--package-lock-only', '--no-audit', '--ignore-scripts'], cwd=tmp_path, check=True)
+    write_lock(tmp_path)
     ci = tmp_path / '.github/workflows/ci.yml'
     ci.parent.mkdir(parents=True)
     top = 'defaults:\n  run:\n    working-directory: packages/web\n' if directory_scope == 'workflow' else ''
@@ -129,7 +143,7 @@ def test_ci_jobs_install_pnpm_and_verify_scripts_in_their_own_directory(
 def test_verification_cannot_recreate_the_npm_lock(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     manifest = tmp_path / 'package.json'
     manifest.write_text('{"name":"root","version":"1.0.0"}')
-    subprocess.run(['npm', 'install', '--package-lock-only', '--no-audit', '--ignore-scripts'], cwd=tmp_path, check=True)
+    write_lock(tmp_path)
     lock = tmp_path / 'package-lock.json'
     before = (manifest.read_bytes(), lock.read_bytes())
     assert invoke(tmp_path, '--apply', '--verify', 'node -e "require(\'fs\').writeFileSync(\'package-lock.json\',\'{}\')"') == 2
@@ -148,7 +162,7 @@ def test_docker_migration_installs_the_declared_pnpm(
 ) -> None:
     manifest = tmp_path / 'package.json'
     manifest.write_text('{"name":"docker-app","version":"1.0.0","scripts":{"test":"node --version"}}')
-    subprocess.run(['npm', 'install', '--package-lock-only', '--no-audit', '--ignore-scripts'], cwd=tmp_path, check=True)
+    write_lock(tmp_path)
     (tmp_path / '.dockerignore').write_text('node_modules\n.git\n*lock*\n!pnpm-lock.yaml\n')
     dockerfile = tmp_path / 'Dockerfile'
     source = f'FROM node:24-bookworm-slim\nWORKDIR /app\n{copy}\nRUN npm ci\nRUN npm test\n'

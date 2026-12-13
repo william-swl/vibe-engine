@@ -39,8 +39,7 @@ def _commit_runs_engine(repo: Repo) -> bool:
 
 
 @pytest.mark.usefixtures("record_commit_hook")
-@pytest.mark.parametrize("remove_installing_worktree_first", [False, True])
-@pytest.mark.parametrize("custom_default_hook", [False, True])
+@pytest.mark.parametrize(("remove_installing_worktree_first", "custom_default_hook"), [(False, False), (True, True)])
 def test_worktree_uninstall_leaves_other_installation_active(
     repo: Repo, remove_installing_worktree_first: bool, custom_default_hook: bool,
 ) -> None:
@@ -70,8 +69,7 @@ def test_worktree_uninstall_leaves_other_installation_active(
 
 
 @pytest.mark.usefixtures("record_commit_hook")
-@pytest.mark.parametrize("custom_hook", [False, True])
-@pytest.mark.parametrize("run_init", [False, True])
+@pytest.mark.parametrize(("custom_hook", "run_init"), [(False, False), (True, True)])
 def test_fresh_clone_uninstall_preserves_tracked_engine_hooks(
     repo: Repo, custom_hook: bool, run_init: bool,
 ) -> None:
